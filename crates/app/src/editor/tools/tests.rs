@@ -277,9 +277,10 @@ async fn selected_text_is_moved_and_copied(cx: &mut TestAppContext) {
     assert_eq!(desk.undo(), text);
     choose(&mut desk);
     desk.hold(from);
-    desk.pull(point(from.x + px(9.0), from.y + px(9.0)), Modifiers::control());
-    desk.pull(to, Modifiers::control());
-    desk.let_go(to, Modifiers::control());
+    let copying = if cfg!(target_os = "macos") { Modifiers::alt() } else { Modifiers::control() };
+    desk.pull(point(from.x + px(9.0), from.y + px(9.0)), copying);
+    desk.pull(to, copying);
+    desk.let_go(to, copying);
     assert_eq!(desk.plain(), "раз **два** три\n\nконец**два**");
     assert_eq!(desk.undo(), text);
     // A cell has no lines: they go into it as its own.

@@ -72,7 +72,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let copy = window.modifiers().secondary(cx);
+        // On a Mac it is ⌥ that turns moving into copying.
+        let held = window.modifiers();
+        let copy = if cfg!(target_os = "macos") { held.alt } else { held.control };
         let Some(carry) = &mut self.tools.carry else { return false };
         carry.moved |= !is_near(carry.from, at);
         (carry.at, carry.copy) = (at, copy);
