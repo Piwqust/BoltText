@@ -172,7 +172,9 @@ impl Workspace {
     }
 
     pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        self.open(paths.iter().cloned().map(Request::new).collect(), window, cx);
+        let (others, ours): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|path| Self::is_only_imported(path));
+        others.into_iter().for_each(|path| self.import_file(path, window, cx));
+        self.open(ours.into_iter().map(Request::new).collect(), window, cx);
     }
 
     pub fn choose_files(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {

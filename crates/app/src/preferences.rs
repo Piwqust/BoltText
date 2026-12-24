@@ -11,7 +11,7 @@ use gpui_kit::{
     WindowBounds, WindowControlArea, WindowOptions, actions,
     assets::IconName,
     component::{
-        ActiveTheme as _, IndexPath, Sizable as _, TitleBar, WindowExt as _,
+        ActiveTheme as _, FocusableExt as _, IndexPath, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{InputEvent, InputState, Textarea, TextareaState},
         notification::Notification,
@@ -232,6 +232,7 @@ impl Preferences {
         let row_of: &'static Row = &ROWS[n];
         let settings = cx.global::<Settings>().clone();
         let name = row_of.name();
+        let id: SharedString = format!("setting-{n}").into();
         let about = Some(t(row_of.about.0, row_of.about.1)).filter(|a| !a.is_empty()).map(SharedString::from);
         let words = |all: &'static [Words]| all.iter().map(|w| t(w.0, w.1).into()).collect::<Vec<SharedString>>();
         let control = match &row_of.control {
@@ -257,7 +258,7 @@ impl Preferences {
                 let heard = move |_: &mut Self, v: f32, _: &mut Window, cx: &mut Context<Self>| {
                     settings::change(cx, |s| set(s, v));
                 };
-                self.fields.number(field_name(row_of), get(&settings), range, heard, window, cx)
+                self.fields.number(id, get(&settings), range, heard, window, cx)
             }
             Control::List(hint, get, set) => {
                 let set = *set;
@@ -266,7 +267,7 @@ impl Preferences {
                     settings::change(cx, |s| set(s, all));
                 };
                 let hint = t(hint.0, hint.1);
-                let field = self.fields.text(field_name(row_of), &get(&settings).join(", "), hint, heard, window, cx);
+                let field = self.fields.text(id, &get(&settings).join(", "), hint, heard, window, cx);
                 field.w(u(WIDTH)).into_any_element()
             }
             Control::Path { folder, hint, get, set } => {
@@ -275,7 +276,7 @@ impl Preferences {
                     settings::change(cx, |s| set(s, text));
                 };
                 let hint = t(hint.0, hint.1);
-                let field = self.fields.text(field_name(row_of), &get(&settings), hint, heard, window, cx);
+                let field = self.fields.text(id, &get(&settings), hint, heard, window, cx);
                 let choose = controls::small_button(("path", n), t("Choose…", "Выбрать…"))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_path(folder, set, window, cx)));
                 div().flex().gap(u(8.0)).child(field.w(u(WIDTH))).child(choose).into_any_element()
@@ -423,6 +424,7 @@ impl Preferences {
             .child(
                 Select::new(&state)
                     .small()
+                    .focus_ring(false)
                     .h(u(30.0))
                     .text_size(u(13.5))
                     .icon(controls::plain_icon(IconName::ChevronsUpDown, 13.0))
@@ -445,7 +447,8 @@ impl Preferences {
                 let _ = this.update_in(cx, |this, window, cx| {
                     let ours: &[&str] = if code { &[theme::MONO] } else { &[theme::UI, theme::SERIF] };
                     names.retain(|n| !n.starts_with(['.', '@']) && !ours.contains(&n.as_str()));
-                    names.sort_by_key(|n| n.to_lowercase());
+                    // Names that begin with a sign are not what one looks for first.
+                    names.sort_by_key(|n| (!n.starts_with(char::is_alphanumeric), n.to_lowercase()));
                     names.dedup();
                     let all = ours.iter().map(|n| SharedString::from(*n)).chain(names.into_iter().map(Into::into));
                     if let Some(list) = &this.fonts[code as usize] {
@@ -649,19 +652,6 @@ impl Preferences {
                 .child(div().min_w_0().truncate().child(page.title()))
         }))
     }
-}
-
-/// The name of a field among the others.
-fn field_name(row: &Row) -> &'static str {
-    // Two pages may have a setting with the same name, but not with the same words around it.
-    let same = |r: &&Row| std::ptr::eq(*r, row);
-    let n = ROWS.iter().position(|r| same(&r)).unwrap_or(0);
-    NAMES.with(|names| names[n])
-}
-
-thread_local! {
-    static NAMES: Vec<&'static str> =
-        ROWS.iter().map(|r| &*Box::leak(format!("{}/{}", r.group.0, r.name.0).into_boxed_str())).collect();
 }
 
 fn undo_button() -> Button {

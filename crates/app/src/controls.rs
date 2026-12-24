@@ -316,13 +316,14 @@ impl Fields {
     /// A number with − and +.
     pub fn number<V: 'static>(
         &mut self,
-        id: &'static str,
+        id: impl Into<SharedString>,
         value: f32,
         range: Range,
         set: impl Fn(&mut V, f32, &mut Window, &mut Context<V>) + 'static,
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
+        let id = id.into();
         let set: Heard<V, f32> = Rc::new(set);
         let typed = set.clone();
         let heard = move |view: &mut V, text: String, window: &mut Window, cx: &mut Context<V>| {
@@ -330,7 +331,7 @@ impl Fields {
                 typed(view, value, window, cx);
             }
         };
-        let input = self.state(id, &range.write(value), "", Rc::new(heard), window, cx);
+        let input = self.state(id.clone(), &range.write(value), "", Rc::new(heard), window, cx);
         let focused = input.focus_handle(cx).is_focused(window);
         let look = look(cx).clone();
         let step = |up: bool| {
@@ -338,7 +339,7 @@ impl Fields {
             let (set, input) = (set.clone(), input.clone());
             let stuck = next == value;
             div()
-                .id((id, up as usize))
+                .id((id.clone(), up as usize))
                 .h_full()
                 .w(u(28.0))
                 .flex_none()

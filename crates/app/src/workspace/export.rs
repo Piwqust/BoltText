@@ -122,16 +122,15 @@ impl Workspace {
         .detach();
     }
 
-    /// Whether a file is of a kind that is imported, not opened.
-    #[allow(dead_code, reason = "for files dropped on the window")]
-    pub(super) fn is_imported(path: &Path) -> bool {
-        pandoc::reads(path).is_some_and(|format| format != "html")
+    /// Whether a file is no text itself, but Pandoc finds one in it. LaTeX and the like are texts and are opened.
+    pub(super) fn is_only_imported(path: &Path) -> bool {
+        matches!(pandoc::reads(path), Some("docx" | "odt" | "epub"))
     }
 
     /// Reads a file of another kind into a new tab as Markdown. The file itself is left alone.
     pub fn import_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let found = pandoc::find(&cx.global::<Settings>().pandoc);
-        if found.is_none() && Self::is_imported(&path) {
+        if found.is_none() && pandoc::reads(&path).is_some_and(|format| format != "html") {
             return self.pandoc_is_missing(window, cx);
         }
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

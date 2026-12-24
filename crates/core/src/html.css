@@ -85,13 +85,13 @@ h1, h2, h3, h4, h5, h6 { hyphens: manual; }
 h1 { font-size: 2.1em; font-weight: 400; margin-bottom: 1em; letter-spacing: -.01em; }
 h2 { font-size: 1.45em; margin-top: 2em; } h3 { font-size: 1.15em; } h4, h5, h6 { font-size: 1em; font-style: italic; }
 blockquote { font-style: italic; border-left-width: 2px; } .alert { font-style: normal; }
-table { font-size: .92em; }
+table { font-size: .92em; font-variant-numeric: lining-nums; }
 th, td { border-width: 0 0 1px; padding-left: 0; padding-right: 1.4em; } th { background: none; border-bottom: 1.5px solid var(--soft); }
 hr { border: 0; text-align: center; margin: 2.2em 0; } hr::before { content: "⁂"; color: var(--soft); }
 @media print { :root { --size: 14.5px; --bg: #fff; } }
 /*= compact */
 :root { --size: 14px; --leading: 1.45; --width: 62rem; --gap: .7em; }
-article { padding-top: 1.5rem; }
+@media screen { article { padding-top: 1.5rem; } }
 h1, h2, h3, h4, h5, h6 { margin: 1.1em 0 .4em; }
 h1 { font-size: 1.6em; } h2 { font-size: 1.3em; } h3 { font-size: 1.12em; }
 hr { margin: 1.2em 0; } pre { padding: .7em .9em; }
