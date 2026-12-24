@@ -304,8 +304,6 @@ pub async fn open_window(
     };
     tick("window");
     let hwnd = window.update(cx, |_, window, cx| {
-        // Asked for from within the frame, it comes when the frame is on its way to the screen.
-        window.on_next_frame(|_, cx| cx.spawn(async |_| tick("first frame shown")).detach());
         let (handle, hwnd) = (window.window_handle(), win::dress(window, cx));
         window.on_window_should_close(cx, move |window, cx| closing(handle, window, cx));
         cx.global_mut::<Desk>().windows.push(Open {
@@ -321,6 +319,11 @@ pub async fn open_window(
     let hwnd = hwnd.ok()?;
     if offscreen {
         win::park(hwnd, SIZE);
+    }
+    if seen {
+        // A small file is there already. It does not wait for the screen to ask for a frame.
+        win::paint_now(hwnd);
+        tick("first frame");
     }
     Some((window, workspace, hwnd))
 }
@@ -453,6 +456,7 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     // A covered window gets no frames of its own accord, so there is nothing to wait for: it is drawn here and now.
     let _ = window.update(cx, |_, window, _| window.refresh());
     win::paint_now(hwnd);
+    win::settle();
     win::cover(hwnd, false);
     tick("awake");
 }
