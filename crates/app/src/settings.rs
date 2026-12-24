@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Task};
-use anytext_core::file::Stamp;
+use bolttext_core::file::Stamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::theme;
@@ -377,7 +377,7 @@ impl Session {
         if value.get("windows").is_some() {
             return serde_json::from_value(value).ok();
         }
-        // AnyText 0.1 had one window.
+        // BoltText 0.1 had one window.
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct First {
@@ -488,7 +488,7 @@ fn write<T: Serialize>(file: &Path, value: &T) -> bool {
     if let Some(folder) = file.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    let written = anytext_core::file::write_whole(file, &text);
+    let written = bolttext_core::file::write_whole(file, &text);
     if let Err(error) = &written {
         eprintln!("Could not write {}: {error}", file.display());
     }
@@ -526,7 +526,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("drafts")).unwrap();
         std::fs::write(dir.path().join("drafts/1-1.txt"), "написанное").unwrap();
-        std::fs::write(dir.path().join("drafts/.1-2.txt.1.anytext"), "напис").unwrap();
+        std::fs::write(dir.path().join("drafts/.1-2.txt.1.bolttext"), "напис").unwrap();
         for damaged in [Some("{ \"windows\": ["), Some(""), Some("{ \"windows\": 5 }"), None] {
             match damaged {
                 Some(text) => std::fs::write(dir.path().join("session.json"), text).unwrap(),
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn the_session_of_the_first_anytext_is_read() {
+    fn the_session_of_the_first_bolttext_is_read() {
         let dir = tempfile::tempdir().unwrap();
         let old = r#"{ "folder": "C:/a", "files": [{ "path": "C:/a/b.md", "caret": 5 }], "active": 0, "recent": ["C:/x.txt"],
             "window": [[1.0, 2.0, 900.0, 700.0], false] }"#;

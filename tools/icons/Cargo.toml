@@ -1,5 +1,5 @@
 [package]
-name = "anytext-icons"
+name = "bolttext-icons"
 description = "Writes the icon as the files that packages want"
 version.workspace = true
 edition.workspace = true

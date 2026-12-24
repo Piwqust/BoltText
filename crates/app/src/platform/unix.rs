@@ -32,7 +32,7 @@ pub fn when_asked_to_end() -> async_channel::Receiver<()> {
         for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
             let mut now: libc::sigaction = std::mem::zeroed();
             libc::sigaction(signal, std::ptr::null(), &mut now);
-            // `nohup anytext` wants that one to go unheard.
+            // `nohup bolttext` wants that one to go unheard.
             if now.sa_sigaction != libc::SIG_IGN {
                 libc::sigaddset(&mut asked, signal);
             }
@@ -80,16 +80,16 @@ pub fn private_folder(folder: &Path) -> bool {
 fn runtime_folder() -> PathBuf {
     let given = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|f| f.is_absolute() && f.is_dir());
     let folder = match given {
-        Some(given) => given.join("anytext"),
+        Some(given) => given.join("bolttext"),
         // SAFETY: only tells a number.
-        None => std::env::temp_dir().join(format!("anytext-{}", unsafe { libc::geteuid() })),
+        None => std::env::temp_dir().join(format!("bolttext-{}", unsafe { libc::geteuid() })),
     };
     if private_folder(&folder) { folder } else { super::settings_folder() }
 }
 
-// One window for all files. The first AnyText listens on a socket; those started later tell it what to open and leave.
+// One window for all files. The first BoltText listens on a socket; those started later tell it what to open and leave.
 
-/// Everybody at this computer has a AnyText of his own, and so has every folder of settings.
+/// Everybody at this computer has a BoltText of his own, and so has every folder of settings.
 pub fn pipe_name(folder: Option<&Path>) -> String {
     use std::hash::{Hash as _, Hasher as _};
     // Short: a socket may have a name of a hundred bytes with all its folders.
@@ -101,7 +101,7 @@ pub fn pipe_name(folder: Option<&Path>) -> String {
     runtime_folder().join(name).to_string_lossy().into_owned()
 }
 
-/// Tells the AnyText that is running what to do. False: there is none.
+/// Tells the BoltText that is running what to do. False: there is none.
 pub fn hand_over(pipe: &str, text: &str) -> bool {
     let Ok(mut stream) = UnixStream::connect(pipe) else { return false };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -139,7 +139,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_second_anytext_hands_its_files_to_the_first() {
+    fn a_second_bolttext_hands_its_files_to_the_first() {
         let dir = tempfile::tempdir().unwrap();
         let pipe = dir.path().join("a.sock").display().to_string();
         let files = "/тексты/письмо маме.txt\nb.md";

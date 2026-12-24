@@ -4,7 +4,7 @@
 use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::Global;
-use anytext_spell::Speller;
+use bolttext_spell::Speller;
 
 use super::{layout::Rect, *};
 

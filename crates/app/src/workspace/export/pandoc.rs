@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use anytext_core::{file, from_html, html};
+use bolttext_core::{file, from_html, html};
 
 use super::make::{Temporary, Text};
 use crate::{

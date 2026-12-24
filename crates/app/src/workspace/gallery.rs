@@ -14,7 +14,7 @@ use crate::{
     theme::{DISPLAY, Look, MONO, UI},
     ui::icon,
 };
-use anytext_core::syntax::Token;
+use bolttext_core::syntax::Token;
 
 actions!(gallery, [Left, Right, Up, Down, Take, Leave]);
 
@@ -290,7 +290,7 @@ pub fn sheet(title: &'static str, theirs: &Look, settled: bool, cx: &App) -> gpu
                                 .child(word("let", theirs.token(Token::Keyword)))
                                 .child(word("page", theirs.ink))
                                 .child(word("=", theirs.token(Token::Operator)))
-                                .child(word("\"AnyText\"", theirs.token(Token::String))),
+                                .child(word("\"BoltText\"", theirs.token(Token::String))),
                         )
                         .child(
                             div()

@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui_kit::{App, AppContext as _, Asset, Hsla, RenderImage, SharedString, Task};
-use anytext_diagrams::{Kind, Style};
+use bolttext_diagrams::{Kind, Style};
 use resvg::usvg;
 
 use super::{Editor, drawn::Sketch, layout::Type};
@@ -154,7 +154,7 @@ impl Editor {
     }
 
     /// Lines have come or gone: the pictures move along with their blocks.
-    pub(super) fn move_sketches(&mut self, change: &anytext_core::Change) {
+    pub(super) fn move_sketches(&mut self, change: &bolttext_core::Change) {
         if change.lines_inserted == change.lines_removed || self.sketches.last.is_empty() {
             return;
         }
@@ -172,7 +172,7 @@ fn bytes(colour: Hsla) -> [u8; 3] {
 }
 
 fn draw(kind: Kind, source: &str, style: &Style, room: f32, scale: f32) -> Result<Sketch, String> {
-    let drawing = anytext_diagrams::draw(kind, source, style).map_err(|mistake| match mistake.line {
+    let drawing = bolttext_diagrams::draw(kind, source, style).map_err(|mistake| match mistake.line {
         Some(line) => format!("{} {}: {}", t("Line", "Строка"), line + 1, mistake.text),
         None => mistake.text,
     })?;

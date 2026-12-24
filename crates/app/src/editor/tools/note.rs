@@ -1,6 +1,6 @@
 //! A bubble at a footnote that was clicked: the beginning of the note, and the way to it.
 
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Doc, InlineKind, LineKind},

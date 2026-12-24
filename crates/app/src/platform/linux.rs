@@ -29,14 +29,14 @@ fn base(variable: &str, usual: &str) -> PathBuf {
 
 /// Where the settings, the keys, the session and the drafts live. Unsaved texts are nobody else's business.
 pub fn settings_folder() -> PathBuf {
-    let folder = base("XDG_CONFIG_HOME", ".config").join("anytext");
+    let folder = base("XDG_CONFIG_HOME", ".config").join("bolttext");
     super::private_folder(&folder);
     folder
 }
 
 /// For files that are needed for a moment. `/tmp` belongs to everybody at this computer.
 pub fn scratch() -> PathBuf {
-    let folder = base("XDG_CACHE_HOME", ".cache").join("anytext");
+    let folder = base("XDG_CACHE_HOME", ".cache").join("bolttext");
     super::private_folder(&folder);
     folder
 }
@@ -127,7 +127,7 @@ pub fn raise(window: &Window, leave: Option<&str>) {
     }
 }
 
-/// The leave this program was started with, for the AnyText that is running.
+/// The leave this program was started with, for the BoltText that is running.
 pub fn leave() -> Option<String> {
     std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|token| !token.is_empty())
 }

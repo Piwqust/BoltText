@@ -1,5 +1,5 @@
 name: Something is wrong
-description: AnyText crashed, damaged a file, shows something wrong, or does not do what it says
+description: BoltText crashed, damaged a file, shows something wrong, or does not do what it says
 labels: ["bug"]
 body:
   - type: textarea
@@ -26,8 +26,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version of AnyText
-      description: "`anytext --version`, or Help → About."
+      label: Version of BoltText
+      description: "`bolttext --version`, or Help → About."
     validations:
       required: true
   - type: dropdown

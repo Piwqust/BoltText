@@ -134,7 +134,7 @@ impl Workspace {
             return self.pandoc_is_missing(window, cx);
         }
         // Two reports may have one name. The images of the first one stay what they are.
-        let media = anytext_core::folder::free(&cx.global::<desk::Desk>().folder().join("imported"), &name_of(&path));
+        let media = bolttext_core::folder::free(&cx.global::<desk::Desk>().folder().join("imported"), &name_of(&path));
         self.opening = Some(name_of(&path));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -167,7 +167,7 @@ fn own_css(css: &str) -> String {
     css.to_string()
 }
 
-/// Gives a page to the browser of the person. AnyText itself may be what opens `.html` files, so the browser is asked
+/// Gives a page to the browser of the person. BoltText itself may be what opens `.html` files, so the browser is asked
 /// by name. In checks nobody is to see anything: then it is only told where the page lies.
 fn open_in_browser(page: &Path) -> Result<(), String> {
     if win::is_hidden() {

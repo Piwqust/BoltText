@@ -1,6 +1,6 @@
-/* What macOS says about AnyText when it asks the person, in Russian. */
-"NSDocumentsFolderUsageDescription" = "AnyText открывает и сохраняет здесь ваши тексты.";
-"NSDesktopFolderUsageDescription" = "AnyText открывает и сохраняет здесь ваши тексты.";
-"NSDownloadsFolderUsageDescription" = "AnyText открывает и сохраняет здесь ваши тексты.";
-"NSRemovableVolumesUsageDescription" = "AnyText открывает и сохраняет ваши тексты на этом диске.";
-"NSNetworkVolumesUsageDescription" = "AnyText открывает и сохраняет ваши тексты на этом диске.";
+/* What macOS says about BoltText when it asks the person, in Russian. */
+"NSDocumentsFolderUsageDescription" = "BoltText открывает и сохраняет здесь ваши тексты.";
+"NSDesktopFolderUsageDescription" = "BoltText открывает и сохраняет здесь ваши тексты.";
+"NSDownloadsFolderUsageDescription" = "BoltText открывает и сохраняет здесь ваши тексты.";
+"NSRemovableVolumesUsageDescription" = "BoltText открывает и сохраняет ваши тексты на этом диске.";
+"NSNetworkVolumesUsageDescription" = "BoltText открывает и сохраняет ваши тексты на этом диске.";

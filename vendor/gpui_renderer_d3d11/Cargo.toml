@@ -1,7 +1,7 @@
 # gpui_renderer_d3d11 0.3.0 (https://crates.io/crates/gpui_renderer_d3d11, Apache-2.0, see LICENSE-APACHE)
 # with one change: the first frames do not wait for the driver of the graphics card (some 200 ms). Windows' own
 # software renderer (WARP) draws them; once the first one is on the screen the driver is loaded on a thread, and
-# every window goes over to it with its next frame. The places are marked with "AnyText:"; those that belong to it in
+# every window goes over to it with its next frame. The places are marked with "BoltText:"; those that belong to it in
 # gpui_platform_windows too.
 
 [package]

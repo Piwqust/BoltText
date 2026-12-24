@@ -654,8 +654,8 @@ impl<'a> Writer<'a, '_> {
         }
         if marks.diagrams
             && purpose == Purpose::Page
-            && let Some(kind) = anytext_diagrams::Kind::of(&word)
-            && let Ok(drawing) = anytext_diagrams::draw(kind, &text, &diagram_style())
+            && let Some(kind) = bolttext_diagrams::Kind::of(&word)
+            && let Ok(drawing) = bolttext_diagrams::draw(kind, &text, &diagram_style())
         {
             return self.raw(format!("<figure class=\"diagram\">{}</figure>\n", drawing.svg));
         }
@@ -779,8 +779,8 @@ fn back_name(note: usize, time: usize) -> String {
 }
 
 /// Diagrams are always drawn dark on light: they lie on a sheet of their own.
-fn diagram_style() -> anytext_diagrams::Style {
-    anytext_diagrams::Style {
+fn diagram_style() -> bolttext_diagrams::Style {
+    bolttext_diagrams::Style {
         dark: false,
         paper: [0xFF, 0xFF, 0xFF],
         panel: [0xF4, 0xF6, 0xF8],

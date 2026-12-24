@@ -1,5 +1,5 @@
 [package]
-name = "anytext-diagrams"
+name = "bolttext-diagrams"
 description = "Diagrams written as text, drawn as SVG"
 version.workspace = true
 edition.workspace = true

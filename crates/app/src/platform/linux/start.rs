@@ -26,10 +26,10 @@ pub fn is_wayland() -> bool {
 
 /// Called early in `main`: it writes into the environment, the only place GPUI asks.
 ///
-/// `offscreen`: a check is running. It is laid out and drawn nowhere, unless ANYTEXT_PICTURES says that the desktop
+/// `offscreen`: a check is running. It is laid out and drawn nowhere, unless BOLTTEXT_PICTURES says that the desktop
 /// itself draws into memory (`tools/smoke.py`): then the window opens there, for pictures of it.
 pub fn prepare(offscreen: bool) -> Result<(), String> {
-    if offscreen && std::env::var_os("ANYTEXT_PICTURES").is_none() {
+    if offscreen && std::env::var_os("BOLTTEXT_PICTURES").is_none() {
         // SAFETY: the only other thread waits for a signal and does not look into the environment.
         unsafe { std::env::set_var("GPUI_HEADLESS", "1") };
         return Ok(());
@@ -57,12 +57,12 @@ fn say_what_stops_the_start() {
         before(panic);
         if std::thread::current().name() == Some("main") && !OPENED.swap(true, Ordering::Relaxed) {
             let said = t(
-                "AnyText could not open its window. If the graphics driver is missing: most systems call the packages mesa-vulkan-drivers and libegl1 or mesa-libEGL.",
-                "AnyText не смог открыть окно. Возможно, не хватает драйвера видеокарты: пакеты чаще всего называются mesa-vulkan-drivers и libegl1 или mesa-libEGL.",
+                "BoltText could not open its window. If the graphics driver is missing: most systems call the packages mesa-vulkan-drivers and libegl1 or mesa-libEGL.",
+                "BoltText не смог открыть окно. Возможно, не хватает драйвера видеокарты: пакеты чаще всего называются mesa-vulkan-drivers и libegl1 или mesa-libEGL.",
             );
             eprintln!("{said}");
             // Without a window, by whatever the desktop has for such words.
-            let _ = std::process::Command::new("notify-send").args(["-i", "anytext", "AnyText", said]).status();
+            let _ = std::process::Command::new("notify-send").args(["-i", "bolttext", "BoltText", said]).status();
         }
     }));
 }
@@ -87,7 +87,7 @@ fn desktop(var: Vars) -> Result<Desktop, String> {
         return if x11 {
             Ok(Desktop::X11 { instead: false })
         } else {
-            Err("AnyText needs a desktop to open its window on: neither WAYLAND_DISPLAY nor DISPLAY is set.".into())
+            Err("BoltText needs a desktop to open its window on: neither WAYLAND_DISPLAY nor DISPLAY is set.".into())
         };
     };
     let socket = var("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default().join(&name);

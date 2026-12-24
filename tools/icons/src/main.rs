@@ -1,10 +1,10 @@
 //! Writes the icon as the files that packages want, made by the same code as the one in the program.
 //!
 //! ```text
-//! cargo run --release -p anytext-icons -- <folder>
-//!   <folder>/hicolor/48x48/apps/anytext.png ...    for Linux, in the folders its desktops look into
-//!   <folder>/anytext.icns                          for macOS
-//!   <folder>/anytext.ico                           for the installer of Windows
+//! cargo run --release -p bolttext-icons -- <folder>
+//!   <folder>/hicolor/48x48/apps/bolttext.png ...    for Linux, in the folders its desktops look into
+//!   <folder>/bolttext.icns                          for macOS
+//!   <folder>/bolttext.ico                           for the installer of Windows
 //! ```
 
 use std::{fs, path::PathBuf};
@@ -29,14 +29,14 @@ const KINDS: &[(&[u8; 4], u32)] = &[
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = std::env::args_os().nth(1).map(PathBuf::from).ok_or("Where to? anytext-icons <folder>")?;
+    let folder = std::env::args_os().nth(1).map(PathBuf::from).ok_or("Where to? bolttext-icons <folder>")?;
     for side in [16, 22, 24, 32, 48, 64, 128, 256, 512] {
         let place = folder.join(format!("hicolor/{side}x{side}/apps"));
         fs::create_dir_all(&place)?;
-        fs::write(place.join("anytext.png"), icon::render(side, false).encode_png()?)?;
+        fs::write(place.join("bolttext.png"), icon::render(side, false).encode_png()?)?;
     }
-    fs::write(folder.join("anytext.icns"), icns()?)?;
-    fs::write(folder.join("anytext.ico"), ico::file(ico::SIZES))?;
+    fs::write(folder.join("bolttext.icns"), icns()?)?;
+    fs::write(folder.join("bolttext.ico"), ico::file(ico::SIZES))?;
     Ok(())
 }
 

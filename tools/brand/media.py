@@ -1,6 +1,6 @@
 """Takes the pictures of the README from the real program, in a window nobody sees.
 
-    python tools/brand/media.py target/release/anytext.exe [name ...]
+    python tools/brand/media.py target/release/bolttext.exe [name ...]
 
 Writes docs/media/{window,themes,marks,diagrams,code}-{light,dark}.{png,webp}. Needs Pillow. Without names it makes all of them.
 """
@@ -21,7 +21,7 @@ LIGHT, DARK = "Paper", "Ink"
 
 def run(exe, steps, **settings):
     """Runs the steps in a hidden window and gives back its pictures, in the order they were taken."""
-    with tempfile.TemporaryDirectory(prefix="anytext-media-") as folder:
+    with tempfile.TemporaryDirectory(prefix="bolttext-media-") as folder:
         folder = Path(folder)
         given = {"language": "en", "stay_ready": False, "startup": "blank", "caret_glide": False, "light_theme": LIGHT, "dark_theme": DARK}
         (folder / "settings.json").write_text(json.dumps(given | settings), "utf8")
@@ -77,7 +77,7 @@ def marks(exe):
     """The cursor walks through a sentence, and the marks come and go."""
     text = ("Marks are there only **where you are writing**. Everywhere else you read a *finished page*, "
             "with [links](https://example.org) and `code` as they should look.\n")
-    with tempfile.TemporaryDirectory(prefix="anytext-marks-") as folder:
+    with tempfile.TemporaryDirectory(prefix="bolttext-marks-") as folder:
         file = Path(folder) / "Marks.md"
         file.write_text(text, "utf8")
         for dark in (False, True):
@@ -109,7 +109,7 @@ def main():
     if wanted("window"):
         still("window", ["size 1240 780", f"open {welcome}", "wait 900"], exe, toc=True)
     if wanted("themes"):
-        still("themes", ["size 1240 700", f"open {everything}", "wait 900", "do anytext::PickTheme", "wait 500", "key down", "wait 500"], exe, toc=False)
+        still("themes", ["size 1240 700", f"open {everything}", "wait 900", "do bolttext::PickTheme", "wait 500", "key down", "wait 500"], exe, toc=False)
     if wanted("marks"):
         marks(exe)
 

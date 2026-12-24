@@ -39,7 +39,7 @@ pub struct D3D11Session {
 impl D3D11Session {
     /// Creates the device set shared by the windows of a platform instance.
     pub fn new(disable_direct_composition: bool) -> Result<Self> {
-        // AnyText: the first frames do not wait for the graphics driver, see `take_over`. (Without
+        // BoltText: the first frames do not wait for the graphics driver, see `take_over`. (Without
         // DirectComposition a window has only one swap chain: the change could be seen.)
         let stand_in = (!disable_direct_composition)
             .then(DirectXDevices::stand_in)
@@ -82,13 +82,13 @@ impl D3D11Session {
         renderer.handle_device_lost(&self.devices)
     }
 
-    /// AnyText: whether the graphics card has just come to replace the stand-in. Nothing is lost:
+    /// BoltText: whether the graphics card has just come to replace the stand-in. Nothing is lost:
     /// every window goes over with its next frame, see `take_over`.
     pub fn takes_over(&self) -> bool {
         self.takes_over
     }
 
-    /// AnyText: lets the graphics card draw a window which the stand-in has drawn so far. True: all
+    /// BoltText: lets the graphics card draw a window which the stand-in has drawn so far. True: all
     /// of the window must be drawn anew. One that cannot go over stays with the stand-in.
     pub fn take_over(&self, renderer: &mut D3D11Renderer) -> bool {
         if self.devices.is_stand_in || !renderer.draws_with_stand_in() {
@@ -113,7 +113,7 @@ impl D3D11Session {
         on_recovered: impl Fn(&D3D11Session) + Send + 'static,
     ) -> impl FnMut() -> Result<()> + Send + 'static {
         let mut graphics = self.clone();
-        // AnyText: the graphics card, once it was asked for: when the first frame is on the screen,
+        // BoltText: the graphics card, once it was asked for: when the first frame is on the screen,
         // so that loading the driver does not hold it up on a computer with few cores.
         let mut hardware: Option<Receiver<DirectXDevices>> = None;
         let mut waits_for_frame = self.devices.is_stand_in;
@@ -150,7 +150,7 @@ impl D3D11Session {
                     .context("Failed to recreate new DirectX devices after device lost")
             })?;
             log::info!("DirectX devices successfully recreated.");
-            // AnyText: these are the graphics card's already.
+            // BoltText: these are the graphics card's already.
             (hardware, waits_for_frame) = (None, false);
 
             on_recovered(&graphics);
@@ -159,10 +159,10 @@ impl D3D11Session {
     }
 }
 
-/// AnyText: whether a window has drawn its first frame.
+/// BoltText: whether a window has drawn its first frame.
 pub(crate) static FRAME_SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// AnyText: loads the graphics driver on a thread. It hangs up without devices if there is no graphics
+/// BoltText: loads the graphics driver on a thread. It hangs up without devices if there is no graphics
 /// card.
 fn load_hardware() -> Receiver<DirectXDevices> {
     let (tell, hear) = mpsc::channel();

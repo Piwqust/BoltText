@@ -1,4 +1,4 @@
-# How AnyText is put together
+# How BoltText is put together
 
 Four crates. Only one of them knows that there is a window.
 
@@ -67,7 +67,7 @@ more time with `SEEDS=60 cargo test random_keys`.
 Pictures and times, without a window on the screen:
 
 ```sh
-anytext --offscreen --data /tmp/empty --do steps.txt
+bolttext --offscreen --data /tmp/empty --do steps.txt
 ```
 
 The steps are listed at the top of [drive.rs](../crates/app/src/drive.rs). `frames 200 60` in such a script scrolls two hundred times and

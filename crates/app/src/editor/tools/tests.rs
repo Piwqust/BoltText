@@ -587,7 +587,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
         editor::tables::{Change, Stand},
         settings::{self, Appearance},
     };
-    use anytext_core::markdown::LineKind;
+    use bolttext_core::markdown::LineKind;
     const TEXTS: &[&str] =
         &["x", "слово ", "|", "- ", "1. ", "# ", "**", "_", "(", "```", "é", "\u{1F469}\u{200D}\u{1F4BB}", "$x$", "<br>", "/"];
     const KEYS: &[&str] = &[

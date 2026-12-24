@@ -2,7 +2,7 @@
 //! parsed again yet.
 
 use gpui_kit::Context;
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
 };

@@ -1,6 +1,6 @@
 //! Things that are moved with the mouse: blocks, rows and columns, selected text, the edge of a picture.
 
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::Lines as _,
     markdown::{Align, Row},

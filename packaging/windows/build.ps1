@@ -1,9 +1,9 @@
-# AnyText for Windows as people get it: anytext-setup.exe and anytext-windows-x64.zip, in dist\windows.
+# BoltText for Windows as people get it: bolttext-setup.exe and bolttext-windows-x64.zip, in dist\windows.
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 #
 #   -Local         quicker to build, larger (the profile "local")
-#   -Arch arm64    for 64-bit ARM: anytext-windows-arm64.zip and anytext-setup-arm64.exe
+#   -Arch arm64    for 64-bit ARM: bolttext-windows-arm64.zip and bolttext-setup-arm64.exe
 #   -NoBuild       packs the program that is already built
 #   -NoSetup       only the zip: nothing but Rust is needed for it
 #   -Out <folder>
@@ -42,17 +42,17 @@ function Invoke-Tool([string]$what, [string[]]$words) {
 Push-Location $root
 try {
     if (-not $NoBuild) {
-        Invoke-Tool cargo @('build', '--locked', '--profile', $suits, '--target', $triple, '-p', 'anytext')
+        Invoke-Tool cargo @('build', '--locked', '--profile', $suits, '--target', $triple, '-p', 'bolttext')
     }
     $icons = Join-Path $target 'icons'
-    if (-not $NoSetup) { Invoke-Tool cargo @('run', '--locked', '--release', '-p', 'anytext-icons', '--', $icons) }
+    if (-not $NoSetup) { Invoke-Tool cargo @('run', '--locked', '--release', '-p', 'bolttext-icons', '--', $icons) }
 } finally { Pop-Location }
 $work = Join-Path $target "package-$Arch"
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
-$inside = Join-Path $work 'AnyText'
+$inside = Join-Path $work 'BoltText'
 New-Item -ItemType Directory -Force -Path $inside | Out-Null
-$exe = Join-Path $inside 'anytext.exe'
-Copy-Item -LiteralPath (Join-Path $target "$triple\$suits\anytext.exe") -Destination $exe
+$exe = Join-Path $inside 'bolttext.exe'
+Copy-Item -LiteralPath (Join-Path $target "$triple\$suits\bolttext.exe") -Destination $exe
 $has = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if ($has -notlike "$version*") { throw "The program is of version $has, and Cargo.toml says $version" }
 
@@ -71,7 +71,7 @@ if ($env:SIGN_CERTIFICATE) {
 # ---- the zip
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $inside 'LICENSE.txt')
 Copy-Item -LiteralPath $notices -Destination $inside
-$zip = Join-Path $Out "anytext-windows-$Arch.zip"
+$zip = Join-Path $Out "bolttext-windows-$Arch.zip"
 Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $inside -DestinationPath $zip -CompressionLevel Optimal
 Write-Output "$zip  $([math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)) MB"
@@ -82,9 +82,9 @@ $places = @($env:ISCC, (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Sel
 $places += foreach ($base in ${env:ProgramFiles(x86)}, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs')) { Join-Path $base 'Inno Setup 6\ISCC.exe' }
 $iscc = $places | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 is missing: https://jrsoftware.org/isdl.php. Or give -NoSetup' }
-$name = if ($Arch -eq 'x64') { 'anytext-setup' } else { "anytext-setup-$Arch" }
+$name = if ($Arch -eq 'x64') { 'bolttext-setup' } else { "bolttext-setup-$Arch" }
 $suited = if ($Arch -eq 'x64') { 'x64compatible' } else { 'arm64' }
-$words = @('/Q', "/DVersion=$version", "/DExe=$exe", "/DIcon=$(Join-Path $icons 'anytext.ico')", "/DNotices=$notices", "/DArch=$suited", "/DName=$name", "/O$Out")
+$words = @('/Q', "/DVersion=$version", "/DExe=$exe", "/DIcon=$(Join-Path $icons 'bolttext.ico')", "/DNotices=$notices", "/DArch=$suited", "/DName=$name", "/O$Out")
 if ($sign) {
     # Inno Setup wants its quotes as $q and puts the file in place of $f.
     $quoted = ($sign | ForEach-Object { if ($_ -match '[\s\\]') { "`$q$_`$q" } else { $_ } }) -join ' '

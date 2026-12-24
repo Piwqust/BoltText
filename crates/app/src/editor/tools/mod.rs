@@ -26,7 +26,7 @@ use gpui_kit::{
     Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, actions,
     assets::IconName, component::tooltip::Tooltip, div, ease_out_quint, point, prelude::FluentBuilder as _, px, size,
 };
-use anytext_core::buffer::Lines as _;
+use bolttext_core::buffer::Lines as _;
 
 use self::{carry::Carry, pick::Pick, size::Size};
 use super::{
@@ -217,7 +217,7 @@ impl Editor {
         }
         if let Some((range, _)) = self.tools.picture.take().and_then(|at| self.picture_source(at)) {
             // One goes on writing after a picture that was clicked.
-            self.selection = anytext_core::Selection::caret(range.end);
+            self.selection = bolttext_core::Selection::caret(range.end);
         }
         false
     }

@@ -8,7 +8,7 @@ use gpui_kit::{
     component::tooltip::Tooltip,
     div, svg,
 };
-use anytext_core::kinds::FileKind;
+use bolttext_core::kinds::FileKind;
 
 use crate::theme::u;
 
@@ -178,7 +178,7 @@ icon_assets!(
     ]
 );
 
-/// The kit's icons and the ones only AnyText needs.
+/// The kit's icons and the ones only BoltText needs.
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -246,7 +246,7 @@ pub fn file_icon(kind: FileKind) -> IconName {
 }
 
 /// The name of a language as the person reads it.
-pub fn name_of_language(language: anytext_core::syntax::Language) -> &'static str {
+pub fn name_of_language(language: bolttext_core::syntax::Language) -> &'static str {
     if language.is_plain() { crate::i18n::t("Plain text", "Обычный текст") } else { language.name() }
 }
 

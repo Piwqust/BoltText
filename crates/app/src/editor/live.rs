@@ -6,7 +6,7 @@
 use std::{ops::Range, sync::Arc};
 
 use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
-use anytext_core::{
+use bolttext_core::{
     markdown::{self, Alert, Align, Doc, Inline, InlineKind, Line, LineKind, MetaForm, Part, Row as TableRow},
     syntax::Span,
 };

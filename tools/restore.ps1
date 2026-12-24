@@ -1,10 +1,10 @@
-# Gives text files back to the programs that opened them before AnyText.
+# Gives text files back to the programs that opened them before BoltText.
 #
 #   powershell -ExecutionPolicy Bypass -File restore.ps1 [-Remove]
 #
-# -Remove also takes AnyText itself away. Settings and drafts in %APPDATA%\AnyText stay: there may be unsaved texts.
+# -Remove also takes BoltText itself away. Settings and drafts in %APPDATA%\BoltText stay: there may be unsaved texts.
 #
-# Programs that were chosen by hand in Windows were never touched. Where AnyText was chosen by hand meanwhile, that choice is
+# Programs that were chosen by hand in Windows were never touched. Where BoltText was chosen by hand meanwhile, that choice is
 # taken back; the one before it is sealed by Windows and cannot be written again, so these types are named at the end.
 param(
     [switch]$Remove,
@@ -28,14 +28,14 @@ foreach ($was in (Get-Content -LiteralPath $saved -Raw -Encoding UTF8 | ConvertF
     $key = "$classes\$($was.type)"
     $with = "$key\OpenWithProgids"
     if (Test-Path -LiteralPath $with) {
-        foreach ($name in (Get-Item -LiteralPath $with).Property | Where-Object { $_ -like 'AnyText.*' }) {
+        foreach ($name in (Get-Item -LiteralPath $with).Property | Where-Object { $_ -like 'BoltText.*' }) {
             Remove-ItemProperty -LiteralPath $with -Name $name
         }
     }
     $choice = "$choices\$($was.type)\UserChoice"
     $now = if (Test-Path -LiteralPath $choice) { (Get-Item -LiteralPath $choice).GetValue('ProgId') } else { $null }
-    if ("$now" -match '^(AnyText\.|Applications\\AnyText)') {
-        try { Remove-Choice $was.type } catch { Write-Output "Windows keeps AnyText for $($was.type)" }
+    if ("$now" -match '^(BoltText\.|Applications\\BoltText)') {
+        try { Remove-Choice $was.type } catch { Write-Output "Windows keeps BoltText for $($was.type)" }
         $now = $null
         if ($was.choice) { $again += "$($was.type) ($($was.choice))" }
     }
@@ -50,7 +50,7 @@ foreach ($was in (Get-Content -LiteralPath $saved -Raw -Encoding UTF8 | ConvertF
         $open.DeleteValue('', $false)
         $open.Close()
         if (-not $was.had_key) {
-            # Made for AnyText; it goes unless somebody else has written into it since.
+            # Made for BoltText; it goes unless somebody else has written into it since.
             foreach ($made in $with, $key) {
                 $empty = (Test-Path -LiteralPath $made) -and -not (Get-Item -LiteralPath $made).ValueCount -and -not (Get-Item -LiteralPath $made).SubKeyCount
                 if ($empty) { Remove-Item -LiteralPath $made -Force }
@@ -63,16 +63,16 @@ if ($again) {
     Write-Output "Choose these again in Windows, it does not let a program do that: $($again -join ', ')"
 }
 if ($Remove) {
-    $exe = Join-Path $folder 'AnyText.exe'
+    $exe = Join-Path $folder 'BoltText.exe'
     if (Test-Path -LiteralPath $exe) { & $exe --quit | Out-Null; Start-Sleep -Milliseconds 1500 }
-    $keys = @('AnyText.Markdown', 'AnyText.Text', 'AnyText.Data', 'AnyText.Code', 'Applications\AnyText.exe') | ForEach-Object { "$classes\$_" }
-    $keys += "$Registry\AnyText", "$Registry\Microsoft\Windows\CurrentVersion\App Paths\AnyText.exe", "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\AnyText"
+    $keys = @('BoltText.Markdown', 'BoltText.Text', 'BoltText.Data', 'BoltText.Code', 'Applications\BoltText.exe') | ForEach-Object { "$classes\$_" }
+    $keys += "$Registry\BoltText", "$Registry\Microsoft\Windows\CurrentVersion\App Paths\BoltText.exe", "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BoltText"
     $keys | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force }
-    Remove-ItemProperty "$Registry\RegisteredApplications" -Name AnyText -ErrorAction SilentlyContinue
-    Remove-ItemProperty "$Registry\Microsoft\Windows\CurrentVersion\Run" -Name AnyText -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath (Join-Path $Programs 'AnyText.lnk') -ErrorAction SilentlyContinue
+    Remove-ItemProperty "$Registry\RegisteredApplications" -Name BoltText -ErrorAction SilentlyContinue
+    Remove-ItemProperty "$Registry\Microsoft\Windows\CurrentVersion\Run" -Name BoltText -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $Programs 'BoltText.lnk') -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue
-    Write-Output "AnyText is gone. The backup is still in $folder\backup"
+    Write-Output "BoltText is gone. The backup is still in $folder\backup"
 }
-Add-Type -Namespace AnyText -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
-[AnyText.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+Add-Type -Namespace BoltText -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
+[BoltText.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)

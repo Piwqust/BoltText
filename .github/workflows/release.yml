@@ -114,9 +114,9 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          packaging\windows\check.ps1 -Setup out\anytext-setup.exe
-          Expand-Archive out\anytext-windows-x64.zip -DestinationPath unpacked
-          python tools\smoke.py unpacked\AnyText\anytext.exe --out pictures
+          packaging\windows\check.ps1 -Setup out\bolttext-setup.exe
+          Expand-Archive out\bolttext-windows-x64.zip -DestinationPath unpacked
+          python tools\smoke.py unpacked\BoltText\bolttext.exe --out pictures
           if ($LASTEXITCODE) { throw 'The program out of the zip does not work' }
 
       - name: Forget the certificate
@@ -148,8 +148,8 @@ jobs:
       - name: Start it
         shell: powershell
         run: |
-          Expand-Archive out\anytext-windows-arm64.zip -DestinationPath unpacked
-          python tools\smoke.py unpacked\AnyText\anytext.exe --out pictures --blind
+          Expand-Archive out\bolttext-windows-arm64.zip -DestinationPath unpacked
+          python tools\smoke.py unpacked\BoltText\bolttext.exe --out pictures --blind
           if ($LASTEXITCODE) { throw 'It does not start' }
       - name: Write down what was built
         id: sums
@@ -209,7 +209,7 @@ jobs:
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
         run: |
           packaging/macos/build.sh --sign "$SIGN" --out dist/macos
-          mkdir out && mv dist/macos/anytext-macos-universal.dmg out/
+          mkdir out && mv dist/macos/bolttext-macos-universal.dmg out/
 
       - name: Write down what was built
         id: sums
@@ -227,7 +227,7 @@ jobs:
           metal=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() == nil ? "absent" : "there")')
           if [ "$metal" = absent ]; then echo "::warning::No Metal on this Mac: the app was not started"; exit 0; fi
           arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
-          packaging/macos/check.sh out/anytext-macos-universal.dmg check
+          packaging/macos/check.sh out/bolttext-macos-universal.dmg check
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -346,8 +346,8 @@ jobs:
           sha256sum --strict -c SHA256SUMS.txt
           # Nothing is there that nobody has written down, and nothing that is promised is missing.
           [ "$(find . -type f ! -name SHA256SUMS.txt | wc -l)" = "$(wc -l < SHA256SUMS.txt)" ]
-          for file in anytext-setup.exe anytext-windows-x64.zip anytext-macos-universal.dmg \
-            anytext-linux-{x86_64,arm64}.{AppImage,deb,rpm,tar.gz}; do
+          for file in bolttext-setup.exe bolttext-windows-x64.zip bolttext-macos-universal.dmg \
+            bolttext-linux-{x86_64,arm64}.{AppImage,deb,rpm,tar.gz}; do
             [ -s "$file" ] || { echo "::error::$file is missing"; exit 1; }
           done
 
@@ -367,4 +367,4 @@ jobs:
           if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)" = true ]; then
             gh release delete "$GITHUB_REF_NAME" --yes
           fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "AnyText $version" --notes-file notes.md files/*
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "BoltText $version" --notes-file notes.md files/*

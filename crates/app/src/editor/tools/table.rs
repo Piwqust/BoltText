@@ -2,7 +2,7 @@
 //! their menus.
 
 use gpui_kit::{MouseButton, MouseDownEvent};
-use anytext_core::markdown::LineKind;
+use bolttext_core::markdown::LineKind;
 
 use super::{
     carry::What,

@@ -1,24 +1,24 @@
-//! Our own words about AnyText: two pages of help, opened as texts to read, and the card with the version.
+//! Our own words about BoltText: two pages of help, opened as texts to read, and the card with the version.
 
 use gpui_kit::{FontWeight, component::Sizable as _};
-use anytext_core::file::OpenedText;
+use bolttext_core::file::OpenedText;
 
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Guide {
-    AnyText,
+    BoltText,
     Markdown,
 }
 
 impl Workspace {
     pub(super) fn open_guide(&mut self, guide: Guide, window: &mut Window, cx: &mut Context<Self>) {
         let (title, text) = match guide {
-            Guide::AnyText => (
-                t("How to use AnyText", "Как пользоваться AnyText"),
+            Guide::BoltText => (
+                t("How to use BoltText", "Как пользоваться BoltText"),
                 t(
-                    include_str!("../../assets/guide/anytext.en.md"),
-                    include_str!("../../assets/guide/anytext.ru.md"),
+                    include_str!("../../assets/guide/bolttext.en.md"),
+                    include_str!("../../assets/guide/bolttext.ru.md"),
                 ),
             ),
             Guide::Markdown => (
@@ -60,7 +60,7 @@ impl Workspace {
                             .text_size(u(24.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(look.strong)
-                            .child("AnyText"),
+                            .child("BoltText"),
                     )
                     .child(div().text_size(u(13.0)).text_color(look.soft).child(format!(
                         "{} {}",
@@ -76,10 +76,10 @@ impl Workspace {
                             Button::new("about-guide")
                                 .outline()
                                 .small()
-                                .label(t("How to use AnyText", "Как пользоваться AnyText"))
+                                .label(t("How to use BoltText", "Как пользоваться BoltText"))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
-                                    let _ = this.update(cx, |this, cx| this.open_guide(Guide::AnyText, window, cx));
+                                    let _ = this.update(cx, |this, cx| this.open_guide(Guide::BoltText, window, cx));
                                 }),
                         ),
                     ),

@@ -15,7 +15,7 @@ What endangers people's files or computers goes through a [private report](SECUR
 You need Rust 1.93 or later. What each system needs besides is in [docs/BUILDING.md](docs/BUILDING.md).
 
 ```sh
-cargo run --release -p anytext -- README.md
+cargo run --release -p bolttext -- README.md
 cargo test
 ```
 
@@ -29,7 +29,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-- One pull request holds one change. Its title says what is different for the person who uses AnyText.
+- One pull request holds one change. Its title says what is different for the person who uses BoltText.
 - A fix comes with a test that fails without it. `crates/app/src/tests.rs` presses real keys in a window that is drawn nowhere.
 - New words of the interface stand in both languages: `t("Save", "Сохранить")`. If you do not speak Russian, write the English
   twice and say so.
@@ -37,7 +37,7 @@ cargo test
 - If the window looks different, add pictures from before and after, light and dark. You need not take them by hand:
 
   ```sh
-  anytext --offscreen --data /tmp/empty --do steps.txt
+  bolttext --offscreen --data /tmp/empty --do steps.txt
   ```
 
   runs a script in a window nobody sees and takes pictures of it. The steps it knows are listed at the top of

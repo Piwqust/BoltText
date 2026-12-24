@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compiles AnyText inside the old base (base.Containerfile) and puts what every package is made of into
+# Compiles BoltText inside the old base (base.Containerfile) and puts what every package is made of into
 # $CARGO_TARGET_DIR/stage: the program, the libraries that not every desktop has, and the icons. Started by build.sh;
 # PROFILE says how.
 set -euo pipefail
@@ -8,15 +8,15 @@ profile=${PROFILE:-release}
 stage=$CARGO_TARGET_DIR/stage
 
 # The icons come first: they need no flags of ours.
-cargo run --locked --release -p anytext-icons -- "$CARGO_TARGET_DIR/icons"
+cargo run --locked --release -p bolttext-icons -- "$CARGO_TARGET_DIR/icons"
 
 # The program looks for its libraries beside itself first, and theirs too: DT_RPATH, which DT_RUNPATH would not do.
-export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,\$ORIGIN/../lib/anytext -C link-arg=-Wl,--disable-new-dtags"
-cargo build --locked --profile "$profile" -p anytext
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,\$ORIGIN/../lib/bolttext -C link-arg=-Wl,--disable-new-dtags"
+cargo build --locked --profile "$profile" -p bolttext
 
 rm -rf "$stage"
 mkdir -p "$stage/lib" "$stage/licenses"
-cp "$CARGO_TARGET_DIR/$profile/anytext" "$stage/anytext"
+cp "$CARGO_TARGET_DIR/$profile/bolttext" "$stage/bolttext"
 cp -r "$CARGO_TARGET_DIR/icons" "$stage/icons"
 
 # Not on every desktop, so they travel along (all three are MIT). Always ours, never one of ours beside one of the

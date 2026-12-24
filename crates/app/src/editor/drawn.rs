@@ -7,7 +7,7 @@
 use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui_kit::RenderImage;
-use anytext_core::markdown::{Line, LineKind, Page};
+use bolttext_core::markdown::{Line, LineKind, Page};
 
 use super::{
     layout::{Along, Drawing, Env, Face, Flow, LineLayout, Mark, Object, Rect, Rows, Style, Thing},

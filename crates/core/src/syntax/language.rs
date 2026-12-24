@@ -13,7 +13,7 @@ pub fn warm_up() {
     LazyLock::force(&SET);
 }
 
-/// A language AnyText knows the colours of.
+/// A language BoltText knows the colours of.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Language(usize);
 

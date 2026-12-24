@@ -4,7 +4,7 @@
 # GPUI tells when a window wants a frame (the Mac's windows are driven that way); src/frame_demand.rs says the
 # rest, `git log -- vendor/gpui_platform_windows` shows the change.
 # When GPUI does this itself, take its release and delete this folder.
-# The places marked "AnyText:" belong to the change in vendor/gpui_renderer_d3d11, see its Cargo.toml.
+# The places marked "BoltText:" belong to the change in vendor/gpui_renderer_d3d11, see its Cargo.toml.
 
 [package]
 edition = "2024"

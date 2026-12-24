@@ -5,7 +5,7 @@
 use std::{cell::RefCell, ops::Range};
 
 use gpui_kit::Context;
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{self, Alert, BlockKind, Doc, Inline, InlineKind, LineKind, ListKind, Row},

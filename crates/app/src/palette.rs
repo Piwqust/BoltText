@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     uniform_list,
 };
-use anytext_core::{Charset, search::fuzzy, syntax::Language};
+use bolttext_core::{Charset, search::fuzzy, syntax::Language};
 
 use crate::{
     glide::Glide,

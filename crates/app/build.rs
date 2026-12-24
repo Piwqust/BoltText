@@ -17,11 +17,11 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let ico = out.join("anytext.ico");
+    let ico = out.join("bolttext.ico");
     fs::write(&ico, ico::file(ico::SIZES)).unwrap();
     let mut resource = winresource::WindowsResource::new();
     resource.set_icon(ico.to_str().unwrap());
-    resource.set("ProductName", "AnyText");
-    resource.set("FileDescription", "AnyText");
+    resource.set("ProductName", "BoltText");
+    resource.set("FileDescription", "BoltText");
     resource.compile().unwrap();
 }

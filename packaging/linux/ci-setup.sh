@@ -1,6 +1,6 @@
 #!/bin/bash
 # What a fresh Ubuntu 24.04 lacks, for GitHub's computers and for a container.
-#   ci-setup.sh build    compiling AnyText on it, the tests, and pictures of its window (tools/smoke.py)
+#   ci-setup.sh build    compiling BoltText on it, the tests, and pictures of its window (tools/smoke.py)
 #   ci-setup.sh pack     build.sh and check.sh in this folder
 set -euo pipefail
 root=; [ "$(id -u)" = 0 ] || root=sudo

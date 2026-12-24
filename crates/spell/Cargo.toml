@@ -1,5 +1,5 @@
 [package]
-name = "anytext-spell"
+name = "bolttext-spell"
 description = "Spelling, with the dictionaries of the system"
 version.workspace = true
 edition.workspace = true

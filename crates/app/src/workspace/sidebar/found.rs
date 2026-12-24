@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, ops::Range};
 
-use anytext_core::search::{FileHits, Query, Where, in_folders};
+use bolttext_core::search::{FileHits, Query, Where, in_folders};
 
 use super::*;
 

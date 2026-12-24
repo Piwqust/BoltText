@@ -15,7 +15,7 @@ from fontTools.ttLib import TTFont
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs/media"
 FONT = TTFont(ROOT / "crates/app/assets/fonts/InterDisplay-Bold.ttf")
-BEFORE, AFTER = "Any", "ext"
+BEFORE, AFTER = "Bolt", "ext"
 INK, PAPER = "#151517", "#F7F3E9"
 
 # On a grid of 512, the corners in turn.

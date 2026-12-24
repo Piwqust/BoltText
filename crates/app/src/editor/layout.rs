@@ -9,7 +9,7 @@ use gpui_kit::{
     Font, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString, StrikethroughStyle, TextRun,
     UnderlineStyle, WindowTextSystem, assets::IconName, px,
 };
-use anytext_core::{encoding::is_no_letter, markdown::Align, syntax::Span};
+use bolttext_core::{encoding::is_no_letter, markdown::Align, syntax::Span};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::math::{Formula, Maths};
@@ -954,7 +954,7 @@ impl Env<'_> {
             piece(at..start, base);
             let token = span.token;
             let mut style = Style { colour: self.look.token(token), ..base };
-            use anytext_core::syntax::Token;
+            use bolttext_core::syntax::Token;
             match token {
                 Token::Comment | Token::Emphasis => style.italic = true,
                 Token::Strong | Token::Heading => style.weight = 700.0,

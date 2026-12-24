@@ -131,7 +131,7 @@ pub fn open(page: Page, _window: &mut Window, cx: &mut App) {
             show: !hidden,
             focus: !hidden,
             window_min_size: Some(size(px(700.0), px(440.0))),
-            app_id: Some("anytext".into()),
+            app_id: Some("bolttext".into()),
             window_decorations: frame::decorations(),
             inactive_frame_interval: None,
             ..TitleBar::window_options()
@@ -320,7 +320,7 @@ impl Preferences {
             Control::Defaults => controls::small_button("defaults", t("Open the list…", "Открыть список…"))
                 .on_click(|_, window, cx| {
                     if win::be_default(cx) {
-                        let said = t("These files open in AnyText now", "Теперь эти файлы открывает AnyText");
+                        let said = t("These files open in BoltText now", "Теперь эти файлы открывает BoltText");
                         window.push_notification(Notification::new().message(said), cx);
                     }
                 })
@@ -464,7 +464,7 @@ impl Preferences {
     fn charset_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let now = cx.global::<Settings>().new_charset.clone();
         if self.charsets.is_none() {
-            let names = anytext_core::Charset::offered().map(|c| c.name().into()).collect();
+            let names = bolttext_core::Charset::offered().map(|c| c.name().into()).collect();
             self.charsets = Some(Self::long_list(names, &now, |s, v| s.new_charset = v, window, cx));
         }
         match &self.charsets {
@@ -478,7 +478,7 @@ impl Preferences {
         let Some(all) = self.dictionaries.clone() else {
             self.dictionaries = Some(Vec::new());
             cx.spawn(async move |this, cx| {
-                let found = cx.background_spawn(async { dictionaries::offered(anytext_spell::languages()) }).await;
+                let found = cx.background_spawn(async { dictionaries::offered(bolttext_spell::languages()) }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.dictionaries = Some(found);
                     cx.notify();

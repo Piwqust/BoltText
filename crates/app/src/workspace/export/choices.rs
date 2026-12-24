@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use anytext_core::html::{Contents, Letters, Look, Page, Paper, Running};
+use bolttext_core::html::{Contents, Letters, Look, Page, Paper, Running};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::t;
@@ -158,7 +158,7 @@ impl Choices {
     pub fn save(&self, folder: &Path) {
         if let Ok(text) = serde_json::to_vec_pretty(self) {
             let _ = std::fs::create_dir_all(folder);
-            let _ = anytext_core::file::write_whole(&folder.join("export.json"), &text);
+            let _ = bolttext_core::file::write_whole(&folder.join("export.json"), &text);
         }
     }
 

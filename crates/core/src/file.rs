@@ -312,7 +312,7 @@ fn new_beside(path: &Path) -> io::Result<(PathBuf, File)> {
     let name: String = path.file_name().unwrap_or_default().to_string_lossy().chars().take(40).collect();
     loop {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let beside = path.with_file_name(format!(".{name}.{}-{number}.anytext", std::process::id()));
+        let beside = path.with_file_name(format!(".{name}.{}-{number}.bolttext", std::process::id()));
         match File::create_new(&beside) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             made => return made.map(|file| (beside, file)),

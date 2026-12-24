@@ -1,9 +1,9 @@
-"""Starts AnyText as people get it, on a computer that nobody looks at: opens a text, presses keys, takes pictures of the
+"""Starts BoltText as people get it, on a computer that nobody looks at: opens a text, presses keys, takes pictures of the
 window and ends it. It fails if the program does not start, does not end, or shows an empty window.
 
-    python tools/smoke.py <anytext> --out <folder>             the pictures and what the program said
-    python tools/smoke.py <anytext> --out <folder> --do <script>   other steps, see crates/app/src/drive.rs
-    python tools/smoke.py <anytext> --out <folder> --blind     without pictures: only starts and ends it
+    python tools/smoke.py <bolttext> --out <folder>             the pictures and what the program said
+    python tools/smoke.py <bolttext> --out <folder> --do <script>   other steps, see crates/app/src/drive.rs
+    python tools/smoke.py <bolttext> --out <folder> --blind     without pictures: only starts and ends it
 
 No window appears on any system. On Windows it is parked outside of the screen, on a Mac it is never shown (the program has to
 be built with `--features pictures`), and on Linux it opens on a screen in memory: Xvfb, which has to be installed.
@@ -19,7 +19,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-TEXT = """# AnyText on this computer
+TEXT = """# BoltText on this computer
 
 A **bold** word, an *italic* one, `code` and a [link](other.md). Кириллица, ελληνικά, 日本語 and 😀.
 
@@ -63,10 +63,10 @@ type Written by the check
 wait 400
 shot {out}/written.bmp
 set russian on
-do anytext::ToggleSidebar
+do bolttext::ToggleSidebar
 wait 700
 shot {out}/panel.bmp
-do anytext::Preferences
+do bolttext::Preferences
 wait 1200
 window last
 shot {out}/settings.bmp
@@ -137,9 +137,9 @@ def main():
     if sys.platform.startswith("linux") and not given.blind:
         env["DISPLAY"], server = screen()
         env.pop("WAYLAND_DISPLAY", None)
-        env["ANYTEXT_PICTURES"] = "1"
+        env["BOLTTEXT_PICTURES"] = "1"
     try:
-        with tempfile.TemporaryDirectory(prefix="anytext-smoke-", ignore_cleanup_errors=True) as work:
+        with tempfile.TemporaryDirectory(prefix="bolttext-smoke-", ignore_cleanup_errors=True) as work:
             work = Path(work)
             (work / "text.md").write_text(TEXT, encoding="utf-8")
             (work / "steps.txt").write_text(steps, encoding="utf-8")

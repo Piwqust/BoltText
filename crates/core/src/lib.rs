@@ -1,4 +1,4 @@
-//! AnyText without its window.
+//! BoltText without its window.
 //!
 //! - [`encoding`]: which letters the bytes of a file are, and back
 //! - [`file`]: opening and saving without losing anything

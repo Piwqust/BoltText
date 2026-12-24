@@ -1,12 +1,12 @@
-# How to use AnyText
+# How to use BoltText
 
-AnyText opens any text: Markdown notes, code, logs, config files. Double-click a file, change it and press `Ctrl+S`.
+BoltText opens any text: Markdown notes, code, logs, config files. Double-click a file, change it and press `Ctrl+S`.
 
 ## Nothing gets lost
 
 You can close the window at any moment. Whatever you have not saved comes back next time, together with the tabs and the place where you stopped.
 
-AnyText stays in memory after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
+BoltText stays in memory after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
 
 ## Where things are
 

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui_kit::Context;
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Block, BlockKind, Doc, InlineKind, LineKind, List, ListKind, Part, Row, cells, offset},

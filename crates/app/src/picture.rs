@@ -61,7 +61,7 @@ impl EventEmitter<Closed> for PictureView {}
 #[derive(Clone)]
 pub enum Source {
     File(PathBuf),
-    /// Drawn by AnyText itself, its width and height in points, and what it was painted from: it can be saved as SVG
+    /// Drawn by BoltText itself, its width and height in points, and what it was painted from: it can be saved as SVG
     /// too.
     Diagram {
         image: Arc<RenderImage>,

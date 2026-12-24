@@ -8,7 +8,7 @@ use gpui_kit::{
     },
     uniform_list,
 };
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{BlockKind, LineKind, Part},

@@ -23,7 +23,7 @@ pub const NOTE: u32 = 0xE400;
 const BOX: f32 = 7.5;
 const LINE: f32 = 7.0;
 
-const ROOT: &str = "anytext-root";
+const ROOT: &str = "bolttext-root";
 
 struct Fit<'a> {
     face: &'a Face,

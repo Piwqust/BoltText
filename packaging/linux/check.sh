@@ -58,7 +58,7 @@ fi
 
 # The containers write their pictures as another user.
 chmod 777 "$out"
-sums=$(cd "$dir" && sha256sum anytext-linux-*)
+sums=$(cd "$dir" && sha256sum bolttext-linux-*)
 untouched() { (cd "$dir" && sha256sum --status -c <<< "$sums") || { echo "THE PACKAGES HAVE CHANGED WHILE THEY WERE CHECKED: $1" >&2; exit 1; }; }
 
 # A container that never answers is a failure, not two hours of waiting: within <seconds> <its name> run …
@@ -81,7 +81,7 @@ for name in "${where[@]}"; do
     [ -n "${images[$name]-}" ] || { echo "check.sh does not know $name: ${!images[*]}" >&2; exit 2; }
     image=docker.io/library/${images[$name]}
     # What a desktop has, both ways to draw among it, and one that draws into memory with a processor for a graphics card.
-    # Kept for the next time. AnyText takes the way a person would get: in the two oldest the Vulkan for computers without a
+    # Kept for the next time. BoltText takes the way a person would get: in the two oldest the Vulkan for computers without a
     # graphics card leaves a window black on X11, and it has to see that by itself (platform/linux/start.rs). Debian has no font at all.
     # AlmaLinux has no such Vulkan for ARM: OpenGL has to do there.
     vulkan=mesa-vulkan-drivers; [ "$name $(uname -m)" != "almalinux-9 aarch64" ] || vulkan=
@@ -93,7 +93,7 @@ for name in "${where[@]}"; do
     esac
     # Named after what it is made of, and with the package in it after this run: two checks at a time do not get each other's.
     recipe=$(printf 'FROM %s\nRUN %s' "$image" "$get")
-    base=anytext-check:$name-$(sha256sum <<< "$recipe" | cut -c1-10) box=anytext-check-$$
+    base=bolttext-check:$name-$(sha256sum <<< "$recipe" | cut -c1-10) box=bolttext-check-$$
     "${engine[@]}" image inspect "$base" >/dev/null 2>&1 || "${engine[@]}" build -q -t "$base" - <<< "$recipe" >/dev/null
     # The package's own dependencies come from the network, before the start without one.
     case $name in

@@ -41,7 +41,7 @@ pub enum Control {
     File,
     /// Getting ready when the person signs in. Windows keeps this, not the settings.
     SignIn,
-    /// Which files open in AnyText. Windows keeps this too.
+    /// Which files open in BoltText. Windows keeps this too.
     Defaults,
 }
 
@@ -156,7 +156,7 @@ const SAVING: Words = ("Saving", "Сохранение");
 const NEW: Words = ("New files", "Новые файлы");
 const CHARSET: Words = ("Encoding", "Кодировка");
 const SEARCH: Words = ("Search in folder", "Поиск в папке");
-const WRITING: Words = ("How AnyText writes", "Как пишет AnyText");
+const WRITING: Words = ("How BoltText writes", "Как пишет BoltText");
 const MARKS: Words = ("Beyond plain Markdown", "Дополнения к Markdown");
 const PICTURES: Words = ("Images", "Картинки");
 const EXPORT: Words = ("Export", "Экспорт");
@@ -202,7 +202,7 @@ pub static ROWS: &[Row] = &[
         Page::General,
         START,
         ("Keep running after closing", "Не выгружать после закрытия"),
-        ("AnyText stays in memory so the next file opens instantly.", "AnyText остаётся в памяти, и следующий файл открывается сразу."),
+        ("BoltText stays in memory so the next file opens instantly.", "BoltText остаётся в памяти, и следующий файл открывается сразу."),
         switch!(stay_ready),
     ),
     row(
@@ -452,7 +452,7 @@ pub static ROWS: &[Row] = &[
         Page::Files,
         SAVING,
         ("Save automatically", "Автосохранение"),
-        ("Even when off, nothing is lost: AnyText keeps drafts.", "Даже без него ничего не пропадёт: есть черновики."),
+        ("Even when off, nothing is lost: BoltText keeps drafts.", "Даже без него ничего не пропадёт: есть черновики."),
         switch!(auto_save),
     ),
     row(
@@ -631,7 +631,7 @@ pub static ROWS: &[Row] = &[
         Page::Pictures,
         EXPORT,
         ("Pandoc", "Pandoc"),
-        ("Writes and reads Word, EPUB, LaTeX and others. Leave empty to detect it.", "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, AnyText найдёт его сам."),
+        ("Writes and reads Word, EPUB, LaTeX and others. Leave empty to detect it.", "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, BoltText найдёт его сам."),
         Control::Path {
             folder: false,
             hint: ("Detected automatically", "Определяется сам"),

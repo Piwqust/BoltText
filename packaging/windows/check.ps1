@@ -1,14 +1,14 @@
-# Installs what anytext-setup.exe brings, looks at it, and takes it away again: as a rehearsal, in a folder and a place of the
-# registry of its own. A AnyText that is installed on this computer is not touched, and no window appears.
+# Installs what bolttext-setup.exe brings, looks at it, and takes it away again: as a rehearsal, in a folder and a place of the
+# registry of its own. A BoltText that is installed on this computer is not touched, and no window appears.
 #
-#   powershell -ExecutionPolicy Bypass -File packaging\windows\check.ps1 -Setup dist\windows\anytext-setup.exe
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\check.ps1 -Setup dist\windows\bolttext-setup.exe
 param([Parameter(Mandatory)][string]$Setup)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
-$place = "Software\AnyTextRehearsal$PID"
+$place = "Software\BoltTextRehearsal$PID"
 $key = "HKCU:\$place"
-$work = Join-Path ([IO.Path]::GetTempPath()) "anytext-rehearsal-$PID"
-$folder = Join-Path $work 'Programs\AnyText'
+$work = Join-Path ([IO.Path]::GetTempPath()) "bolttext-rehearsal-$PID"
+$folder = Join-Path $work 'Programs\BoltText'
 $menu = Join-Path $work 'Menu'
 $classes = "$key\Classes"
 
@@ -45,20 +45,20 @@ try {
 
     # Twice: the second is an update, and with other tasks.
     Invoke-Quiet $Setup @("/DIR=`"$folder`"", '/TASKS="texts,code,path"', "/LOG=`"$work\log.txt`"")
-    Assert-Same (Get-Value "$classes\.rs" '') 'AnyText.Code' 'The program for .rs'
+    Assert-Same (Get-Value "$classes\.rs" '') 'BoltText.Code' 'The program for .rs'
     Invoke-Quiet $Setup @("/DIR=`"$folder`"", '/TASKS="texts,path"', "/LOG=`"$work\log.txt`"")
-    $exe = Join-Path $folder 'AnyText.exe'
-    foreach ($file in $exe, (Join-Path $folder 'LICENSE.txt'), (Join-Path $folder 'THIRD-PARTY-NOTICES.md'), (Join-Path $menu 'AnyText.lnk')) {
+    $exe = Join-Path $folder 'BoltText.exe'
+    foreach ($file in $exe, (Join-Path $folder 'LICENSE.txt'), (Join-Path $folder 'THIRD-PARTY-NOTICES.md'), (Join-Path $menu 'BoltText.lnk')) {
         if (-not (Test-Path -LiteralPath $file)) { throw "$file is missing" }
     }
-    Assert-Same (Get-Value "$classes\.txt" '') 'AnyText.Text' 'The program for .txt'
-    Assert-Same (Get-Value "$classes\.md" '') 'AnyText.Markdown' 'The program for .md'
+    Assert-Same (Get-Value "$classes\.txt" '') 'BoltText.Text' 'The program for .txt'
+    Assert-Same (Get-Value "$classes\.md" '') 'BoltText.Markdown' 'The program for .md'
     Assert-Same (Get-Value "$classes\.rs" '') '' 'The program for .rs, which is not wanted any more,'
-    Assert-Same (Get-Value "$classes\AnyText.Code\shell\open\command" '') "`"$exe`" `"%1`"" 'The command'
-    Assert-Same (Get-Value "$key\AnyText\Capabilities\FileAssociations" '.rs') 'AnyText.Code' 'What Windows is told about .rs'
+    Assert-Same (Get-Value "$classes\BoltText.Code\shell\open\command" '') "`"$exe`" `"%1`"" 'The command'
+    Assert-Same (Get-Value "$key\BoltText\Capabilities\FileAssociations" '.rs') 'BoltText.Code' 'What Windows is told about .rs'
     Assert-Same (Get-Value "$key\Environment" 'Path') "%USERPROFILE%\bin;C:\tools;$folder" 'The path'
     $said = & $exe --version | Out-String
-    if ($said -notmatch 'AnyText \d+\.\d+\.\d+') { throw "It says: $said" }
+    if ($said -notmatch 'BoltText \d+\.\d+\.\d+') { throw "It says: $said" }
 
     # Somebody has chosen another program for one of them since.
     Set-Item -LiteralPath "$classes\.md" -Value 'another.editor'
@@ -66,7 +66,7 @@ try {
     # The uninstaller goes on from a copy of itself for a moment.
     for ($n = 0; $n -lt 100 -and (Test-Path -LiteralPath $exe); $n++) { Start-Sleep -Milliseconds 100 }
     if (Test-Path -LiteralPath $exe) { throw 'The program is still there' }
-    if (Test-Path -LiteralPath (Join-Path $menu 'AnyText.lnk')) { throw 'The shortcut is still there' }
+    if (Test-Path -LiteralPath (Join-Path $menu 'BoltText.lnk')) { throw 'The shortcut is still there' }
     Assert-Same (Get-Value "$classes\.md" '') 'another.editor' 'The program for .md that somebody has chosen'
     Remove-Item -LiteralPath "$classes\.md" -Recurse
     Assert-Same (Get-Everything) $before 'The registry afterwards'

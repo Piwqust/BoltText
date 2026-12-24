@@ -10,7 +10,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
     },
 };
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::InlineKind,
@@ -257,7 +257,7 @@ impl Render for Form {
         let offers = (!self.offers.is_empty()).then(|| {
             let rows = self.offers.iter().enumerate().map(|(at, offer)| {
                 let name =
-                    if offer.folder { IconName::Folder } else { file_icon(anytext_core::kinds::FileKind::Image) };
+                    if offer.folder { IconName::Folder } else { file_icon(bolttext_core::kinds::FileKind::Image) };
                 row(("offer", at), Some(name), &offer.name, SharedString::default(), &look)
                     .when(self.selected == Some(at), |r| r.bg(look.pressed))
                     .on_click(cx.listener(move |this, _, window, cx| this.fill(at, window, cx)))

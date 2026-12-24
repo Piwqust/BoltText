@@ -3,7 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use gpui_kit::{AppContext as _, Context, EntityInputHandler as _, TestAppContext, Window, point, px};
-use anytext_core::{Selection, buffer::Lines as _};
+use bolttext_core::{Selection, buffer::Lines as _};
 
 use super::{Editor, drawn::Sketch, hover::Press, layout::Thing};
 use crate::{

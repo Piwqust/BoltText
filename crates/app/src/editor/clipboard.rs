@@ -1,7 +1,7 @@
 //! Copying as HTML, and pasting what other programs put on the clipboard as HTML.
 
 use gpui_kit::{App, ClipboardItem, Context};
-use anytext_core::{
+use bolttext_core::{
     buffer::Lines as _,
     encoding::is_no_letter,
     from_html,
@@ -13,7 +13,7 @@ use super::Editor;
 use crate::{i18n::t, settings::Settings};
 
 /// Says that the HTML is our own: its Markdown lies beside it, and nothing need be guessed.
-const OURS: &str = "<!--anytext-->";
+const OURS: &str = "<!--bolttext-->";
 /// More than this and the plain text will do.
 const LONGEST: usize = 8 << 20;
 

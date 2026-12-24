@@ -38,7 +38,7 @@ impl Workspace {
                         .text_size(u(34.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(look.strong)
-                        .child("AnyText"),
+                        .child("BoltText"),
                 )
                 .child(
                     div()

@@ -10,7 +10,7 @@ use gpui_kit::App;
 
 use super::super::run::{self, Browser};
 
-const OURS: &str = "anytext.desktop";
+const OURS: &str = "bolttext.desktop";
 
 /// The file that describes a program.
 fn entry(name: &str) -> Option<PathBuf> {
@@ -77,7 +77,7 @@ pub fn web_browser() -> Option<Browser> {
     asking.args(["query", "default", "x-scheme-handler/https"]);
     let said = run::unseen(&mut asking, b"", Duration::from_secs(5)).ok()?;
     let name = String::from_utf8_lossy(&said.output).trim().to_string();
-    // AnyText does not open addresses, but somebody may have said so.
+    // BoltText does not open addresses, but somebody may have said so.
     let file = entry(&name).filter(|_| !name.is_empty() && name != OURS)?;
     let text = std::fs::read_to_string(file).ok()?;
     let words = words(value(&text, "Exec")?);
@@ -88,12 +88,12 @@ pub fn web_browser() -> Option<Browser> {
     Some(Browser(std::iter::once(first).chain(words.into_iter().skip(1)).collect()))
 }
 
-/// Whether the desktop knows AnyText: an AppImage that was only downloaded is no program for it.
+/// Whether the desktop knows BoltText: an AppImage that was only downloaded is no program for it.
 pub fn can_be_default() -> bool {
     entry(OURS).is_some()
 }
 
-/// Makes AnyText the program for the kinds of text that its package names.
+/// Makes BoltText the program for the kinds of text that its package names.
 pub fn be_default(_: &mut App) -> bool {
     let Some(text) = entry(OURS).and_then(|file| std::fs::read_to_string(file).ok()) else { return false };
     let kinds: Vec<&str> = value(&text, "MimeType").unwrap_or_default().split(';').filter(|k| !k.is_empty()).collect();
@@ -120,7 +120,7 @@ pub fn start_at_login(on: bool) -> bool {
     let program = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
     let Some(program) = program else { return false };
     let text = format!(
-        "[Desktop Entry]\nType=Application\nName=AnyText\nExec={} --ready\nIcon=anytext\nTerminal=false\nNoDisplay=true\n",
+        "[Desktop Entry]\nType=Application\nName=BoltText\nExec={} --ready\nIcon=bolttext\nTerminal=false\nNoDisplay=true\n",
         quoted(&program)
     );
     let _ = std::fs::create_dir_all(file.parent().expect("it lies in a folder"));

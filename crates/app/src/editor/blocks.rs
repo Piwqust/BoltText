@@ -5,7 +5,7 @@
 use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use gpui_kit::Context;
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Alert, Block, BlockKind, Doc, LineKind, List, ListKind, Part, offset},

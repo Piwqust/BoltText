@@ -60,7 +60,7 @@ pub fn clear(command: &Command, cx: &mut App) {
     put(keys, cx);
 }
 
-/// The keys AnyText gives it, unless another command has got one of them meanwhile.
+/// The keys BoltText gives it, unless another command has got one of them meanwhile.
 pub fn reset(command: &Command, cx: &mut App) -> Result<(), Refused> {
     let mut keys = cx.try_global::<Keys>().cloned().unwrap_or_default();
     keys.0.remove(command.id);
@@ -91,7 +91,7 @@ fn put(mut keys: Keys, cx: &mut App) {
     let file = folder.join("keys.json");
     // Written by hand and with a mistake in it: a copy of it is kept.
     settings::lay_aside_if_damaged(&file);
-    if let Err(error) = anytext_core::file::write_whole(&file, keys.write().as_bytes()) {
+    if let Err(error) = bolttext_core::file::write_whole(&file, keys.write().as_bytes()) {
         eprintln!("Could not write the keys: {error}");
     }
     commands::bind(keys, cx);

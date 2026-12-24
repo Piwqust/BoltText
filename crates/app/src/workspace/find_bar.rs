@@ -8,7 +8,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
     },
 };
-use anytext_core::search::Query;
+use bolttext_core::search::Query;
 
 use super::*;
 

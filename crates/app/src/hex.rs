@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use anytext_core::file::Bytes;
+use bolttext_core::file::Bytes;
 
 use crate::{
     i18n::t,

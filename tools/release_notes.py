@@ -10,8 +10,8 @@ CHECK = """
 ---
 
 `SHA256SUMS.txt` has the checksums of all files. That a file was made by this repository can be asked with
-`gh attestation verify <file> --repo Piwqust/AnyText`. The first start on each system:
-[docs/INSTALL.md](https://github.com/Piwqust/AnyText/blob/v{version}/docs/INSTALL.md).
+`gh attestation verify <file> --repo Piwqust/BoltText`. The first start on each system:
+[docs/INSTALL.md](https://github.com/Piwqust/BoltText/blob/v{version}/docs/INSTALL.md).
 """
 
 

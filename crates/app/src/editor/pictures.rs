@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui_kit::{AppContext as _, Context, ImageFormat};
-use anytext_core::{
+use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     kinds::FileKind,

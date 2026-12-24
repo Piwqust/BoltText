@@ -5,7 +5,7 @@ use std::path::Path;
 
 use gpui_kit::App;
 
-const APPLICATION: &str = "bookmark:application name=\"anytext\"";
+const APPLICATION: &str = "bookmark:application name=\"bolttext\"";
 /// The list is written whole each time.
 const LONGEST: u64 = 4 << 20;
 
@@ -30,7 +30,7 @@ fn note(list: &Path, path: &Path) -> Option<()> {
     };
     let new = with(&text, &address(path), kind, &moment())?;
     std::fs::create_dir_all(list.parent()?).ok()?;
-    anytext_core::file::write_whole(list, new.as_bytes()).ok()
+    bolttext_core::file::write_whole(list, new.as_bytes()).ok()
 }
 
 const EMPTY: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.0\"\n      xmlns:bookmark=\"http://www.freedesktop.org/standards/desktop-bookmarks\"\n      xmlns:mime=\"http://www.freedesktop.org/standards/shared-mime-info\"\n>\n</xbel>\n";
@@ -55,7 +55,7 @@ fn with(text: &str, address: &str, kind: &str, now: &str) -> Option<String> {
     }
     let kept = kept.trim_end();
     Some(format!(
-        "{kept}\n  {named} added=\"{now}\" modified=\"{now}\" visited=\"{now}\">\n    <info>\n      <metadata owner=\"http://freedesktop.org\">\n        <mime:mime-type type=\"{kind}\"/>\n        <bookmark:applications>\n          <{APPLICATION} exec=\"&apos;anytext %f&apos;\" modified=\"{now}\" count=\"1\"/>\n        </bookmark:applications>\n      </metadata>\n    </info>\n  </bookmark>\n</xbel>\n"
+        "{kept}\n  {named} added=\"{now}\" modified=\"{now}\" visited=\"{now}\">\n    <info>\n      <metadata owner=\"http://freedesktop.org\">\n        <mime:mime-type type=\"{kind}\"/>\n        <bookmark:applications>\n          <{APPLICATION} exec=\"&apos;bolttext %f&apos;\" modified=\"{now}\" count=\"1\"/>\n        </bookmark:applications>\n      </metadata>\n    </info>\n  </bookmark>\n</xbel>\n"
     ))
 }
 

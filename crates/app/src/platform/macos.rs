@@ -36,7 +36,7 @@ use crate::{
 pub const CAN_HIDE: bool = true;
 
 /// The name of the program for macOS, as in `packaging/macos/Info.plist`.
-const ID: &str = "io.github.piwqust.AnyText";
+const ID: &str = "io.github.piwqust.BoltText";
 
 fn library() -> PathBuf {
     home_folder().unwrap_or_else(std::env::temp_dir).join("Library")
@@ -44,7 +44,7 @@ fn library() -> PathBuf {
 
 /// Where the settings, the keys, the session and the drafts live. Unsaved texts are nobody else's business.
 pub fn settings_folder() -> PathBuf {
-    let folder = library().join("Application Support/AnyText");
+    let folder = library().join("Application Support/BoltText");
     super::private_folder(&folder);
     folder
 }
@@ -235,7 +235,7 @@ pub fn add_to_recent(path: &Path, cx: &App) {
     cx.add_recent_document(path);
 }
 
-/// The kinds of text AnyText may be the program for: those of `packaging/macos/Info.plist` that belong to nobody else.
+/// The kinds of text BoltText may be the program for: those of `packaging/macos/Info.plist` that belong to nobody else.
 const KINDS: &[&str] =
     &["net.daringfireball.markdown", "public.plain-text", "com.apple.log", "public.json", "public.yaml"];
 
@@ -359,15 +359,15 @@ mod tests {
 
     #[test]
     fn the_program_that_starts_at_login_is_named_whole() {
-        let text = agent_text("/Applications/A & B.app/Contents/MacOS/anytext");
-        assert!(text.contains("<string>/Applications/A &amp; B.app/Contents/MacOS/anytext</string>"));
+        let text = agent_text("/Applications/A & B.app/Contents/MacOS/bolttext");
+        assert!(text.contains("<string>/Applications/A &amp; B.app/Contents/MacOS/bolttext</string>"));
         assert!(text.contains("<string>--ready</string>"));
     }
 
     #[test]
     fn a_file_goes_to_the_trash() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("anytext-test.txt");
+        let file = dir.path().join("bolttext-test.txt");
         assert!(!recycle(0, &[file.clone()]), "there is none yet");
         std::fs::write(&file, "x").unwrap();
         // A computer that nobody has signed in to may have no Trash: then the file has to be there still.

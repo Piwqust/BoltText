@@ -197,7 +197,7 @@ mod tests {
         }
     }
 
-    /// `cargo test --profile local -p anytext-diagrams how_long -- --ignored --nocapture`: whether the bounds above
+    /// `cargo test --profile local -p bolttext-diagrams how_long -- --ignored --nocapture`: whether the bounds above
     /// leave something that takes too long.
     #[test]
     #[ignore = "only tells times"]

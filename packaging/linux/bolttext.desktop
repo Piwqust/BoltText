@@ -1,22 +1,22 @@
 [Desktop Entry]
 Type=Application
-Name=AnyText
+Name=BoltText
 GenericName=Text Editor
 GenericName[ru]=Текстовый редактор
 Comment=Opens any text file at once, and shows Markdown the way it will look
 Comment[ru]=Сразу открывает любой текстовый файл, а Markdown показывает готовым
-Exec=anytext %F
-Icon=anytext
+Exec=bolttext %F
+Icon=bolttext
 Terminal=false
 Categories=Utility;TextEditor;
 Keywords=text;markdown;notes;code;log;editor;
 Keywords[ru]=текст;маркдаун;заметки;код;лог;редактор;
 MimeType=text/markdown;text/plain;text/x-log;text/x-readme;text/x-changelog;text/x-rst;text/asciidoc;text/x-tex;text/x-bibtex;text/x-patch;text/org;application/x-subrip;text/vtt;application/json;application/jsonl;application/yaml;application/x-yaml;application/toml;application/xml;text/tab-separated-values;application/sql;text/rust;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-csharp;text/x-java;text/x-kotlin;text/x-swift;text/x-go;application/x-ruby;application/x-php;application/x-perl;text/x-lua;text/x-python;text/x-python3;text/javascript;application/javascript;application/typescript;text/css;text/x-scss;text/x-less;application/x-shellscript;text/x-cmake;text/x-makefile;
 StartupNotify=true
-StartupWMClass=anytext
+StartupWMClass=bolttext
 Actions=new-window;
 
 [Desktop Action new-window]
 Name=New window
 Name[ru]=Новое окно
-Exec=anytext --new-window
+Exec=bolttext --new-window

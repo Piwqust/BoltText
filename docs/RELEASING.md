@@ -13,7 +13,7 @@ GitHub builds everything. A tag makes a **draft** with all files in it, and nobo
 5. **Commit, tag, push.** The tag is the version with a `v` before it.
 
    ```sh
-   git commit -am "AnyText 0.4.0"
+   git commit -am "BoltText 0.4.0"
    git push
    git tag v0.4.0
    git push origin v0.4.0
@@ -30,10 +30,10 @@ The links in the README lead to `releases/latest/download/…`, so the names of 
 
 | File | Made by |
 | --- | --- |
-| `anytext-setup.exe`, `anytext-windows-x64.zip` | `packaging/windows/build.ps1` |
-| `anytext-windows-arm64.zip`, if it builds | the same with `-Arch arm64` |
-| `anytext-macos-universal.dmg` | `packaging/macos/build.sh` |
-| `anytext-linux-x86_64` and `-arm64` as `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | `packaging/linux/build.sh` |
+| `bolttext-setup.exe`, `bolttext-windows-x64.zip` | `packaging/windows/build.ps1` |
+| `bolttext-windows-arm64.zip`, if it builds | the same with `-Arch arm64` |
+| `bolttext-macos-universal.dmg` | `packaging/macos/build.sh` |
+| `bolttext-linux-x86_64` and `-arm64` as `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | `packaging/linux/build.sh` |
 | `SHA256SUMS.txt` | the workflow itself |
 
 Each of them is installed or started before the draft is made: on Windows as a rehearsal beside the real registry, on a Mac out of the disk

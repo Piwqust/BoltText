@@ -1,7 +1,7 @@
 C4Context
-  title Система AnyText
+  title Система BoltText
   Person(user, "Пользователь", "Пишет тексты и смотрит диаграммы")
-  System(anytext, "AnyText", "Открывает любой текстовый файл")
+  System(bolttext, "BoltText", "Открывает любой текстовый файл")
   System_Ext(disk, "File system", "Хранит файлы")
-  Rel(user, anytext, "Открывает файл", "Windows")
-  Rel(anytext, disk, "Читает и пишет")
+  Rel(user, bolttext, "Открывает файл", "Windows")
+  Rel(bolttext, disk, "Читает и пишет")

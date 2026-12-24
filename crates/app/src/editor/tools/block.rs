@@ -1,7 +1,7 @@
 //! The handle to the left of the block under the mouse, and its menu.
 
 use gpui_kit::{MouseButton, MouseDownEvent};
-use anytext_core::{
+use bolttext_core::{
     Selection,
     markdown::{Alert, BlockKind, Doc, LineKind, ListKind},
 };

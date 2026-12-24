@@ -1,6 +1,6 @@
 //! Opening, saving, moving, and what others do to our files meanwhile.
 
-use anytext_core::{folder, syntax::Language};
+use bolttext_core::{folder, syntax::Language};
 
 use super::*;
 use crate::win;
@@ -926,7 +926,7 @@ fn saved_page(
         _ if draft.is_some() => cx.new(Editor::empty),
         _ => return None,
     };
-    // AnyText may have been ended right after saving, before it noted that the draft is not needed any more.
+    // BoltText may have been ended right after saving, before it noted that the draft is not needed any more.
     let is_written = {
         let editor = editor.read(cx);
         let info = &editor.file;

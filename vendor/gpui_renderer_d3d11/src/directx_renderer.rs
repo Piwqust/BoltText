@@ -93,7 +93,7 @@ pub struct D3D11Renderer {
     /// meaning we lost all the allocated gpu textures and scene resources.
     skip_draws: bool,
 
-    /// AnyText: the screen still shows the stand-in's last frame, the graphics card has not drawn one.
+    /// BoltText: the screen still shows the stand-in's last frame, the graphics card has not drawn one.
     shows_stand_in: bool,
 }
 
@@ -221,7 +221,7 @@ impl D3D11Renderer {
         let direct_composition = if disable_direct_composition {
             None
         } else {
-            // AnyText: it outlives the stand-in, so it does not hang on its device.
+            // BoltText: it outlives the stand-in, so it does not hang on its device.
             let dxgi_device = devices
                 .dxgi_device
                 .as_ref()
@@ -338,21 +338,21 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    /// AnyText: whether it still waits for the graphics card (or there is none).
+    /// BoltText: whether it still waits for the graphics card (or there is none).
     pub fn draws_with_stand_in(&self) -> bool {
         self.devices
             .as_ref()
             .is_some_and(|devices| devices.is_stand_in)
     }
 
-    /// AnyText: it is not asked again to go over.
+    /// BoltText: it is not asked again to go over.
     pub(crate) fn keep_stand_in(&mut self) {
         if let Some(devices) = &mut self.devices {
             devices.is_stand_in = false;
         }
     }
 
-    /// AnyText: from the stand-in to the graphics card. Unlike a lost device the old one still works:
+    /// BoltText: from the stand-in to the graphics card. Unlike a lost device the old one still works:
     /// its last frame stays on the screen until the new one has drawn (see `show_hardware`), and if
     /// anything here fails, it goes on.
     pub(crate) fn take_over(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
@@ -371,7 +371,7 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    /// AnyText: puts the graphics card's first frame in the place of the stand-in's last one, once it is
+    /// BoltText: puts the graphics card's first frame in the place of the stand-in's last one, once it is
     /// really drawn: an empty swap chain would be seen as a black window.
     fn show_hardware(&mut self) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;

@@ -11,7 +11,7 @@ use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, PathBuilder, Pixels, Point, TransformationMatrix, Window,
     assets::IconName, fill, point, px, size,
 };
-use anytext_core::{
+use bolttext_core::{
     buffer::Lines as _,
     markdown::{Align, InlineKind, LineKind},
 };

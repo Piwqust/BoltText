@@ -1,4 +1,4 @@
-# The kinds of files AnyText opens on Windows, for tools\install.ps1 and for the installer (setup.iss).
+# The kinds of files BoltText opens on Windows, for tools\install.ps1 and for the installer (setup.iss).
 #
 #   name | title | endings
 #
