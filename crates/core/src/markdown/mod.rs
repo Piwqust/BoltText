@@ -297,8 +297,9 @@ pub struct Code {
 impl Code {
     /// The lines of the code itself.
     pub fn body(&self) -> Range<usize> {
-        let start = self.lines.start + self.fenced as usize;
-        start..(self.lines.end - (self.fenced && self.closed) as usize).max(start)
+        // After an edit there may be less left than the fences alone, until the text is read anew.
+        let start = (self.lines.start + self.fenced as usize).min(self.lines.end);
+        start..self.lines.end.saturating_sub((self.fenced && self.closed) as usize).max(start)
     }
 }
 
