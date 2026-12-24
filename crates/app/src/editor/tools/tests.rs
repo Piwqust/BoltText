@@ -407,7 +407,7 @@ async fn what_is_pasted(cx: &mut TestAppContext) {
     let file = dir.path().join("a.md");
     std::fs::write(&file, "слово").unwrap();
     let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
-    let mut paste = |desk: &mut Desk<'_>, item: ClipboardItem| {
+    let paste = |desk: &mut Desk<'_>, item: ClipboardItem| {
         desk.cx.update(|cx| cx.write_to_clipboard(item));
         desk.press("ctrl-v");
         for _ in 0..50 {
