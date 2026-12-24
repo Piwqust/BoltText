@@ -9,13 +9,20 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
 
 use super::{escape, is_script};
 
-/// The same without scripts, without what brings some along, and without tags that speak for the whole page.
-pub fn clean(html: &str) -> String {
+/// Whether there may be a tag in it that sends the browser elsewhere or turns all addresses of the page around.
+pub fn leads_away(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    html.contains("<meta") || html.contains("<base")
+}
+
+/// The same without tags that speak for the whole page, and without scripts and what brings some along. `guarded`: it goes
+/// into a page of ours, which lets no script run by itself; there these may stay.
+pub fn clean(html: &str, guarded: bool) -> String {
     let inside = QualName::new(None, ns!(html), local_name!("body"));
     let page = parse_fragment(RcDom::default(), ParseOpts::default(), inside, Vec::new()).one(html);
     let mut rest = vec![page.document.clone()];
     while let Some(node) = rest.pop() {
-        node.children.borrow_mut().retain(is_harmless);
+        node.children.borrow_mut().retain(|child| is_harmless(child, guarded));
         rest.extend(node.children.borrow().iter().cloned());
     }
     // The tree begins with an `<html>` nobody has written.
@@ -33,13 +40,17 @@ pub fn clean(html: &str) -> String {
 }
 
 /// Whether a tag may stay; it loses the attributes that could run.
-fn is_harmless(node: &Handle) -> bool {
+fn is_harmless(node: &Handle, guarded: bool) -> bool {
     let NodeData::Element { name, attrs, .. } = &node.data else { return true };
     let tag = &*name.local;
-    if matches!(
-        tag,
-        "script" | "noscript" | "template" | "object" | "embed" | "applet" | "base" | "meta" | "link" | "animate" | "set"
-    ) {
+    // What is in the last two is read by some browsers only, and not by us.
+    if matches!(tag, "base" | "meta" | "noscript" | "template") {
+        return false;
+    }
+    if guarded {
+        return true;
+    }
+    if matches!(tag, "script" | "object" | "embed" | "applet" | "link" | "animate" | "set") {
         return false;
     }
     let shown = matches!(tag, "img" | "image" | "source" | "video" | "audio");
