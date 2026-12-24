@@ -777,12 +777,15 @@ fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
     found
 }
 
+/// What stands before a path in an address. On Windows a path begins with a letter, elsewhere with the third slash.
+pub const FILE: &str = if cfg!(windows) { "file:///" } else { "file://" };
+
 /// The file on this computer an address speaks of.
 fn local(address: &str, folder: &Path) -> Option<PathBuf> {
     if address.is_empty() || address.starts_with('#') || address.starts_with("//") {
         return None;
     }
-    if let Some(rest) = address.strip_prefix("file:///") {
+    if let Some(rest) = address.strip_prefix(FILE) {
         return Some(PathBuf::from(plain(rest)));
     }
     // One letter before the colon is a drive, more are https, mailto, data.

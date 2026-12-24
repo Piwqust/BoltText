@@ -39,7 +39,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("up", Previous, find),
         KeyBinding::new("escape", Close, find),
         KeyBinding::new("enter", ReplaceOne, with),
-        KeyBinding::new("ctrl-enter", ReplaceEvery, with),
+        KeyBinding::new(&crate::commands::here("ctrl-enter"), ReplaceEvery, with),
         KeyBinding::new("escape", Close, with),
     ]);
 }

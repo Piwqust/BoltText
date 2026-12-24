@@ -1,79 +1,114 @@
-//! The few things asked of Windows directly.
+//! What is asked of Windows directly.
 
 pub mod clipboard;
-pub mod run;
 
 use std::{
     ffi::c_void,
     mem,
     os::windows::ffi::OsStrExt as _,
-    path::Path,
+    path::{Path, PathBuf},
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
-use gpui_kit::Window;
+use gpui_kit::{App, Window};
 use raw_window_handle::RawWindowHandle;
-use windows_sys::Win32::{
-    Foundation::{
-        CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, FILETIME, GENERIC_WRITE, GetLastError, HWND,
-        INVALID_HANDLE_VALUE, POINT, RECT, SYSTEMTIME,
-    },
-    Graphics::{
-        Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
-        Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-            DeleteDC, DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC,
-            SelectObject,
+use windows_sys::{
+    Win32::{
+        Foundation::{
+            CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, FILETIME, GENERIC_WRITE, GetLastError, HWND,
+            INVALID_HANDLE_VALUE, POINT, RECT, SYSTEMTIME,
+        },
+        Globalization::{
+            DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName, LOCALE_SNATIVELANGUAGENAME,
+        },
+        Graphics::{
+            Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
+            Gdi::{
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+                DeleteDC, DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC,
+                SelectObject,
+            },
+        },
+        Storage::{
+            FileSystem::{
+                CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
+            },
+            Xps::PrintWindow,
+        },
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+            Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+            Pipes::{
+                ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
+                PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+            },
+            Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW},
+            SystemInformation::GetSystemTimePreciseAsFileTime,
+            Threading::{GetCurrentProcess, GetProcessTimes, SetProcessWorkingSetSize},
+            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+        },
+        UI::{
+            HiDpi::GetDpiForWindow,
+            Shell::{
+                ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+                FOF_NOERRORUI, FOF_SILENT, SHARD_PATHW, SHAddToRecentDocs, SHFILEOPSTRUCTW, SHFileOperationW,
+            },
+            WindowsAndMessaging::{
+                AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
+                HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT,
+                HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_NCHITTEST,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+            },
         },
     },
-    Storage::{
-        FileSystem::{
-            CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
-        },
-        Xps::PrintWindow,
-    },
-    System::{
-        Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
-        Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
-        },
-        Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW},
-        SystemInformation::GetSystemTimePreciseAsFileTime,
-        Threading::{GetCurrentProcess, GetProcessTimes, SetProcessWorkingSetSize},
-        Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
-    },
-    UI::{
-        HiDpi::GetDpiForWindow,
-        Shell::{
-            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHARD_PATHW, SHAddToRecentDocs,
-            SHFILEOPSTRUCTW, SHFileOperationW,
-        },
-        WindowsAndMessaging::{
-            AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
-            HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT,
-            HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
-            SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_NCHITTEST,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-        },
-    },
+    core::w,
 };
 
-static HIDDEN: AtomicBool = AtomicBool::new(false);
-
-/// From now on no window of this program is to be seen: a check is running.
-pub fn hide_everything() {
-    HIDDEN.store(true, Ordering::Relaxed);
-}
-
-pub fn is_hidden() -> bool {
-    HIDDEN.load(Ordering::Relaxed)
-}
+/// A window can be out of sight and come back as it was.
+pub const CAN_HIDE: bool = true;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Lets `println!` reach the terminal this program was started from: a program with a window has none of its own. What
+/// is written into a file or to another program goes there as before.
+pub fn attach_console() {
+    use std::io::IsTerminal as _;
+    // The terminal has not waited for us and shows its prompt already: the answer begins on a line of its own.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 && std::io::stdout().is_terminal() {
+        println!();
+    }
+}
+
+/// Where the settings, the keys, the session and the drafts live.
+pub fn settings_folder() -> PathBuf {
+    let base = std::env::var_os("APPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    super::former::take_over(&base);
+    base.join("Letterpin")
+}
+
+/// For files that are needed for a moment.
+pub fn scratch() -> PathBuf {
+    std::env::temp_dir()
+}
+
+/// The language of the person: "ru-RU".
+pub fn system_locale() -> Option<String> {
+    let mut name = [0u16; 85];
+    let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+    (length > 1).then(|| String::from_utf16_lossy(&name[..length as usize - 1]))
+}
+
+/// The name of a language in that language: "русский".
+pub fn language_name(id: &str) -> Option<String> {
+    let mut name = [0u16; 80];
+    let id = wide(id);
+    let length =
+        unsafe { GetLocaleInfoEx(id.as_ptr(), LOCALE_SNATIVELANGUAGENAME, name.as_mut_ptr(), name.len() as i32) };
+    Some(String::from_utf16_lossy(name.get(..usize::try_from(length).ok()?.checked_sub(1)?)?))
 }
 
 /// Milliseconds since Windows began to start this program.
@@ -159,13 +194,17 @@ pub fn trim() {
     unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
 
+pub fn can_keep_on_top() -> bool {
+    true
+}
+
 pub fn keep_on_top(hwnd: isize, on: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe { SetWindowPos(hwnd as HWND, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
 }
 
 /// Moves files and folders into the recycle bin.
-pub fn recycle(hwnd: isize, paths: &[std::path::PathBuf]) -> bool {
+pub fn recycle(hwnd: isize, paths: &[PathBuf]) -> bool {
     let mut list: Vec<u16> = Vec::new();
     for path in paths {
         list.extend(path.as_os_str().encode_wide().chain(Some(0)));
@@ -184,7 +223,7 @@ pub fn recycle(hwnd: isize, paths: &[std::path::PathBuf]) -> bool {
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// Whether Letterpin gets ready by itself when the person signs in, so that the first file opens at once too.
-pub fn starts_with_windows() -> bool {
+pub fn starts_at_login() -> bool {
     unsafe {
         let (key, name) = (wide(RUN), wide("Letterpin"));
         let none = ptr::null_mut();
@@ -193,7 +232,7 @@ pub fn starts_with_windows() -> bool {
     }
 }
 
-pub fn start_with_windows(on: bool) -> bool {
+pub fn start_at_login(on: bool) -> bool {
     let (key, name) = (wide(RUN), wide("Letterpin"));
     unsafe {
         if !on {
@@ -206,8 +245,19 @@ pub fn start_with_windows(on: bool) -> bool {
     }
 }
 
+/// Windows keeps the list of what opens which file, and lets only the person change it. This shows it.
+pub fn can_be_default() -> bool {
+    true
+}
+
+/// True: it is done. False: the person does the rest in a window of Windows.
+pub fn be_default(cx: &mut App) -> bool {
+    cx.open_url("ms-settings:defaultapps?registeredAppUser=Letterpin");
+    false
+}
+
 /// Windows lists files opened lately when one clicks the button in the taskbar with the right mouse button.
-pub fn add_to_jump_list(path: &Path) {
+pub fn add_to_recent(path: &Path, _: &App) {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // The shell wants a thread with COM, and takes its time.
     std::thread::spawn(move || unsafe {
@@ -232,6 +282,30 @@ pub fn wall_time(time: std::time::SystemTime) -> Option<[u16; 5]> {
     }
 }
 
+pub fn documents() -> Option<PathBuf> {
+    crate::ui::home_folder().map(|home| home.join("Documents"))
+}
+
+/// Today, as the person has it set in Windows, or as Russians write it.
+pub fn short_date(russian: bool) -> String {
+    let mut text = [0u16; 80];
+    let place = if russian { w!("ru-RU") } else { ptr::null() };
+    let (size, none) = (text.len() as i32, ptr::null());
+    let length = unsafe { GetDateFormatEx(place, DATE_SHORTDATE, none, ptr::null(), text.as_mut_ptr(), size, ptr::null()) };
+    String::from_utf16_lossy(&text[..(length.max(1) - 1) as usize])
+}
+
+/// The program that opens addresses.
+pub fn web_browser() -> Option<super::run::Browser> {
+    let mut name = [0u16; 1024];
+    let mut length = name.len() as u32;
+    let done = unsafe {
+        AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, w!("https"), w!("open"), name.as_mut_ptr(), &mut length)
+    };
+    let exe = String::from_utf16_lossy(&name[..(length as usize).saturating_sub(1).min(name.len())]);
+    (done == 0 && Path::new(&exe).is_file()).then(|| super::run::Browser(vec![exe, "%u".into()]))
+}
+
 /// For checks: out of everybody's sight, transparent, untouchable and far outside every screen, while it is
 /// drawn all the same.
 pub fn park(hwnd: isize, (w, h): (f32, f32)) {
@@ -248,7 +322,7 @@ pub fn park(hwnd: isize, (w, h): (f32, f32)) {
 }
 
 /// Gives a new window a frame that goes with the theme.
-pub fn dress(window: &mut Window, cx: &mut gpui_kit::App) -> isize {
+pub fn dress(window: &mut Window, cx: &mut App) -> isize {
     use crate::theme::{Look, look};
     let hwnd = handle(window);
     dark_frame(hwnd, look(cx).dark);
@@ -281,16 +355,9 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
             done = PrintWindow(hwnd as HWND, dc, FULL) != 0;
             GdiFlush();
             let pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
-            let mut out = Vec::with_capacity(pixels.len() + 54);
-            out.extend_from_slice(b"BM");
-            out.extend_from_slice(&(pixels.len() as u32 + 54).to_le_bytes());
-            out.extend_from_slice(&[0; 4]);
-            out.extend_from_slice(&54u32.to_le_bytes());
-            out.extend_from_slice(std::slice::from_raw_parts((&raw const info.bmiHeader).cast(), 40));
-            out.extend_from_slice(pixels);
+            done = done && super::write_bmp(file, (w as u32, h as u32), pixels);
             SelectObject(dc, old);
             DeleteObject(bitmap);
-            done = done && std::fs::write(file, out).is_ok();
         }
         DeleteDC(dc);
         ReleaseDC(ptr::null_mut(), screen);
@@ -396,6 +463,13 @@ mod tests {
         }
         assert!(hand_over(&pipe, ""), "without files it only comes to the front");
         assert!(hear.recv_timeout(Duration::from_secs(5)).unwrap().trim().is_empty());
+    }
+
+    #[test]
+    fn languages_have_names_of_their_own() {
+        assert_eq!(language_name("ru-RU").unwrap().to_lowercase(), "русский");
+        assert_eq!(language_name("no such language"), None);
+        assert!(system_locale().is_some_and(|l| l.len() >= 2));
     }
 
     #[test]

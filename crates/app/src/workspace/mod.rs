@@ -51,6 +51,8 @@ use letterpin_core::{
     kinds::FileKind,
 };
 
+#[cfg(target_os = "macos")]
+pub use self::ask::put_theme;
 pub use self::menu::bind;
 use self::{
     ask::{Act, Weight},
@@ -509,7 +511,7 @@ impl Render for Workspace {
         let beside = open || settings.rail == Rail::Always;
         let strip = if beside { RAIL * zoom } else { 0.0 };
         // The text is laid out once for the room it is going to have, and not for every step of the panel.
-        let window_width = f32::from(window.viewport_size().width);
+        let window_width = f32::from(crate::frame::room(window).width);
         // The themes stand beside the text too: it is what they are judged by.
         let gallery =
             self.gallery.as_ref().map(|(gallery, _)| (gallery.clone(), gallery::size(window_width / zoom).1 * zoom));
@@ -569,7 +571,7 @@ impl Render for Workspace {
             .when(open, |sheet| sheet.child(self.sidebar_edge(cx)));
         menu::listen(root, cx)
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                if event.modifiers.control && this.editor().is_some() {
+                if event.modifiers.secondary(cx) && this.editor().is_some() {
                     let up = f32::from(event.delta.pixel_delta(px(20.0)).y) > 0.0;
                     this.resize_text(if up { 1.0 } else { -1.0 }, cx);
                     cx.stop_propagation();

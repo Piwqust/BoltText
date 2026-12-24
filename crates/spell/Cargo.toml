@@ -1,6 +1,6 @@
 [package]
 name = "letterpin-spell"
-description = "Spelling, asked of Windows"
+description = "Spelling, with the dictionaries of the system"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +8,15 @@ publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Foundation_Collections", "System_UserProfile", "Win32_Globalization", "Win32_System_Com"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSSpellChecker"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSRange", "NSString"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+encoding_rs = "0.8"
+spellbook = "0.4"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"

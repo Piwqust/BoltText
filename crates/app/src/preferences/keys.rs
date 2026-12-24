@@ -1,6 +1,6 @@
 //! The page of keys: every command with its keys. A click on them waits for new ones.
 
-use gpui_kit::{Keystroke, OperatingSystem};
+use gpui_kit::Keystroke;
 
 use super::*;
 use crate::commands::{self, COMMANDS, Command, Keys};
@@ -32,7 +32,7 @@ fn is_bare(stroke: &Keystroke) -> bool {
 
 /// The keys as they were chosen for this command, in place of those before. What stands in the way is told.
 pub fn choose(command: &Command, stroke: &Keystroke, cx: &mut App) -> Result<(), Refused> {
-    let key = stroke.unparse(OperatingSystem::Windows);
+    let key = stroke.unparse(commands::SYSTEM);
     if is_bare(stroke) {
         return Err(Refused::Bare(key));
     }
@@ -56,9 +56,9 @@ pub fn clear(command: &Command, cx: &mut App) {
 pub fn reset(command: &Command, cx: &mut App) -> Result<(), Refused> {
     let mut keys = cx.try_global::<Keys>().cloned().unwrap_or_default();
     keys.0.remove(command.id);
-    for key in command.keys {
-        if let Some(other) = keys.taken(command, key) {
-            return Err(Refused::Taken(key.to_string(), other.id));
+    for key in command.keys() {
+        if let Some(other) = keys.taken(command, &key) {
+            return Err(Refused::Taken(key, other.id));
         }
     }
     put(keys, cx);
@@ -77,7 +77,7 @@ pub fn put_back(keys: Keys, cx: &mut App) {
 /// In force at once, and written down.
 fn put(mut keys: Keys, cx: &mut App) {
     // Keys that are the usual ones need not be written.
-    keys.0.retain(|id, keys| commands::by_id(id).is_some_and(|c| c.keys != keys.as_slice()));
+    keys.0.retain(|id, keys| commands::by_id(id).is_some_and(|c| c.keys() != *keys));
     let folder = cx.global::<Settings>().folder().to_path_buf();
     let _ = std::fs::create_dir_all(&folder);
     if let Err(error) = letterpin_core::file::write_whole(&folder.join("keys.json"), keys.write().as_bytes()) {
@@ -149,7 +149,7 @@ impl Preferences {
         let mut out: Vec<AnyElement> = Vec::new();
         let mut group = "";
         for command in COMMANDS {
-            if !query.is_empty() && !fits(command, query, cx) {
+            if !command.is_here() || !query.is_empty() && !fits(command, query, cx) {
                 continue;
             }
             if command.group() != group {
@@ -336,17 +336,20 @@ mod tests {
             let (save, bold, strike) = (command("file.save"), command("format.strong"), command("format.strike"));
             let keys = |command: &Command, cx: &App| cx.global::<Keys>().of(command);
 
-            assert_eq!(choose(save, &stroke("ctrl-alt-shift-s"), cx), Ok(()));
-            assert_eq!(keys(save, cx), ["ctrl-alt-shift-s"]);
-            assert!(std::fs::read_to_string(&file).unwrap().contains("ctrl-alt-shift-s"));
+            // Ctrl, or what a Mac has in its place.
+            let key = |key: &str| commands::here(key);
+            assert_eq!(choose(save, &stroke(&key("ctrl-alt-shift-s")), cx), Ok(()));
+            let written = keys(save, cx);
+            assert_eq!(written.iter().map(|k| stroke(k)).collect::<Vec<_>>(), [stroke(&key("ctrl-alt-shift-s"))]);
+            assert!(std::fs::read_to_string(&file).unwrap().contains(&written[0]));
             // Taken: nothing changes and the other one is named.
-            assert_eq!(choose(bold, &stroke("ctrl-i"), cx), Err(Refused::Taken("ctrl-i".into(), "format.emphasis")));
-            assert_eq!(keys(bold, cx), ["ctrl-b"]);
+            assert_eq!(choose(bold, &stroke(&key("ctrl-i")), cx), Err(Refused::Taken(key("ctrl-i"), "format.emphasis")));
+            assert_eq!(keys(bold, cx), [key("ctrl-b")]);
             // Its own key once more is no conflict; a key that has become free may be taken.
-            assert_eq!(choose(bold, &stroke("ctrl-b"), cx), Ok(()));
+            assert_eq!(choose(bold, &stroke(&key("ctrl-b")), cx), Ok(()));
             assert!(!cx.global::<Keys>().0.contains_key("format.strong"), "the usual key is not written down");
-            assert_eq!(choose(command("file.open"), &stroke("ctrl-s"), cx), Ok(()));
-            assert_eq!(reset(save, cx), Err(Refused::Taken("ctrl-s".into(), "file.open")));
+            assert_eq!(choose(command("file.open"), &stroke(&key("ctrl-s")), cx), Ok(()));
+            assert_eq!(reset(save, cx), Err(Refused::Taken(key("ctrl-s"), "file.open")));
             // Letters are for writing, function keys are not.
             assert_eq!(choose(bold, &stroke("x"), cx), Err(Refused::Bare("x".into())));
             assert_eq!(choose(bold, &stroke("shift-x"), cx), Err(Refused::Bare("shift-x".into())));
@@ -355,9 +358,9 @@ mod tests {
             assert!(keys(strike, cx).is_empty());
             assert_eq!(Keys::read(&std::fs::read_to_string(&file).unwrap()), *cx.global::<Keys>());
             assert_eq!(reset(strike, cx), Ok(()));
-            assert_eq!(keys(strike, cx), ["ctrl-d"]);
+            assert_eq!(keys(strike, cx), [key("ctrl-d")]);
             reset_all(cx);
-            assert_eq!(keys(save, cx), ["ctrl-s"]);
+            assert_eq!(keys(save, cx), [key("ctrl-s")]);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
         });
     }
@@ -367,7 +370,7 @@ mod tests {
         cx.update(|cx| {
             let found = |query: &str| COMMANDS.iter().filter(|c| fits(c, query, cx)).map(|c| c.id).collect::<Vec<_>>();
             assert!(found("жирн").contains(&"format.strong") && found("BOLD").contains(&"format.strong"));
-            assert!(found("ctrl+shift+p").contains(&"view.commands"));
+            assert!(found(&commands::written(&commands::here("ctrl-shift-p"))).contains(&"view.commands"));
             assert!(found("нет такого").is_empty());
         });
     }

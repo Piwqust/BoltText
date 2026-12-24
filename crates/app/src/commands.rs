@@ -8,7 +8,7 @@ use gpui_kit::{
     assets::IconName,
 };
 
-use crate::{editor::keys as e, i18n::t, workspace as w};
+use crate::{editor::keys as e, i18n::t, platform, workspace as w};
 
 /// Where a command works. A key may mean one thing in a Markdown text and another elsewhere.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -45,8 +45,8 @@ pub struct Command {
     russian: &'static str,
     pub icon: IconName,
     pub place: Place,
-    /// The keys it has until the person chooses others. The last is the one that is shown.
-    pub keys: &'static [&'static str],
+    /// Its keys on Windows and Linux, see `keys`.
+    pub usual: &'static [&'static str],
     make: fn() -> Box<dyn Action>,
 }
 
@@ -62,6 +62,21 @@ impl Command {
 
     pub fn action(&self) -> Box<dyn Action> {
         (self.make)()
+    }
+
+    /// The keys it has until the person chooses others. The last is the one that is shown.
+    pub fn keys(&self) -> Vec<String> {
+        if cfg!(target_os = "macos") { mac_keys(self) } else { self.usual.iter().map(|k| k.to_string()).collect() }
+    }
+
+    /// Whether this system can do it at all.
+    pub fn is_here(&self) -> bool {
+        match self.id {
+            "window.on-top" => platform::can_keep_on_top(),
+            // It stands at the top of the screen.
+            "view.menu" => !cfg!(target_os = "macos"),
+            _ => true,
+        }
     }
 
     /// "file", "edit" and so on.
@@ -94,7 +109,7 @@ macro_rules! commands {
             russian: $russian,
             icon: IconName::$icon,
             place: Place::$place,
-            keys: &[$($key),*],
+            usual: &[$($key),*],
             make: || Box::new($action),
         }),*];
     };
@@ -472,16 +487,77 @@ pub fn by_action(action: &dyn Action) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.action().partial_eq(action))
 }
 
+/// The keys of a Mac that are not those of Windows with ⌘ in place of Ctrl: what macOS keeps for itself (⌘H, ⇧⌘Q, ⌥⌘D, ⌘Space),
+/// what everybody knows there (⌘G, ⌃⌘F), and digits with Shift, which are signs on many keyboards.
+const MAC: &[(&str, &[&str])] = &[
+    ("file.close-tab", &["cmd-w"]),
+    ("edit.redo", &["cmd-shift-z"]),
+    ("edit.cut", &["cmd-x"]),
+    ("edit.copy", &["cmd-c"]),
+    ("edit.paste", &["cmd-v"]),
+    ("edit.duplicate", &["cmd-alt-shift-d"]),
+    ("edit.find-next", &["cmd-g"]),
+    ("edit.find-previous", &["cmd-shift-g"]),
+    ("edit.replace", &["cmd-alt-f"]),
+    ("paragraph.quote", &["cmd-alt-q"]),
+    ("paragraph.html", &["cmd-alt-j"]),
+    ("paragraph.ordered-list", &["cmd-alt-o"]),
+    ("paragraph.bullet-list", &["cmd-alt-u"]),
+    ("paragraph.task-list", &["cmd-alt-x"]),
+    ("paragraph.plain", &["cmd-alt-0"]),
+    ("paragraph.toggle-task", &["ctrl-enter"]),
+    ("format.code", &["ctrl-`"]),
+    ("window.full-screen", &["ctrl-cmd-f"]),
+    ("view.menu", &[]),
+    ("view.typewriter", &["cmd-alt-t"]),
+    ("view.fold", &["cmd-alt-["]),
+    ("view.fold-all", &["cmd-alt-{"]),
+    ("view.unfold-all", &["cmd-alt-]"]),
+    ("tabs.next", &["cmd-}", "ctrl-tab"]),
+    ("tabs.previous", &["cmd-{", "ctrl-shift-tab"]),
+    ("tabs.reopen", &["cmd-alt-shift-t"]),
+    ("go.line", &["ctrl-g"]),
+];
+
+/// The keys a command has on a Mac.
+pub fn mac_keys(command: &Command) -> Vec<String> {
+    match MAC.iter().find(|(id, _)| *id == command.id) {
+        Some((_, keys)) => keys.iter().map(|k| k.to_string()).collect(),
+        None => command.usual.iter().map(|k| for_mac(k)).collect(),
+    }
+}
+
+/// A key of Windows as a Mac has it: ⌘ in place of Ctrl, and ⌥ where whole words are meant.
+pub fn for_mac(key: &str) -> String {
+    match key.rsplit('-').next() {
+        Some("tab" | "space") => key.to_string(),
+        Some("left" | "right" | "backspace" | "delete") => key.replace("ctrl-", "alt-"),
+        _ => key.replace("ctrl-", "cmd-"),
+    }
+}
+
+/// What does on a Mac what this key does on Windows: the key of the same command, or the same one with ⌘.
+pub fn same_on_mac(key: &str) -> String {
+    let command = COMMANDS.iter().find(|c| c.usual.contains(&key));
+    command.and_then(|c| mac_keys(c).pop()).unwrap_or_else(|| for_mac(key))
+}
+
+/// The same key on this system.
+pub fn here(key: &str) -> String {
+    if cfg!(target_os = "macos") { for_mac(key) } else { key.to_string() }
+}
+
+pub const SYSTEM: OperatingSystem = if cfg!(windows) {
+    OperatingSystem::Windows
+} else if cfg!(target_os = "macos") {
+    OperatingSystem::Mac
+} else {
+    OperatingSystem::Linux
+};
+
 /// "ctrl-shift-s" as a key press.
 pub fn stroke(key: &str) -> Option<Keystroke> {
-    let os = if cfg!(windows) {
-        OperatingSystem::Windows
-    } else if cfg!(target_os = "macos") {
-        OperatingSystem::Mac
-    } else {
-        OperatingSystem::Linux
-    };
-    Keystroke::parse_with_os(key, os).ok()
+    Keystroke::parse_with_os(key, SYSTEM).ok()
 }
 
 /// The keys the person has chosen, by the name of the command. An empty list: no key at all.
@@ -494,7 +570,7 @@ impl Keys {
     pub fn of(&self, command: &Command) -> Vec<String> {
         match self.0.get(command.id) {
             Some(keys) => keys.clone(),
-            None => command.keys.iter().map(|k| k.to_string()).collect(),
+            None => command.keys(),
         }
     }
 
@@ -553,8 +629,9 @@ pub fn bind(keys: Keys, cx: &mut App) {
     }
     for of_window in [true, false] {
         for command in COMMANDS.iter().filter(|c| (c.place == Place::Window) == of_window) {
-            for key in keys.of(command) {
-                put(&key, command.action(), command.place, cx);
+            // The menu bar of a Mac shows the first one it finds, and we show the last.
+            for key in keys.of(command).iter().rev() {
+                put(key, command.action(), command.place, cx);
             }
         }
     }
@@ -586,7 +663,7 @@ mod tests {
         let ids: HashSet<&str> = COMMANDS.iter().map(|c| c.id).collect();
         assert_eq!(ids.len(), COMMANDS.len());
         for command in COMMANDS {
-            assert!(command.keys.iter().all(|k| stroke(k).is_some()), "{}", command.id);
+            assert!(command.keys().iter().all(|k| stroke(k).is_some()), "{}", command.id);
             assert_ne!(group_title(command.group()), "", "{}", command.id);
             assert_eq!(by_action(&*command.action()).map(|c| c.id), Some(command.id));
         }
@@ -596,10 +673,29 @@ mod tests {
     fn no_key_is_given_twice() {
         let keys = Keys::default();
         for command in COMMANDS {
-            for key in command.keys {
-                assert_eq!(keys.taken(command, key).map(|c| c.id), None, "{} {key}", command.id);
+            for key in command.keys() {
+                assert_eq!(keys.taken(command, &key).map(|c| c.id), None, "{} {key}", command.id);
             }
         }
+    }
+
+    #[test]
+    fn the_keys_of_a_mac_are_its_own() {
+        assert!(MAC.iter().all(|(id, _)| by_id(id).is_some()));
+        let mut all: Vec<(&Command, Keystroke)> = Vec::new();
+        for command in COMMANDS {
+            for key in mac_keys(command) {
+                let stroke = Keystroke::parse_with_os(&key, OperatingSystem::Mac).expect(&key);
+                // Hiding, hiding others, signing out, Spotlight, the Dock.
+                assert!(!["cmd-h", "cmd-alt-h", "cmd-shift-q", "cmd-space", "cmd-alt-d"].contains(&key.as_str()), "{key}");
+                let window = command.place == Place::Window;
+                let same = |c: &Command| (c.place == Place::Window) == window && c.place.meets(command.place);
+                let other = all.iter().find(|(c, s)| *s == stroke && same(c));
+                assert_eq!(other.map(|(c, _)| c.id), None, "{} {key}", command.id);
+                all.push((command, stroke));
+            }
+        }
+        assert_eq!(["ctrl-s", "ctrl-shift-left", "ctrl-tab"].map(for_mac), ["cmd-s", "alt-shift-left", "ctrl-tab"]);
     }
 
     #[test]
@@ -630,7 +726,7 @@ mod tests {
         let keys = Keys::read(text);
         assert_eq!(keys.0.len(), 3);
         assert_eq!(keys.of(by_id("edit.find").unwrap()), Vec::<String>::new());
-        assert_eq!(keys.of(by_id("file.open").unwrap()), ["ctrl-o"]);
+        assert_eq!(keys.of(by_id("file.open").unwrap()), [here("ctrl-o")]);
         assert_eq!(Keys::read(&keys.write()), keys);
         assert_eq!(
             keys.taken(by_id("file.save").unwrap(), "f7").map(|c| c.id),

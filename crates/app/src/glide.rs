@@ -65,7 +65,7 @@ impl Glide {
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx: &mut App| {
             let ScrollDelta::Lines(lines) = event.delta else { return };
             let ours = phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window);
-            if !ours || lines.y == 0.0 || event.modifiers.control || !cx.global::<Settings>().smooth_scrolling {
+            if !ours || lines.y == 0.0 || event.modifiers.secondary(cx) || !cx.global::<Settings>().smooth_scrolling {
                 return;
             }
             let (now, (left, seen)) = (f32::from(self.handle.offset().y), self.left.get());

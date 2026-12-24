@@ -8,6 +8,9 @@
 //! window last (the steps after it go to the window opened last) · window main
 //! key ctrl-f · type some text · wait 300 · shot file.bmp · frames 120 (scrolls and tells how long a frame took)
 //! ```
+//!
+//! The scripts are the same on every system: `ctrl` is ⌘ on a Mac. Pictures need `--features pictures` there, and on Linux a
+//! desktop that draws into memory, see `tools/linux/pictures.sh`.
 
 use std::{
     path::PathBuf,
@@ -35,8 +38,14 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
             let number = |i: usize| words.get(i).and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
             let at = |i: usize| point(px(number(i)), px(number(i + 1)));
             let has = |word: &str| words.contains(&word);
-            let modifiers =
-                Modifiers { control: has("ctrl"), shift: has("shift"), alt: has("alt"), ..Modifiers::default() };
+            let mac = cfg!(target_os = "macos");
+            let modifiers = Modifiers {
+                control: has("ctrl") && !mac,
+                platform: has("ctrl") && mac,
+                shift: has("shift"),
+                alt: has("alt"),
+                ..Modifiers::default()
+            };
             let mut rest = 50;
             match words[0] {
                 "wait" => rest = number(1) as u64,
@@ -104,8 +113,14 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     });
                 }),
                 "shot" => {
-                    let file = &line["shot ".len()..];
-                    println!("shot {file}: {}", win::picture(hwnd, std::path::Path::new(file)));
+                    let name = &line["shot ".len()..];
+                    let file = std::path::Path::new(name);
+                    // macOS draws nothing that cannot be seen, so there the window is asked, and not the system.
+                    #[cfg(target_os = "macos")]
+                    let done = window.update(cx, |_, window, cx| win::picture_of(window, file, cx)).unwrap_or(false);
+                    #[cfg(not(target_os = "macos"))]
+                    let done = win::picture(hwnd, file);
+                    println!("shot {name}: {done}");
                 }
                 "move" => send(window, moved(at(1), None, modifiers), cx),
                 // What Windows is told about a place: a button of the window, its title, or the inside.
@@ -145,7 +160,8 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     rest = if words.len() > 4 { number(4) as u64 } else { 500 };
                 }
                 "key" => {
-                    let stroke = Keystroke::parse(words[1]).expect("a key");
+                    let key = if mac { crate::commands::same_on_mac(words[1]) } else { words[1].to_string() };
+                    let stroke = Keystroke::parse(&key).expect("a key");
                     let _ = window.update(cx, move |_, window, cx| window.dispatch_keystroke(stroke, cx));
                 }
                 "type" => {

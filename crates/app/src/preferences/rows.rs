@@ -71,6 +71,11 @@ impl Row {
         query.split_whitespace().all(|word| all.contains(&word.to_lowercase()))
     }
 
+    /// Whether this system has it.
+    pub fn is_here(&self) -> bool {
+        !matches!(self.control, Control::Defaults) || crate::win::can_be_default()
+    }
+
     /// Takes this setting from `from`.
     pub fn copy(&self, from: &Settings, to: &mut Settings) {
         match &self.control {

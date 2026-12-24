@@ -143,8 +143,8 @@ pub fn free(folder: &Path, name: &str) -> PathBuf {
 
 /// Moves or renames, on the same disk or to another one. Whatever is there already stays there.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    // Only capital letters are changed: for Windows it is the same file.
-    let same = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+    // Only capital letters are changed: for Windows and for most Macs it is the same file.
+    let same = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase() && is_one(from, to);
     if !same && to.exists() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -158,6 +158,19 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         }
         done => done,
     }
+}
+
+#[cfg(windows)]
+fn is_one(_: &Path, _: &Path) -> bool {
+    true
+}
+
+/// Linux tells "a" from "A": the other one may be there already.
+#[cfg(unix)]
+fn is_one(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let number = |path: &Path| fs::symlink_metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
+    number(b).is_none_or(|b| number(a) == Some(b))
 }
 
 /// Copies a file, or a folder with all that is in it.
@@ -218,6 +231,12 @@ mod tests {
         assert!(rename(&at("a.md"), &at("b.md")).is_err() && copy(&at("a.md"), &at("b.md")).is_err());
         assert_eq!(fs::read(at("b.md")).unwrap(), b"b");
         rename(&at("a.md"), &at("A.md")).unwrap();
+        // Where these are two files, one does not take the place of the other.
+        fs::write(at("a.md"), "another").unwrap();
+        if fs::read(at("A.md")).unwrap() == b"a" {
+            assert!(rename(&at("a.md"), &at("A.md")).is_err());
+            assert_eq!(fs::read(at("A.md")).unwrap(), b"a");
+        }
         assert_eq!(free(dir.path(), "b.md"), at("b 2.md"));
         fs::create_dir(at("folder")).unwrap();
         rename(&at("b.md"), &at("folder/b.md")).unwrap();

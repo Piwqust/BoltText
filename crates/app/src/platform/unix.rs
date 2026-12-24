@@ -1,0 +1,160 @@
+//! What macOS and Linux have in common.
+
+use std::{
+    fs::{self, DirBuilder, File},
+    io::{Read as _, Write as _},
+    os::unix::{
+        fs::{DirBuilderExt as _, MetadataExt as _},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// Milliseconds since this was asked for the first time, which is the first thing the program does.
+pub fn age() -> f64 {
+    static BORN: OnceLock<Instant> = OnceLock::new();
+    BORN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+}
+
+/// A program of these systems always has the terminal it was started from.
+pub fn attach_console() {}
+
+/// A moment as the clock on the wall shows it: year, month, day, hour, minute.
+pub fn wall_time(time: SystemTime) -> Option<[u16; 5]> {
+    let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
+    // SAFETY: both belong to this function, and `tm` is plain numbers.
+    let here = unsafe {
+        let mut here: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&seconds, &mut here).is_null() {
+            return None;
+        }
+        here
+    };
+    let all = [here.tm_year + 1900, here.tm_mon + 1, here.tm_mday, here.tm_hour, here.tm_min];
+    Some(all.map(|n| n as u16))
+}
+
+/// Makes a folder nobody else may look into. False: something else is there, or it is somebody else's.
+pub fn private_folder(folder: &Path) -> bool {
+    let _ = DirBuilder::new().recursive(true).mode(0o700).create(folder);
+    // SAFETY: only tells a number.
+    let us = unsafe { libc::geteuid() };
+    fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && m.uid() == us && m.mode() & 0o077 == 0)
+}
+
+/// Where the socket lies: a folder that is this person's alone and gone when they sign out.
+fn runtime_folder() -> PathBuf {
+    let given = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|f| f.is_absolute() && f.is_dir());
+    let folder = match given {
+        Some(given) => given.join("letterpin"),
+        // SAFETY: only tells a number.
+        None => std::env::temp_dir().join(format!("letterpin-{}", unsafe { libc::geteuid() })),
+    };
+    if private_folder(&folder) { folder } else { super::settings_folder() }
+}
+
+// One window for all files. The first Letterpin listens on a socket; those started later tell it what to open and leave.
+
+/// Everybody at this computer has a Letterpin of his own, and so has every folder of settings.
+pub fn pipe_name(folder: Option<&Path>) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+    // Short: a socket may have a name of a hundred bytes with all its folders.
+    let name = folder.map_or("main.sock".to_string(), |folder| {
+        let mut hash = std::hash::DefaultHasher::new();
+        std::path::absolute(folder).unwrap_or(folder.into()).hash(&mut hash);
+        format!("{:x}.sock", hash.finish())
+    });
+    runtime_folder().join(name).to_string_lossy().into_owned()
+}
+
+/// Tells the Letterpin that is running what to do. False: there is none.
+pub fn hand_over(pipe: &str, text: &str) -> bool {
+    let Ok(mut stream) = UnixStream::connect(pipe) else { return false };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    stream.write_all(if text.is_empty() { b"\n" } else { text.as_bytes() }).is_ok()
+}
+
+/// Listens for others on a thread of its own.
+pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
+    let path = PathBuf::from(pipe);
+    std::thread::spawn(move || {
+        // Whoever holds the lock is the one that listens. The system takes it back however a program ends.
+        let Ok(lock) = File::create(path.with_extension("lock")) else { return };
+        if lock.try_lock().is_err() {
+            return;
+        }
+        // Left by one that was ended from outside.
+        let _ = fs::remove_file(&path);
+        let Ok(listener) = UnixListener::bind(&path) else { return };
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut all = Vec::new();
+            let _ = stream.read_to_end(&mut all);
+            if !all.is_empty() {
+                tell(String::from_utf8_lossy(&all).into_owned());
+            }
+        }
+        drop(lock);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{os::unix::fs::PermissionsExt as _, sync::mpsc};
+
+    use super::*;
+
+    #[test]
+    fn a_second_letterpin_hands_its_files_to_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("a.sock").display().to_string();
+        let files = "/тексты/письмо маме.txt\nb.md";
+        assert!(!hand_over(&pipe, files), "nobody is there yet");
+        // One that was ended from outside has left its socket.
+        drop(UnixListener::bind(&pipe).unwrap());
+        assert!(Path::new(&pipe).exists() && !hand_over(&pipe, files));
+        let (tell, hear) = mpsc::channel();
+        listen(&pipe, move |files| tell.send(files).unwrap());
+        for round in 0..3 {
+            let sent = (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(5));
+                hand_over(&pipe, files)
+            });
+            assert!(sent, "round {round}");
+            assert_eq!(hear.recv_timeout(Duration::from_secs(5)).unwrap(), files);
+        }
+        assert!(hand_over(&pipe, ""), "without files it only comes to the front");
+        assert!(hear.recv_timeout(Duration::from_secs(5)).unwrap().trim().is_empty());
+        // A third one that wants to listen too does not take the place of the first.
+        listen(&pipe, |_| panic!("not here"));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(hand_over(&pipe, files));
+        assert_eq!(hear.recv_timeout(Duration::from_secs(5)).unwrap(), files);
+    }
+
+    #[test]
+    fn a_folder_others_can_read_is_not_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = dir.path().join("a/b");
+        assert!(private_folder(&ours) && private_folder(&ours));
+        fs::set_permissions(&ours, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!private_folder(&ours));
+        fs::write(dir.path().join("file"), "").unwrap();
+        assert!(!private_folder(&dir.path().join("file")));
+    }
+
+    #[test]
+    fn a_folder_of_settings_has_a_socket_of_its_own() {
+        let (one, other) = (pipe_name(None), pipe_name(Some(Path::new("/tmp/x"))));
+        assert!(one != other && other.len() < 100, "{other}");
+        assert_eq!(other, pipe_name(Some(Path::new("/tmp/x"))));
+    }
+
+    #[test]
+    fn time_is_told_as_on_the_wall() {
+        let [year, month, day, hour, minute] = wall_time(SystemTime::now()).unwrap();
+        assert!(year >= 2026 && (1..=12).contains(&month) && (1..=31).contains(&day) && hour < 24 && minute < 60);
+    }
+}

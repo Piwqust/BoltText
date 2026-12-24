@@ -1,0 +1,10 @@
+[package]
+name = "letterpin-icons"
+description = "Writes the icon as the files that packages want"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tiny-skia = "0.12"

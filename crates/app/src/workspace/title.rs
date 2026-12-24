@@ -2,13 +2,17 @@
 //! ground of its own; empty parts of it move the window.
 
 use gpui_kit::{
-    FontWeight, WindowControlArea,
+    FontWeight,
     assets::IconName,
-    component::{Icon, Sizable as _, switch::Switch},
+    component::{Sizable as _, switch::Switch},
 };
 
 use super::*;
-use crate::{ui::icon, win};
+use crate::{
+    frame::{self, Side},
+    ui::icon,
+    win,
+};
 
 /// The counter at the left and the card under it.
 #[derive(Default)]
@@ -70,17 +74,21 @@ impl Workspace {
                     .child(icon(IconName::Menu, 17.0).text_color(look.soft)),
             )
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)));
+        // On a Mac the menu stands at the top of the screen, and here are the buttons of the window.
+        let lead = frame::lead(TITLE * cx.global::<Settings>().interface_zoom, window);
         bar("title")
-            .child(bar("drag").window_control_area(WindowControlArea::Drag))
+            .child(frame::drag(bar("drag"), window, cx))
             .child(self.path_in_title(window, cx))
             .child(
                 bar("title-tools")
                     .flex()
                     .items_center()
-                    .child(menu)
+                    .child(frame::buttons(Side::Left, true, desk::close, window, cx))
+                    .children(frame::strip(lead))
+                    .when(!cfg!(target_os = "macos"), |line| line.child(menu))
                     .children(self.counter(cx))
                     .child(div().flex_1())
-                    .child(window_buttons(window, cx)),
+                    .child(frame::buttons(Side::Right, true, desk::close, window, cx)),
             )
     }
 
@@ -94,7 +102,7 @@ impl Workspace {
         let themes = self
             .gallery
             .as_ref()
-            .map_or(0.0, |_| gallery::size(f32::from(window.viewport_size().width) / settings.interface_zoom).1 + 10.0);
+            .map_or(0.0, |_| gallery::size(f32::from(frame::room(window).width) / settings.interface_zoom).1 + 10.0);
         let beside = panel.max(themes).max(190.0) * settings.interface_zoom;
         let layer = div()
             .absolute()
@@ -127,7 +135,7 @@ impl Workspace {
             None => Vec::new(),
         };
         // The room beside the counter and the buttons decides how many of them are shown.
-        let room = (f32::from(window.viewport_size().width) - beside * 2.0) / settings.interface_zoom;
+        let room = (f32::from(frame::room(window).width) - beside * 2.0) / settings.interface_zoom;
         let name = tab.title(cx);
         let mut width = name.chars().count() as f32 * 7.2 + 20.0;
         let mut shown = Vec::new();
@@ -312,34 +320,4 @@ impl Workspace {
                     ),
             )
     }
-}
-
-/// Windows asks where these are and does the rest itself, the layouts on hover included.
-fn window_buttons(window: &Window, cx: &App) -> impl IntoElement + use<> {
-    let look = look(cx).clone();
-    let middle = if window.is_maximized() { IconName::WindowRestore } else { IconName::WindowMaximize };
-    let button = |id: &'static str, name: IconName, area: WindowControlArea| {
-        let (ground, ink) = if area == WindowControlArea::Close {
-            (gpui_kit::rgb(0xC42B1C).into(), gpui_kit::white())
-        } else {
-            (look.hover, look.ink)
-        };
-        div()
-            .id(id)
-            .occlude()
-            .w(px(46.0))
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(look.soft)
-            .hover(|button| button.bg(ground).text_color(ink))
-            .window_control_area(area)
-            .child(Icon::empty().path(name.path()).small())
-    };
-    div().flex().h_full().flex_none().when(cfg!(windows) && !window.is_fullscreen(), |all| {
-        all.child(button("minimize", IconName::WindowMinimize, WindowControlArea::Min))
-            .child(button("maximize", middle, WindowControlArea::Max))
-            .child(button("close-window", IconName::WindowClose, WindowControlArea::Close))
-    })
 }

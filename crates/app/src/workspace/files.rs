@@ -403,9 +403,7 @@ impl Workspace {
             .shown()
             .first()
             .cloned());
-        let folder = folder
-            .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Documents")))
-            .unwrap_or_default();
+        let folder = folder.or_else(win::documents).unwrap_or_default();
         let answer = cx.prompt_for_new_path(&folder, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(path))) = answer.await {
@@ -649,7 +647,8 @@ fn picture_page(path: PathBuf, cx: &mut Context<Workspace>) -> Entity<PictureVie
 
 /// Whether two paths are one file: Windows does not mind capital letters.
 fn same(a: &Path, b: &Path) -> bool {
-    a == b || (cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+    // On a Mac the disk may tell them apart, but hardly any does.
+    a == b || (cfg!(any(windows, target_os = "macos")) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
 }
 
 /// Reads a file that was open last time, and what was written in it but not saved.

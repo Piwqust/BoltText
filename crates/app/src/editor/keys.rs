@@ -2,6 +2,8 @@
 
 use gpui_kit::{App, KeyBinding, actions};
 
+use crate::commands::here;
+
 actions!(
     editor,
     [
@@ -38,6 +40,7 @@ actions!(
         Delete,
         DeleteWordLeft,
         DeleteWordRight,
+        DeleteRowStart,
         DeleteLine,
         NewLine,
         PlainNewLine,
@@ -117,7 +120,7 @@ pub fn bind(cx: &mut App) {
     let editor = Some("Editor");
     macro_rules! keys {
         ($($key:literal => $action:ident),* $(,)?) => {
-            cx.bind_keys([$(KeyBinding::new($key, $action, editor)),*])
+            cx.bind_keys([$(KeyBinding::new(&here($key), $action, editor)),*])
         };
     }
     keys!(
@@ -136,6 +139,14 @@ pub fn bind(cx: &mut App) {
         "enter" => NewLine, "shift-enter" => PlainNewLine, "ctrl-enter" => LineBelow, "ctrl-shift-enter" => LineAbove,
         "ctrl-]" => IndentLines, "ctrl-[" => OutdentLines, "tab" => Indent, "shift-tab" => Outdent,
         "escape" => Cancel,
+    );
+    // What every text on a Mac does besides; the later ones win.
+    #[cfg(target_os = "macos")]
+    keys!(
+        "cmd-left" => RowStart, "cmd-right" => RowEnd, "cmd-up" => TextStart, "cmd-down" => TextEnd,
+        "cmd-shift-left" => SelectRowStart, "cmd-shift-right" => SelectRowEnd,
+        "cmd-shift-up" => SelectTextStart, "cmd-shift-down" => SelectTextEnd,
+        "cmd-backspace" => DeleteRowStart,
     );
     super::tools::bind(cx);
 }

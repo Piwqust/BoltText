@@ -1,6 +1,7 @@
 //! All windows of the program: what they had open last time, who gets a file that somebody opens, and how the program
 //! waits for the next file when its last window is closed. Starting a program takes longest because of the graphics
-//! driver; one that is only hidden is there at once.
+//! driver; one that is only hidden is there at once. On Linux a window cannot hide: there the program waits without one,
+//! and what was open stands in the session.
 
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +16,7 @@ use gpui_kit::{
 use letterpin_core::file::{self, Opened};
 
 use crate::{
-    i18n,
+    frame, i18n,
     settings::{self, Session, Settings, Startup, WindowState},
     tick, win,
     workspace::{Request, Workspace},
@@ -43,6 +44,8 @@ pub struct Order {
     /// Only be there: nobody has asked for a window yet.
     pub ready: bool,
     pub quit: bool,
+    /// What a desktop on Linux gives a program that somebody has started: with it the window may come to the front.
+    pub leave: Option<String>,
 }
 
 impl Order {
@@ -56,6 +59,7 @@ impl Order {
                 "-n" | "--new-window" => order.new_window = true,
                 "--ready" => order.ready = true,
                 "--quit" => order.quit = true,
+                "--leave" => order.leave = words.next(),
                 // It belongs to the file before it, or to the first one.
                 "--line" => {
                     let line = words.next().and_then(|n| n.parse::<usize>().ok()).map(|n| (n.saturating_sub(1), 0));
@@ -66,8 +70,8 @@ impl Order {
                 }
                 "" => {}
                 _ => {
-                    let path = word.strip_prefix("file:///").map_or(word.clone(), |p| p.replace("%20", " "));
-                    let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
+                    let path = win::path_of(&word);
+                    let path = std::path::absolute(&path).unwrap_or(path);
                     order.files.push(Request { path, place: place.take(), create: true, ..Request::default() });
                 }
             }
@@ -83,8 +87,11 @@ impl Order {
                 lines.push(word.into());
             }
         }
+        if let Some(leave) = &self.leave {
+            lines.extend(["--leave".into(), leave.clone()]);
+        }
         for file in &self.files {
-            lines.push(file.path.to_string_lossy().into_owned());
+            lines.push(win::word_of(&file.path));
             if let Some((line, _)) = file.place {
                 lines.extend(["--line".into(), (line + 1).to_string()]);
             }
@@ -155,7 +162,7 @@ impl Desk {
             self.asleep.iter().chain(open).filter(|w| w.is_worth_it()).cloned().collect();
         if windows.is_empty() {
             // Nothing is open, but the window has its place on the screen.
-            windows.extend(self.windows.last().map(|w| w.state.clone()));
+            windows.extend(self.windows.last().map(|w| &w.state).or(self.asleep.last()).cloned());
         }
         let session = Session { recent: self.recent.clone(), windows };
         session.save(&self.folder);
@@ -180,9 +187,9 @@ pub fn remember(path: &Path, cx: &mut App) {
     recent.retain(|p| p != path);
     recent.insert(0, path.to_path_buf());
     recent.truncate(MOST_RECENT);
-    // For the list Windows shows on the button in the taskbar.
+    // For the lists of the system: the one at the button in the taskbar, or in the menu of the Dock.
     if !win::is_hidden() && !cfg!(test) {
-        win::add_to_jump_list(path);
+        win::add_to_recent(path, cx);
     }
 }
 
@@ -220,28 +227,33 @@ pub fn is_hidden(window: AnyWindowHandle, cx: &App) -> bool {
     desk.at(window).is_some_and(|at| desk.windows[at].hidden)
 }
 
-/// The first windows, as the settings want them.
+/// The windows that nobody has asked for yet, as the settings want them. One at least.
+fn sleepers(cx: &mut App) -> Vec<WindowState> {
+    let (startup, folder) = {
+        let settings = cx.global::<Settings>();
+        (settings.startup, PathBuf::from(&settings.startup_folder))
+    };
+    let mut states = std::mem::take(&mut cx.global_mut::<Desk>().asleep);
+    if startup != Startup::Last {
+        // What was never saved is there whatever the settings say.
+        states.iter_mut().for_each(|state| state.files.retain(|f| f.draft.is_some()));
+        states.retain(|state| !state.files.is_empty());
+    }
+    if states.is_empty() {
+        states.push(WindowState::default());
+    }
+    if startup == Startup::Folder && folder.is_dir() {
+        states.last_mut().expect("one at least").folders = vec![folder];
+    }
+    states
+}
+
+/// The first windows. None: there is no window, because none could be made or because the program only waits.
 pub async fn begin(order: Order, cx: &mut AsyncApp) -> Option<(AnyWindowHandle, Entity<Workspace>, isize)> {
-    let mut states = cx.update(|cx| {
-        let (startup, folder) = {
-            let settings = cx.global::<Settings>();
-            (settings.startup, PathBuf::from(&settings.startup_folder))
-        };
-        let desk = cx.global_mut::<Desk>();
-        let mut states = std::mem::take(&mut desk.asleep);
-        if startup != Startup::Last {
-            // What was never saved is there whatever the settings say.
-            states.iter_mut().for_each(|state| state.files.retain(|f| f.draft.is_some()));
-            states.retain(|state| !state.files.is_empty());
-        }
-        if states.is_empty() {
-            states.push(WindowState::default());
-        }
-        if startup == Startup::Folder && folder.is_dir() {
-            states.last_mut().expect("one at least").folders = vec![folder];
-        }
-        states
-    });
+    if order.ready && !win::CAN_HIDE {
+        return None;
+    }
+    let mut states = cx.update(sleepers);
     let last = states.pop()?;
     if order.ready {
         // One window is made, and what was open is read when somebody asks for it.
@@ -286,6 +298,7 @@ pub async fn open_window(
             focus: seen && !offscreen,
             window_min_size: Some(size(px(480.0), px(320.0))),
             app_id: Some("letterpin".into()),
+            window_decorations: frame::decorations(),
             inactive_frame_interval: None,
             ..TitleBar::window_options()
         };
@@ -357,8 +370,30 @@ pub(crate) fn closing(handle: AnyWindowHandle, window: &mut gpui_kit::Window, cx
         window.defer(cx, |_, cx| cx.quit());
         return true;
     }
+    if !win::CAN_HIDE {
+        let desk = cx.global_mut::<Desk>();
+        let open = desk.windows.remove(at);
+        desk.asleep.push(open.state);
+        desk.save();
+        trim_later(|cx| cx.global::<Desk>().windows.is_empty(), cx);
+        return true;
+    }
     hide(at, cx);
     false
+}
+
+/// Closes a window as its cross does.
+pub fn close(window: &mut gpui_kit::Window, cx: &mut App) {
+    // On Linux nobody can be asked to do it, so it is done here.
+    #[cfg(target_os = "linux")]
+    if closing(window.window_handle(), window, cx) {
+        window.remove_window();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        win::ask_to_close(win::handle(window));
+    }
 }
 
 /// The window goes, the program stays.
@@ -370,14 +405,37 @@ fn hide(at: usize, cx: &mut App) {
     if workspace.read(cx).weight(cx) > HEAVY {
         workspace.update(cx, |workspace, cx| workspace.let_go(state, cx));
     }
-    // A program that only waits should not hold on to memory. Not at once: it may be called back in a moment.
+    trim_later(move |cx| is_hidden(window, cx), cx);
+}
+
+/// A program that only waits should not hold on to memory. Not at once: it may be called back in a moment.
+fn trim_later(waits: impl Fn(&App) -> bool + 'static, cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(5)).await;
-        if cx.update(|cx| is_hidden(window, cx)) {
+        if cx.update(|cx| waits(cx)) {
             win::trim();
         }
     })
     .detach();
+}
+
+/// Puts a window in front of all others.
+fn bring_up(window: AnyWindowHandle, hwnd: isize, leave: Option<&str>, cx: &mut AsyncApp) {
+    if win::is_hidden() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    let _ = (hwnd, window.update(cx, |_, window, _| win::raise(window, leave)));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (window, leave);
+        // One that was only waiting has no place in the Dock yet.
+        #[cfg(target_os = "macos")]
+        cx.update(|cx| cx.set_activation_policy(gpui_kit::ActivationPolicy::Regular));
+        #[cfg(windows)]
+        let _ = cx;
+        win::bring_up(hwnd);
+    }
 }
 
 /// Does what another Letterpin was asked for.
@@ -388,22 +446,32 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if order.ready {
         return;
     }
-    let (front, apart, asleep) = cx.update(|cx| {
+    let leave = order.leave.as_deref();
+    let (front, apart) = cx.update(|cx| {
         let settings = cx.global::<Settings>();
         let apart = settings.files_in_new_window && !order.files.is_empty();
-        let desk = cx.global_mut::<Desk>();
-        let asleep = std::mem::take(&mut desk.asleep);
-        let front = desk.windows.last().map(|w| (w.window, w.hwnd, w.workspace.downgrade(), w.hidden));
-        (front, apart, asleep)
+        let front = cx.global::<Desk>().windows.last();
+        (front.map(|w| (w.window, w.hwnd, w.workspace.downgrade(), w.hidden)), apart)
     });
     let Some((window, hwnd, workspace, hidden)) = front else {
-        open_window(WindowState::default(), order.files, true, cx).await;
+        // Nothing is open. What was comes back, and the files go in front of it.
+        let mut states = cx.update(sleepers);
+        let last = states.pop().unwrap_or_default();
+        for state in states {
+            open_window(state, Vec::new(), true, cx).await;
+        }
+        if let Some((window, _, hwnd)) = open_window(last, order.files, true, cx).await {
+            bring_up(window, hwnd, leave, cx);
+        }
         return;
     };
     if (order.new_window || apart) && !hidden {
-        open_window(WindowState::default(), order.files, true, cx).await;
+        if let Some((window, _, hwnd)) = open_window(WindowState::default(), order.files, true, cx).await {
+            bring_up(window, hwnd, leave, cx);
+        }
         return;
     }
+    let asleep = cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desk>().asleep));
     if let Some((last, more)) = asleep.split_last() {
         // It was only ready until now: here is what was open last time.
         let (last, files) = (last.clone(), order.files);
@@ -424,9 +492,7 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if hidden {
         wake(window, hwnd, workspace, cx).await;
     } else {
-        if !win::is_hidden() {
-            win::bring_up(hwnd);
-        }
+        bring_up(window, hwnd, leave, cx);
     }
 }
 
@@ -451,7 +517,7 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     if win::is_hidden() {
         win::park(hwnd, SIZE)
     } else {
-        win::bring_up(hwnd)
+        bring_up(window, hwnd, None, cx)
     }
     // A covered window gets no frames of its own accord, so there is nothing to wait for: it is drawn here and now.
     let _ = window.update(cx, |_, window, _| window.refresh());
@@ -461,9 +527,22 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     tick("awake");
 }
 
+/// The window of texts that was used last.
+#[cfg(target_os = "macos")]
+pub fn front(cx: &App) -> Option<AnyWindowHandle> {
+    cx.global::<Desk>().windows.last().map(|open| open.window)
+}
+
 /// Everything is written down, and the program ends.
 pub fn quit(cx: &mut App) {
-    cx.global_mut::<Desk>().quitting = true;
+    write_down(cx);
+    cx.quit();
+}
+
+pub fn write_down(cx: &mut App) {
+    if std::mem::replace(&mut cx.global_mut::<Desk>().quitting, true) {
+        return;
+    }
     let windows: Vec<_> =
         cx.global::<Desk>().windows.iter().map(|w| (w.window, w.workspace.clone(), w.hidden)).collect();
     for (window, workspace, hidden) in windows {
@@ -472,7 +551,6 @@ pub fn quit(cx: &mut App) {
         }
     }
     settings::keep(cx);
-    cx.quit();
 }
 
 #[cfg(test)]
@@ -481,9 +559,15 @@ mod tests {
 
     #[test]
     fn an_order_goes_through_the_pipe_as_it_is() {
-        let words = ["-n", r"C:\тексты\письмо маме.txt", "--line", "12", r"C:\b.md"];
+        let (one, two) = if cfg!(windows) {
+            (r"C:\тексты\письмо маме.txt", r"C:\b.md")
+        } else {
+            ("/тексты/письмо маме.txt", "/b.md")
+        };
+        let words = ["-n", "--leave", "abc_TIME12", one, "--line", "12", two];
         let order = Order::read(words.map(String::from));
-        assert!(order.new_window && !order.quit && !order.ready);
+        assert!(order.new_window && !order.quit && !order.ready && order.leave.is_some());
+        assert_eq!(order.files[0].path, Path::new(one));
         assert_eq!(order.files.len(), 2);
         assert_eq!((order.files[0].place, order.files[1].place), (Some((11, 0)), None));
         assert_eq!(Order::read(order.lines().lines().map(String::from)), order);

@@ -86,9 +86,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", tree::Press, tree),
         KeyBinding::new("f2", tree::Rename, tree),
         KeyBinding::new("delete", tree::Remove, tree),
-        KeyBinding::new("ctrl-c", tree::Copy, tree),
-        KeyBinding::new("ctrl-x", tree::Cut, tree),
-        KeyBinding::new("ctrl-v", tree::Paste, tree),
+        KeyBinding::new(&crate::commands::here("ctrl-c"), tree::Copy, tree),
+        KeyBinding::new(&crate::commands::here("ctrl-x"), tree::Cut, tree),
+        KeyBinding::new(&crate::commands::here("ctrl-v"), tree::Paste, tree),
         KeyBinding::new("escape", tree::Leave, Some("Tree > Input")),
         KeyBinding::new("escape", tree::Leave, tree),
     ]);
@@ -353,8 +353,8 @@ impl Workspace {
             .w(px(9.0))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge))
-            .on_drag_move(cx.listener(|_, event: &DragMoveEvent<Edge>, _, cx| {
-                let x = f32::from(event.event.position.x);
+            .on_drag_move(cx.listener(|_, event: &DragMoveEvent<Edge>, window, cx| {
+                let x = f32::from(crate::frame::inside(event.event.position, window).x);
                 settings::adjust(cx, |s| s.sidebar_width = (x / s.interface_zoom - RAIL).clamp(170.0, 520.0));
                 cx.notify();
             }))

@@ -10,7 +10,10 @@ use std::{
 use letterpin_core::{file, from_html, html};
 
 use super::make::{Temporary, Text};
-use crate::{i18n::t, win::run};
+use crate::{
+    i18n::t,
+    win::{self, run},
+};
 
 pub const HOME: &str = "https://pandoc.org/installing.html";
 const MOST: Duration = Duration::from_secs(180);
@@ -67,22 +70,22 @@ pub fn reads(path: &Path) -> Option<&'static str> {
     READS.iter().find(|(e, _)| *e == ending).map(|(_, format)| *format)
 }
 
+const PROGRAM: &str = if cfg!(windows) { "pandoc.exe" } else { "pandoc" };
+
 /// Where Pandoc is: as the settings say, on the PATH, or where its installer puts it.
 pub fn find(chosen: &str) -> Option<PathBuf> {
     let chosen = chosen.trim().trim_matches('"');
     if !chosen.is_empty() {
         let path = PathBuf::from(chosen);
         return if path.is_dir() {
-            Some(path.join("pandoc.exe")).filter(|p| p.is_file())
+            Some(path.join(PROGRAM)).filter(|p| p.is_file())
         } else {
             Some(path).filter(|p| p.is_file())
         };
     }
-    let on_path =
-        std::env::var_os("PATH").map(|all| std::env::split_paths(&all).collect::<Vec<_>>()).unwrap_or_default();
     let usual =
         ["LOCALAPPDATA", "ProgramFiles"].into_iter().filter_map(std::env::var_os).map(|f| Path::new(&f).join("Pandoc"));
-    on_path.into_iter().chain(usual).map(|folder| folder.join("pandoc.exe")).find(|exe| exe.is_file())
+    run::folders().into_iter().chain(usual).map(|folder| folder.join(PROGRAM)).find(|exe| exe.is_file())
 }
 
 /// The formats of `pandoc --list-output-formats`, one a line.
@@ -121,7 +124,7 @@ pub fn write(pandoc: &Path, text: &Text, format: &Format, to: &Path) -> Result<S
         }
     };
     let (source, toc) = source;
-    let made = Temporary::new().map_err(|e| e.to_string())?;
+    let made = Temporary::new(&win::scratch()).map_err(|e| e.to_string())?;
     let file = made.0.join(format!("text.{}", format.ending));
     let mut command = Command::new(pandoc);
     command.args(["-f", &reads, "-t", format.id, "-s", "--wrap=preserve", "-o"]).arg(&file);
@@ -206,8 +209,8 @@ mod tests {
     fn a_path_that_leads_nowhere_is_no_pandoc() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(find(&dir.path().display().to_string()), None);
-        std::fs::write(dir.path().join("pandoc.exe"), "").unwrap();
-        let exe = dir.path().join("pandoc.exe");
+        std::fs::write(dir.path().join(PROGRAM), "").unwrap();
+        let exe = dir.path().join(PROGRAM);
         assert_eq!(find(&dir.path().display().to_string()), Some(exe.clone()));
         assert_eq!(find(&format!("\"{}\"", exe.display())), Some(exe));
     }

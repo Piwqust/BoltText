@@ -288,6 +288,7 @@ impl Workspace {
         match mode {
             Mode::Commands => commands::COMMANDS
                 .iter()
+                .filter(|command| command.is_here())
                 .map(|command| Choice {
                     detail: commands::group_title(command.group()).into(),
                     icon: Some(command.icon),
@@ -357,7 +358,7 @@ impl Workspace {
     }
 }
 
-pub(super) fn put_theme(settings: &mut Settings, name: &str, dark: bool) {
+pub fn put_theme(settings: &mut Settings, name: &str, dark: bool) {
     if dark {
         settings.dark_theme = name.into();
         settings.appearance = Appearance::Dark;

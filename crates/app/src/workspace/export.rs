@@ -176,7 +176,7 @@ fn open_in_browser(page: &Path) -> Result<(), String> {
     }
     let missing = || t("There is no browser to print with", "Нет браузера, через который печатать").to_string();
     let browser = win::run::browser().ok_or_else(missing)?;
-    std::process::Command::new(browser).arg(html::file_address(page)).spawn().map(drop).map_err(|e| e.to_string())
+    browser.open(&html::file_address(page)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

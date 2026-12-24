@@ -77,7 +77,7 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         KeepTab => |this, window, cx| this.keep_tab(cx),
         TabToNewWindow => |this, window, cx| this.tab_to_new_window(window, cx),
         ShowMenu => |this, window, cx| this.open_menu(window, cx),
-        CloseWindow => |this, window, cx| win::ask_to_close(win::handle(window)),
+        CloseWindow => |this, window, cx| window.defer(cx, desk::close),
         Quit => |this, window, cx| window.defer(cx, |_, cx| desk::quit(cx)),
         Find => |this, window, cx| this.open_find(false, window, cx),
         Replace => |this, window, cx| this.open_find(true, window, cx),
@@ -191,7 +191,7 @@ fn entries(
         menu = match entry {
             Entry::Line => menu.separator(),
             Entry::Do(id) => {
-                let Some(command) = commands::by_id(id) else { continue };
+                let Some(command) = commands::by_id(id).filter(|c| c.is_here()) else { continue };
                 menu.menu_with_check_and_disabled(
                     command.title(),
                     facts.on.contains(id),
@@ -240,7 +240,7 @@ pub(super) fn editor_menu(
         None => menu,
     };
     let mistake = editor.mistake_here().filter(|_| !reading);
-    let most = window.viewport_size().height - px(40.0);
+    let most = crate::frame::room(window).height - px(40.0);
     let menu = menu.action_context(focus.clone()).max_h(most).scrollable(true);
     let menu = match mistake {
         Some((range, word)) => spelling_menu(menu, shown, range, word, cx),
@@ -438,7 +438,7 @@ impl Workspace {
             return cx.notify();
         }
         let (facts, focus) = (Rc::new(self.facts(cx)), self.focus_handle(cx));
-        let most = window.viewport_size().height - px(60.0);
+        let most = crate::frame::room(window).height - px(60.0);
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
             commands::MENUS.iter().fold(menu.min_w(px(170.0)), |menu, (group, list)| {
                 let (facts, focus) = (facts.clone(), focus.clone());

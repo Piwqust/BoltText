@@ -13,7 +13,10 @@ use letterpin_core::{
 };
 
 use super::{What, choices::Choices};
-use crate::{i18n::t, win::run};
+use crate::{
+    i18n::t,
+    win::{self, run},
+};
 
 /// A text on its way out of the program.
 #[derive(Clone)]
@@ -64,19 +67,19 @@ pub fn write_html(text: &Text, choices: &Choices, to: &Path) -> Result<(), Strin
     file::write_whole(to, text.page(choices, What::Html).as_bytes()).map_err(unwritten)
 }
 
-/// Edge prints the page into a file. It runs unseen, with a profile of its own that is thrown away afterwards.
+/// A browser prints the page into a file. It runs unseen, with a profile of its own that is thrown away afterwards.
 pub fn write_pdf(text: &Text, choices: &Choices, to: &Path) -> Result<(), String> {
-    let Some(edge) = run::edge() else {
+    let Some(browser) = run::chromium() else {
         return Err(t(
-            "PDF is made with Microsoft Edge, and it is not on this computer. Export to HTML and print that page to PDF in any browser.",
-            "PDF делает Microsoft Edge, а на этом компьютере его нет. Экспортируйте в HTML и напечатайте страницу в PDF из любого браузера.",
+            "PDF is made with Chrome, Edge, Chromium, Brave or Vivaldi, and none of them is on this computer. Export to HTML and print that page to PDF in any browser.",
+            "PDF делает Chrome, Edge, Chromium, Brave или Vivaldi, а на этом компьютере нет ни одного из них. Экспортируйте в HTML и напечатайте страницу в PDF из любого браузера.",
         )
         .into());
     };
-    let folder = Temporary::new().map_err(unwritten)?;
+    let folder = Temporary::new(&run::room(&browser)).map_err(unwritten)?;
     let (page, pdf) = (folder.0.join("page.html"), folder.0.join("page.pdf"));
     std::fs::write(&page, text.page(choices, What::Pdf)).map_err(unwritten)?;
-    let mut command = Command::new(edge);
+    let mut command = Command::new(browser);
     command
         .args(["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check"])
         .args([
@@ -94,7 +97,7 @@ pub fn write_pdf(text: &Text, choices: &Choices, to: &Path) -> Result<(), String
         Ok(bytes) if bytes.starts_with(b"%PDF") => file::write_whole(to, &bytes).map_err(unwritten),
         _ => {
             let why = ended.errors.lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_string();
-            let said = t("Microsoft Edge could not make the PDF", "Microsoft Edge не смог сделать PDF");
+            let said = t("The browser could not make the PDF", "Браузер не смог сделать PDF");
             Err(if why.is_empty() { said.into() } else { format!("{said}: {why}") })
         }
     }
@@ -102,7 +105,7 @@ pub fn write_pdf(text: &Text, choices: &Choices, to: &Path) -> Result<(), String
 
 /// The page for the printer: a file that asks the browser to print it as soon as it is open.
 pub fn write_print(text: &Text, choices: &Choices) -> Result<PathBuf, String> {
-    let folder = std::env::temp_dir().join("Letterpin print");
+    let folder = run::browser().map_or_else(win::scratch, |browser| browser.room()).join("Letterpin print");
     std::fs::create_dir_all(&folder).map_err(unwritten)?;
     // Pages that were printed long ago.
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -126,8 +129,8 @@ fn number() -> usize {
 pub struct Temporary(pub PathBuf);
 
 impl Temporary {
-    pub fn new() -> std::io::Result<Self> {
-        let folder = std::env::temp_dir().join(format!("letterpin-export-{}-{}", std::process::id(), number()));
+    pub fn new(place: &Path) -> std::io::Result<Self> {
+        let folder = place.join(format!("letterpin-export-{}-{}", std::process::id(), number()));
         std::fs::create_dir_all(&folder)?;
         Ok(Self(folder))
     }
@@ -135,7 +138,7 @@ impl Temporary {
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        // Edge lets go of its files a moment after it has ended.
+        // A browser lets go of its files a moment after it has ended.
         for _ in 0..20 {
             if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
                 return;
@@ -200,10 +203,10 @@ mod tests {
         assert!(page.contains("<h1 id=\"a\">A</h1>") && page.contains("setTimeout(print"));
     }
 
-    /// Starts Edge, unseen: `cargo test -- --ignored edge`.
+    /// Starts Edge or Chrome, unseen: `cargo test -- --ignored browser`.
     #[test]
-    #[ignore = "starts Microsoft Edge"]
-    fn edge_makes_a_pdf() {
+    #[ignore = "starts a browser"]
+    fn a_browser_makes_a_pdf() {
         let dir = tempfile::tempdir().unwrap();
         let to = std::env::var_os("PDF").map_or(dir.path().join("a.pdf"), PathBuf::from);
         let text = std::env::var_os("TEXT").map(PathBuf::from);

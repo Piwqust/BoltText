@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowControlArea, WindowOptions, actions,
+    WindowBounds, WindowOptions, actions,
     assets::IconName,
     component::{
         ActiveTheme as _, FocusableExt as _, IndexPath, Sizable as _, TitleBar, WindowExt as _,
@@ -31,6 +31,7 @@ use self::{
 };
 use crate::{
     controls::{self, Fields, WIDTH, choice, row, segments, switch, tall_row},
+    frame::{self, Side},
     glide::Glide,
     i18n::t,
     settings::{self, Settings},
@@ -40,6 +41,8 @@ use crate::{
 };
 
 const SIZE: (f32, f32) = (960.0, 680.0);
+/// The line at the top, in points of the interface.
+const TITLE: f32 = 42.0;
 
 actions!(preferences, [Leave, Search]);
 
@@ -111,8 +114,8 @@ pub fn open(page: Page, _window: &mut Window, cx: &mut App) {
         }
         cx.bind_keys([
             KeyBinding::new("escape", Leave, Some("Preferences")),
-            KeyBinding::new("ctrl-w", Leave, Some("Preferences")),
-            KeyBinding::new("ctrl-f", Search, Some("Preferences")),
+            KeyBinding::new(&crate::commands::here("ctrl-w"), Leave, Some("Preferences")),
+            KeyBinding::new(&crate::commands::here("ctrl-f"), Search, Some("Preferences")),
         ]);
         let hidden = win::is_hidden();
         let zoom = cx.global::<Settings>().interface_zoom;
@@ -127,6 +130,7 @@ pub fn open(page: Page, _window: &mut Window, cx: &mut App) {
             focus: !hidden,
             window_min_size: Some(size(px(700.0), px(440.0))),
             app_id: Some("letterpin".into()),
+            window_decorations: frame::decorations(),
             inactive_frame_interval: None,
             ..TitleBar::window_options()
         };
@@ -308,13 +312,18 @@ impl Preferences {
             Control::SignIn => {
                 let view = cx.entity().downgrade();
                 let flip = move |on: bool, _: &mut Window, cx: &mut App| {
-                    win::start_with_windows(on);
+                    win::start_at_login(on);
                     let _ = view.update(cx, |_, cx| cx.notify());
                 };
-                switch("sign-in", win::starts_with_windows(), flip, cx).into_any_element()
+                switch("sign-in", win::starts_at_login(), flip, cx).into_any_element()
             }
             Control::Defaults => controls::small_button("defaults", t("Open the list…", "Открыть список…"))
-                .on_click(|_, _, cx| cx.open_url("ms-settings:defaultapps?registeredAppUser=Letterpin"))
+                .on_click(|_, window, cx| {
+                    if win::be_default(cx) {
+                        let said = t("These files open in Letterpin now", "Теперь эти файлы открывает Letterpin");
+                        window.push_notification(Notification::new().message(said), cx);
+                    }
+                })
                 .into_any_element(),
             Control::File => controls::small_button("file", t("Show in folder", "Показать в папке"))
                 .on_click(|_, _, cx| {
@@ -565,7 +574,7 @@ impl Preferences {
     }
 
     fn found(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let which = (0..ROWS.len()).filter(|n| ROWS[*n].fits(query)).collect();
+        let which = (0..ROWS.len()).filter(|n| ROWS[*n].is_here() && ROWS[*n].fits(query)).collect();
         let mut out = self.rows(which, true, window, cx);
         let keys = self.keys_page(query, cx);
         if !keys.is_empty() {
@@ -705,7 +714,7 @@ impl Render for Preferences {
         } else if page == Page::Keys {
             self.keys_page("", cx)
         } else {
-            let which = (0..ROWS.len()).filter(|n| ROWS[*n].page == page).collect();
+            let which = (0..ROWS.len()).filter(|n| ROWS[*n].page == page && ROWS[*n].is_here()).collect();
             self.rows(which, false, window, cx)
         };
         let side = self.side(searching, window, cx);
@@ -718,17 +727,18 @@ impl Render for Preferences {
                 .child(t("Reset this page", "Вернуть исходное"))
                 .on_click(cx.listener(|this, _, window, cx| this.reset_page(window, cx)))
         });
-        let close = div()
-            .id("close-window")
-            .w(px(46.0))
+        let lead = frame::lead(TITLE * cx.global::<Settings>().interface_zoom, window);
+        let close = |window: &mut Window, _: &mut App| window.remove_window();
+        let drag = div()
+            .id("drag")
+            .flex_1()
             .h_full()
+            .pl(u(if lead > 0.0 { 0.0 } else { 20.0 }))
             .flex()
             .items_center()
-            .justify_center()
-            .text_color(look.soft)
-            .hover(|button| button.bg(gpui_kit::rgb(0xC42B1C)).text_color(gpui_kit::white()))
-            .window_control_area(WindowControlArea::Close)
-            .child(controls::plain_icon(IconName::WindowClose, 14.0));
+            .text_size(u(13.5))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .child(t("Settings", "Настройки"));
         div()
             .size_full()
             .flex()
@@ -747,24 +757,14 @@ impl Render for Preferences {
             .on_action(cx.listener(|this, _: &Search, window, cx| this.search.update(cx, |s, cx| s.focus(window, cx))))
             .child(
                 div()
-                    .h(u(42.0))
+                    .h(u(TITLE))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .child(
-                        div()
-                            .id("drag")
-                            .flex_1()
-                            .h_full()
-                            .pl(u(20.0))
-                            .flex()
-                            .items_center()
-                            .text_size(u(13.5))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .window_control_area(WindowControlArea::Drag)
-                            .child(t("Settings", "Настройки")),
-                    )
-                    .child(close),
+                    .child(frame::buttons(Side::Left, false, close, window, cx))
+                    .children(frame::strip(lead))
+                    .child(frame::drag(drag, window, cx))
+                    .child(frame::buttons(Side::Right, false, close, window, cx)),
             )
             .child(
                 div().flex_1().min_h_0().flex().child(side).child(

@@ -82,9 +82,22 @@ pub fn open(path: &Path, charset: Option<Charset>, home: Option<&str>) -> io::Re
         charset,
         ending: ending.unwrap_or(LineEnding::native()),
         stamp,
-        readonly: meta.permissions().readonly(),
+        readonly: is_readonly(path, &meta),
         damaged,
     }))
+}
+
+#[cfg(windows)]
+fn is_readonly(_: &Path, meta: &fs::Metadata) -> bool {
+    meta.permissions().readonly()
+}
+
+/// Whether this person may write into it: a file of the system can be written by somebody, but not by us.
+#[cfg(unix)]
+fn is_readonly(path: &Path, _: &fs::Metadata) -> bool {
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return false };
+    // SAFETY: a text that ends with a zero, and it lives until the call is over.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK) != 0 }
 }
 
 #[derive(Debug)]
@@ -174,12 +187,57 @@ fn swap(new: &Path, old: &Path) -> io::Result<()> {
     if done != 0 { Ok(()) } else { fs::rename(new, old) }
 }
 
-#[cfg(not(windows))]
+/// A new file in the place of the old one: who owns it, who may read it and what else is noted about it goes along. Where
+/// that cannot be done (somebody else's file that we may write, or one with several names) the text goes into the old file
+/// itself.
+#[cfg(unix)]
 fn swap(new: &Path, old: &Path) -> io::Result<()> {
-    if let Ok(meta) = fs::metadata(old) {
-        let _ = fs::set_permissions(new, meta.permissions());
+    use std::os::unix::fs::{MetadataExt as _, chown};
+    let (was, is) = (fs::metadata(old)?, fs::metadata(new)?);
+    let same_owner = (was.uid(), was.gid()) == (is.uid(), is.gid());
+    if was.nlink() > 1 || !same_owner && chown(new, Some(was.uid()), Some(was.gid())).is_err() {
+        let mut file = File::options().write(true).open(old)?;
+        let length = io::copy(&mut File::open(new)?, &mut file)?;
+        file.set_len(length)?;
+        file.sync_all()?;
+        return fs::remove_file(new);
     }
+    copy_notes(old, new);
+    // Some disks, such as a stick from Windows, know no permissions.
+    let _ = fs::set_permissions(new, was.permissions());
     fs::rename(new, old)
+}
+
+/// Copies what is noted about a file besides its permissions: labels, access lists. What cannot be copied is left out.
+#[cfg(target_os = "macos")]
+fn copy_notes(from: &Path, to: &Path) {
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_encoded_bytes());
+    if let (Ok(from), Ok(to)) = (name(from), name(to)) {
+        // SAFETY: two texts that end with a zero, and no state.
+        unsafe {
+            libc::copyfile(from.as_ptr(), to.as_ptr(), std::ptr::null_mut(), libc::COPYFILE_ACL | libc::COPYFILE_XATTR)
+        };
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn copy_notes(from: &Path, to: &Path) {
+    use std::ffi::{CStr, CString};
+    let name = |path: &Path| CString::new(path.as_os_str().as_encoded_bytes());
+    let (Ok(from), Ok(to)) = (name(from), name(to)) else { return };
+    // SAFETY: names that end with a zero, and rooms whose size is told. A size below zero says that there is nothing.
+    unsafe {
+        let mut names = vec![0u8; 16 * 1024];
+        let length = libc::listxattr(from.as_ptr(), names.as_mut_ptr().cast(), names.len());
+        names.truncate(length.max(0) as usize);
+        for name in names.split_inclusive(|b| *b == 0).filter_map(|name| CStr::from_bytes_with_nul(name).ok()) {
+            let mut value = vec![0u8; 64 * 1024];
+            let length = libc::getxattr(from.as_ptr(), name.as_ptr(), value.as_mut_ptr().cast(), value.len());
+            if let Ok(length) = usize::try_from(length) {
+                libc::setxattr(to.as_ptr(), name.as_ptr(), value.as_ptr().cast(), length, 0);
+            }
+        }
+    }
 }
 
 /// A file read a piece at a time, for looking at its bytes.
@@ -269,6 +327,29 @@ mod tests {
         let failed = save(&path, &Rope::from_str("日本"), Charset::by_name("windows-1251").unwrap(), LineEnding::Lf);
         assert!(matches!(failed, Err(SaveError::Letter('日'))));
         assert_eq!(fs::read_to_string(&path).unwrap(), "старое");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_is_known_about_a_file_outlives_saving() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.sh");
+        fs::write(&path, "a longer text that was here").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        write_whole(&path, b"new").unwrap();
+        assert_eq!((fs::read(&path).unwrap(), fs::metadata(&path).unwrap().mode() & 0o777), (b"new".to_vec(), 0o750));
+        // The second name of a file goes on naming the same one.
+        let other = dir.path().join("other.sh");
+        fs::hard_link(&path, &other).unwrap();
+        write_whole(&path, b"x").unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"x");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "nothing is left beside them");
+        // A file that is not ours to write says so.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o440)).unwrap();
+        // SAFETY: only tells a number. Root may write everything.
+        let root = unsafe { libc::geteuid() } == 0;
+        assert_eq!(text(&path).readonly, !root);
     }
 
     #[test]

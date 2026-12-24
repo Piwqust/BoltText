@@ -148,7 +148,7 @@ impl Dialog {
     /// Beside the text, with its name.
     fn usual_place(&self) -> (PathBuf, String) {
         let folder = self.text.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-        let folder = folder.or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join("Documents")));
+        let folder = folder.or_else(crate::win::documents);
         let forbidden = |c: char| r#"\/:*?"<>|"#.contains(c) || c.is_control();
         let name: String = self.text.title.chars().map(|c| if forbidden(c) { ' ' } else { c }).collect();
         let name = name.trim().trim_end_matches('.');

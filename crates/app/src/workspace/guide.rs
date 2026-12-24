@@ -29,7 +29,7 @@ impl Workspace {
         if let Some(at) = self.tabs.iter().position(|t| t.guide == Some(title)) {
             return self.show(at, window, cx);
         }
-        let text = text.replace("\r\n", "\n");
+        let text = crate::win::words::guide(&text.replace("\r\n", "\n"));
         let editor = cx.new(|cx| {
             let mut editor = Editor::with_text(OpenedText::of(&text), cx);
             editor.set_reading(true, cx);

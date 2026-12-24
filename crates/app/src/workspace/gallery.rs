@@ -308,7 +308,7 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx).clone();
         let zoom = cx.global::<Settings>().interface_zoom;
-        let (columns, width) = size(f32::from(window.viewport_size().width) / zoom);
+        let (columns, width) = size(f32::from(crate::frame::room(window).width) / zoom);
         self.columns = columns;
         let shown: Vec<_> = self.shown().cloned().collect();
         let rows = shown.len().div_ceil(self.columns);

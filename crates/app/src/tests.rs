@@ -40,6 +40,11 @@ pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppCo
     desk
 }
 
+/// The tests speak of keys as they are on Windows.
+pub(crate) fn here(key: &str) -> String {
+    if cfg!(target_os = "macos") { crate::commands::same_on_mac(key) } else { key.to_string() }
+}
+
 impl Desk<'_> {
     fn with<R>(
         &mut self,
@@ -67,7 +72,7 @@ impl Desk<'_> {
     /// Keys one after another.
     pub(crate) fn press(&mut self, keys: &str) -> &mut Self {
         for key in keys.split(' ') {
-            self.cx.update_window(self.window, |_, window, cx| window.press(key, cx)).expect("the window");
+            self.cx.update_window(self.window, |_, window, cx| window.press(&here(key), cx)).expect("the window");
             self.cx.run_until_parked();
         }
         self
@@ -428,8 +433,8 @@ async fn the_settings_work_at_once(cx: &mut TestAppContext) {
     for text in ["шрифт", "ctrl+s", "а", "нет такого"] {
         desk.cx
             .update_window(other, |_, window, cx| {
-                window.press("ctrl-f", cx);
-                window.press("ctrl-a", cx);
+                window.press(&here("ctrl-f"), cx);
+                window.press(&here("ctrl-a"), cx);
                 window.input(text, cx);
             })
             .unwrap();
@@ -595,7 +600,7 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
             if seed % 2 == 0 && dice(3) > 0 {
                 desk.cx
                     .update_window(desk.window, |_, window, cx| match step {
-                        Ok(key) => window.press(key, cx),
+                        Ok(key) => window.press(&here(key), cx),
                         Err(text) => window.input(text, cx),
                     })
                     .expect("the window");

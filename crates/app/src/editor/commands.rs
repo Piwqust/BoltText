@@ -82,6 +82,7 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         Delete => |e, w, cx| e.delete(cx),
         DeleteWordLeft => |e, w, cx| e.delete_to(e.rope().word_before(e.selection.head), cx),
         DeleteWordRight => |e, w, cx| e.delete_to(e.rope().word_after(e.selection.head), cx),
+        DeleteRowStart => |e, w, cx| e.delete_to(e.rope().line_range(e.caret_line()).start, cx),
         DeleteLine => |e, w, cx| e.delete_line(cx),
         NewLine => |e, w, cx| e.new_line(cx),
         PlainNewLine => |e, w, cx| e.soft_line(cx),

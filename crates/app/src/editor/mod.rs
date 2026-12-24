@@ -1193,7 +1193,7 @@ impl Editor {
 
     /// The file an address in the text means. Pictures from the internet are not fetched.
     pub fn local(&self, address: &str) -> Option<PathBuf> {
-        let address = address.strip_prefix("file:///").unwrap_or(address);
+        let address = address.strip_prefix(letterpin_core::html::FILE).unwrap_or(address);
         if address.contains("://") || address.starts_with("data:") || address.is_empty() {
             return None;
         }

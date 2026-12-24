@@ -8,7 +8,7 @@ mod math;
 
 use std::{fmt::Write as _, path::PathBuf};
 
-pub use body::{file_address, for_pandoc};
+pub use body::{FILE, file_address, for_pandoc};
 
 use crate::syntax::Language;
 

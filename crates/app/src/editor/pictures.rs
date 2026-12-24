@@ -231,7 +231,7 @@ fn extension(format: ImageFormat) -> &'static str {
 fn upload(script: &str, picture: &Path) -> Result<String, String> {
     let is_powershell = script.to_lowercase().ends_with(".ps1");
     let mut command = if is_powershell {
-        let mut command = Command::new("powershell");
+        let mut command = Command::new(if cfg!(windows) { "powershell" } else { "pwsh" });
         command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]);
         command
     } else {
@@ -365,9 +365,15 @@ mod tests {
 
     #[test]
     fn paths_become_addresses() {
-        let folder = Path::new(r"C:\notes");
-        assert_eq!(written(Path::new(r"C:\notes\a b\c(1).png"), Some(folder)), "a%20b/c%281%29.png");
-        assert_eq!(written(Path::new(r"D:\p\50%.png"), Some(folder)), "D:/p/50%25.png");
+        #[cfg(windows)]
+        {
+            let folder = Path::new(r"C:\notes");
+            assert_eq!(written(Path::new(r"C:\notes\a b\c(1).png"), Some(folder)), "a%20b/c%281%29.png");
+            assert_eq!(written(Path::new(r"D:\p\50%.png"), Some(folder)), "D:/p/50%25.png");
+        }
+        let folder = Path::new("/notes");
+        assert_eq!(written(Path::new("/notes/a b/c(1).png"), Some(folder)), "a%20b/c%281%29.png");
+        assert_eq!(written(Path::new("/p/50%.png"), Some(folder)), "/p/50%25.png");
     }
 
     #[test]

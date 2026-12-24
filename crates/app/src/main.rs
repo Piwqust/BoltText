@@ -4,11 +4,12 @@
 //! - `workspace`: the window around it
 //! - `desk`: all windows together, and the program that waits for the next file
 //! - `theme`, `settings`, `i18n`: the look, what the person has chosen, the words
+//! - `platform`, `frame`, `menu_bar`: what Windows, macOS and Linux do differently
 //! - `drive`: checks in a window nobody sees
 //!
 //! ```text
 //! letterpin [files or a folder]
-//!   --data <folder>    settings and session live there instead of %APPDATA%\Letterpin
+//!   --data <folder>    settings and session live there instead of the usual place
 //!   --offscreen        the window is parked outside the screen (for checks)
 //!   --do <script>      steps for such a window, see `drive`
 //!   --line <number>    of the file before it
@@ -27,11 +28,15 @@ mod controls;
 mod desk;
 mod drive;
 mod editor;
+mod frame;
 mod glide;
 mod hex;
 mod i18n;
+#[cfg(any(target_os = "macos", test))]
+mod menu_bar;
 mod palette;
 mod picture;
+mod platform;
 mod preferences;
 mod settings;
 #[cfg(test)]
@@ -39,13 +44,13 @@ mod tests;
 mod theme;
 mod themes;
 mod ui;
-mod win;
 mod workspace;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
     desk::{Desk, Order},
+    platform as win,
     settings::Settings,
 };
 
@@ -67,29 +72,48 @@ fn main() {
             Some("--data") => data = args.next().map(PathBuf::from),
             Some("--do") => script = args.next().map(PathBuf::from),
             Some("--offscreen") => offscreen = true,
-            Some("--version" | "-V") => return println!("Letterpin {}", env!("CARGO_PKG_VERSION")),
-            Some("--help" | "-h") => return println!("{HELP}"),
-            _ => words.push(arg.to_string_lossy().into_owned()),
+            Some("--version" | "-V") => {
+                win::attach_console();
+                return println!("Letterpin {}", env!("CARGO_PKG_VERSION"));
+            }
+            Some("--help" | "-h") => {
+                win::attach_console();
+                return println!("{HELP}");
+            }
+            Some(word) => words.push(word.to_string()),
+            None => words.push(win::word_of(Path::new(&arg))),
         }
     }
     if offscreen {
         win::hide_everything();
     }
-    let order = Order::read(words);
+    #[cfg_attr(windows, expect(unused_mut))]
+    let mut order = Order::read(words);
+    #[cfg(target_os = "linux")]
+    {
+        order.leave = win::leave();
+    }
     let pipe = win::pipe_name(data.as_deref());
     if win::hand_over(&pipe, &order.lines()) || order.quit {
         return tick("handed over");
     }
-    let folder = data.unwrap_or_else(|| {
-        let base = std::env::var_os("APPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-        base.join("Letterpin")
-    });
+    // The first thing after that: it may change what GPUI will ask the environment for.
+    #[cfg(target_os = "linux")]
+    if let Err(why) = win::prepare(offscreen) {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
+    let folder = data.unwrap_or_else(win::settings_folder);
     desk::read_early(&order);
     let (tell, hear) = async_channel::unbounded::<String>();
+    #[cfg(target_os = "macos")]
+    let from_finder = tell.clone();
     win::listen(&pipe, move |text| drop(tell.try_send(text)));
     std::thread::spawn(letterpin_core::syntax::warm_up);
 
     let app = gpui_kit::application();
+    #[cfg(target_os = "macos")]
+    let app = menu_bar::hear(app, from_finder, order.ready || offscreen);
     tick("platform");
     app.with_assets(ui::Assets).run(move |cx| {
         tick("run");
@@ -105,14 +129,26 @@ fn main() {
         let keys = std::fs::read_to_string(folder.join("keys.json")).unwrap_or_default();
         commands::bind(commands::Keys::read(&keys), cx);
         cx.set_global(Desk::new(folder));
+        #[cfg(target_os = "macos")]
+        {
+            menu_bar::install(cx);
+            // The files somebody has opened with Letterpin come by themselves, before this and not as words.
+            while let Ok(text) = hear.try_recv() {
+                order.files.extend(Order::read(text.lines().map(String::from)).files);
+                order.ready = false;
+            }
+        }
         tick("keys, session");
         cx.spawn(async move |cx| {
-            let Some((window, workspace, hwnd)) = desk::begin(order, cx).await else {
-                return cx.update(|cx| cx.quit());
-            };
-            if let Some(script) = script {
-                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                cx.update(|cx| drive::run(script, window, workspace, hwnd, cx));
+            // On Linux one that only waits has no window.
+            let waits = order.ready && !win::CAN_HIDE;
+            match (desk::begin(order, cx).await, script) {
+                (Some((window, workspace, hwnd)), Some(script)) => {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    cx.update(|cx| drive::run(script, window, workspace, hwnd, cx));
+                }
+                (None, _) if !waits => return cx.update(|cx| cx.quit()),
+                _ => {}
             }
             while let Ok(text) = hear.recv().await {
                 desk::receive(Order::read(text.lines().map(String::from)), cx).await;

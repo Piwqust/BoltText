@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use crate::platform::system_locale;
+
 static RUSSIAN: AtomicBool = AtomicBool::new(false);
 
 pub fn set_russian(on: bool) {
@@ -12,8 +14,9 @@ pub fn is_russian() -> bool {
     RUSSIAN.load(Ordering::Relaxed)
 }
 
+/// The text in the language of the interface, and in the words of this system.
 pub fn t(english: &'static str, russian: &'static str) -> &'static str {
-    if is_russian() { russian } else { english }
+    crate::platform::words::here(if is_russian() { russian } else { english })
 }
 
 /// `count` with the right form of the word: 1 слово, 2 слова, 5 слов.
@@ -57,19 +60,6 @@ pub fn home() -> Option<String> {
         "en" => return None,
         _ => language,
     })
-}
-
-#[cfg(windows)]
-pub fn system_locale() -> Option<String> {
-    windows_link::link!("kernel32.dll" "system" fn GetUserDefaultLocaleName(name: *mut u16, size: i32) -> i32);
-    let mut name = [0u16; 85];
-    let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
-    (length > 1).then(|| String::from_utf16_lossy(&name[..length as usize - 1]))
-}
-
-#[cfg(not(windows))]
-pub fn system_locale() -> Option<String> {
-    std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).ok()
 }
 
 #[cfg(test)]

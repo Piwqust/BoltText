@@ -1,7 +1,12 @@
-//! Mistakes in spelling, found by the speller that comes with Windows: the dictionaries are the ones of the
-//! languages the person has installed, and nothing leaves the computer.
+//! Mistakes in spelling, found with the dictionaries that are on the computer: those of Windows, of macOS, or the
+//! Hunspell ones that Linux programs share. Nothing leaves the computer.
 //!
 //! The speller lives on a thread of its own. Questions go there, answers come back through a callback.
+
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod system;
 
 use std::{
     ops::Range,
@@ -22,7 +27,7 @@ pub struct Speller(Sender<Question>);
 
 impl Speller {
     /// Wakes the speller for these languages ("ru-RU", "en-US"). Several may stand in one text: a word is judged
-    /// by the languages of its letters. None at all: the languages the person has in Windows, and English.
+    /// by the languages of its letters. None at all: the languages the person has in the system, and English.
     pub fn new(languages: Vec<String>) -> Self {
         let (ask, hear) = channel();
         let _ = std::thread::Builder::new().name("speller".into()).spawn(move || work(languages, hear));
@@ -85,8 +90,8 @@ fn script_of_language(tag: &str) -> Script {
 
 /// The text with blanks in place of the words that are written in other letters. It stays as long as it was, counted
 /// in UTF-16. Words with digits or capitals inside are names of things and no mistakes.
-fn only(text: &str, script: Script) -> Vec<u16> {
-    let mut out = Vec::with_capacity(text.len() + 1);
+fn only(text: &str, script: Script) -> String {
+    let mut out = String::with_capacity(text.len());
     let is_word =
         |c: char| c.is_alphanumeric() || matches!(c, '\'' | '’' | '-' | '_' | '.' | '@' | '/' | '\\' | '\u{301}');
     let mut rest = text;
@@ -95,9 +100,9 @@ fn only(text: &str, script: Script) -> Vec<u16> {
         let end = rest.find(|c| is_word(c) != word).unwrap_or(rest.len());
         let (piece, tail) = rest.split_at(end);
         if word && !is_plain_word(piece, script) {
-            out.extend(piece.encode_utf16().map(|_| b' ' as u16));
+            out.extend(piece.encode_utf16().map(|_| ' '));
         } else {
-            out.extend(piece.encode_utf16());
+            out.push_str(piece);
         }
         rest = tail;
     }
@@ -140,189 +145,90 @@ fn in_bytes(text: &str, mut places: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
-#[cfg(windows)]
-pub use of_windows::languages;
-#[cfg(windows)]
-use of_windows::work;
-
-#[cfg(windows)]
-mod of_windows {
-    use windows::{
-        System::UserProfile::GlobalizationPreferences,
-        Win32::{
-            Globalization::{ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory},
-            System::Com::{
-                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-                IEnumString,
-            },
-        },
-        core::{HSTRING, PCWSTR, PWSTR},
-    };
-
-    use super::*;
-
-    fn factory() -> windows::core::Result<ISpellCheckerFactory> {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            CoCreateInstance(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER)
-        }
-    }
-
-    fn strings(list: windows::core::Result<IEnumString>) -> Vec<String> {
-        let mut out = Vec::new();
-        let Ok(list) = list else { return out };
-        loop {
-            let mut one = [PWSTR::null()];
-            let mut count = 0;
-            unsafe {
-                if list.Next(&mut one, Some(&mut count)).is_err() || count == 0 || one[0].is_null() {
-                    return out;
-                }
-                out.extend(one[0].to_string());
-                CoTaskMemFree(Some(one[0].0.cast()));
-            }
-        }
-    }
-
-    /// The languages Windows has a dictionary for. Asks Windows: not for the thread of the window.
-    pub fn languages() -> Vec<String> {
-        std::thread::spawn(|| factory().map(|f| strings(unsafe { f.SupportedLanguages() })).unwrap_or_default())
-            .join()
-            .unwrap_or_default()
-    }
-
-    /// The languages of the person, by the names the dictionaries have.
-    fn preferred(factory: &ISpellCheckerFactory) -> Vec<String> {
-        let have = strings(unsafe { factory.SupportedLanguages() });
-        let mut wanted: Vec<String> = GlobalizationPreferences::Languages()
-            .map(|all| all.into_iter().map(|tag| tag.to_string()).collect())
-            .unwrap_or_default();
-        // English words stand in texts of every language.
-        wanted.push("en-US".into());
-        let mut found = Vec::new();
-        for tag in wanted {
-            let language = tag.split('-').next().unwrap_or(&tag).to_ascii_lowercase();
-            // "ru" is "ru-RU" here, not "ru-MO".
-            let usual = format!("{language}-{}", language.to_ascii_uppercase());
-            let of = |name: &str| have.iter().find(|h| h.eq_ignore_ascii_case(name));
-            let near = || have.iter().find(|h| h.split('-').next() == Some(&*language));
-            if let Some(name) = of(&tag).or_else(|| of(&usual)).or_else(near)
-                && !found.contains(name)
-            {
-                found.push(name.clone());
-            }
-        }
-        found
-    }
-
-    struct Checker {
-        script: Script,
-        com: ISpellChecker,
-    }
-
-    pub(super) fn work(languages: Vec<String>, hear: Receiver<Question>) {
-        let Ok(factory) = factory() else { return answer_nothing(hear) };
-        let make = |languages: Vec<String>| -> Vec<Checker> {
-            let languages = if languages.is_empty() { preferred(&factory) } else { languages };
-            let one = |tag: String| {
-                let com = unsafe { factory.CreateSpellChecker(&HSTRING::from(&tag)) }.ok()?;
-                Some(Checker { script: script_of_language(&tag), com })
-            };
-            languages.into_iter().filter_map(one).collect()
-        };
-        let mut checkers = make(languages);
-        while let Ok(question) = hear.recv() {
-            match question {
-                Question::Languages(languages) => checkers = make(languages),
-                Question::Check(text, tell) => tell(check(&checkers, &text)),
-                Question::Suggest(word, tell) => {
-                    let script = word.chars().find_map(script_of_letter);
-                    let of = checkers.iter().filter(|c| Some(c.script) == script);
-                    let mut all: Vec<String> = Vec::new();
-                    for checker in of {
-                        let found = strings(unsafe { checker.com.Suggest(&HSTRING::from(&word)) });
-                        found.into_iter().filter(|s| *s != word).for_each(|s| {
-                            if !all.contains(&s) {
-                                all.push(s);
-                            }
-                        });
-                    }
-                    all.truncate(8);
-                    tell(all);
-                }
-                Question::Learn(word) => for_word(&checkers, &word, |c, w| unsafe { c.Add(w) }),
-                Question::Skip(word) => for_word(&checkers, &word, |c, w| unsafe { c.Ignore(w) }),
-            }
-        }
-    }
-
-    fn for_word(checkers: &[Checker], word: &str, act: impl Fn(&ISpellChecker, &HSTRING) -> windows::core::Result<()>) {
-        let script = word.chars().find_map(script_of_letter);
-        for checker in checkers.iter().filter(|c| Some(c.script) == script) {
-            let _ = act(&checker.com, &HSTRING::from(word));
-        }
-    }
-
-    fn check(checkers: &[Checker], text: &str) -> Vec<Range<usize>> {
-        let mut all = Vec::new();
-        for script in [Script::Latin, Script::Cyrillic, Script::Other] {
-            let of: Vec<&Checker> = checkers.iter().filter(|c| c.script == script).collect();
-            if of.is_empty() || !text.chars().any(|c| script_of_letter(c) == Some(script)) {
-                continue;
-            }
-            let mut wide = only(text, script);
-            wide.push(0);
-            // With two languages in the same letters a word is wrong only if both say so.
-            let mut wrong: Option<Vec<Range<usize>>> = None;
-            for checker in of {
-                let found = mistakes(&checker.com, &wide);
-                wrong = Some(match wrong {
-                    Some(before) => before.into_iter().filter(|p| found.contains(p)).collect(),
-                    None => found,
-                });
-            }
-            all.extend(wrong.unwrap_or_default());
-        }
-        in_bytes(text, all)
-    }
-
-    fn mistakes(checker: &ISpellChecker, wide: &[u16]) -> Vec<Range<usize>> {
-        let mut out = Vec::new();
-        unsafe {
-            let Ok(found) = checker.Check(PCWSTR(wide.as_ptr())) else { return out };
-            loop {
-                let mut one = None;
-                if found.Next(&mut one).is_err() {
-                    return out;
-                }
-                let Some(one) = one else { return out };
-                if let (Ok(start), Ok(length)) = (one.StartIndex(), one.Length()) {
-                    out.push(start as usize..(start + length) as usize);
-                }
-            }
-        }
-    }
+/// The languages there is a dictionary for. Asks the system: not for the thread of the window.
+pub fn languages() -> Vec<String> {
+    std::thread::spawn(system::languages).join().unwrap_or_default()
 }
 
-/// Without a speller nothing is wrong.
-fn answer_nothing(hear: Receiver<Question>) {
+/// The languages of the person, by the names the dictionaries have.
+fn preferred(have: &[String], mut wanted: Vec<String>) -> Vec<String> {
+    // English words stand in texts of every language.
+    wanted.push("en-US".into());
+    let mut found: Vec<String> = Vec::new();
+    for tag in wanted {
+        let language = tag.split('-').next().unwrap_or(&tag).to_ascii_lowercase();
+        // "ru" is "ru-RU" here, not "ru-MO".
+        let usual = format!("{language}-{}", language.to_ascii_uppercase());
+        let of = |name: &str| have.iter().find(|h| h.eq_ignore_ascii_case(name));
+        let near = || have.iter().find(|h| h.split('-').next() == Some(&*language));
+        if let Some(name) = of(&tag).or_else(|| of(&usual)).or_else(near)
+            && !found.contains(name)
+        {
+            found.push(name.clone());
+        }
+    }
+    found
+}
+
+/// One language: its letters and its dictionary.
+struct Voice(Script, system::Checker);
+
+fn work(languages: Vec<String>, hear: Receiver<Question>) {
+    let make = |languages: Vec<String>| -> Vec<Voice> {
+        let languages =
+            if languages.is_empty() { preferred(&system::languages(), system::preferred()) } else { languages };
+        let one = |tag: String| Some(Voice(script_of_language(&tag), system::Checker::new(&tag)?));
+        languages.into_iter().filter_map(one).collect()
+    };
+    let mut voices = make(languages);
     while let Ok(question) = hear.recv() {
         match question {
-            Question::Check(_, tell) => tell(Vec::new()),
-            Question::Suggest(_, tell) => tell(Vec::new()),
-            _ => {}
+            Question::Languages(languages) => voices = make(languages),
+            Question::Check(text, tell) => tell(check(&voices, &text)),
+            Question::Suggest(word, tell) => {
+                let mut all: Vec<String> = Vec::new();
+                for found in of_word(&mut voices, &word).map(|checker| checker.suggest(&word)) {
+                    for better in found {
+                        if better != word && !all.contains(&better) {
+                            all.push(better);
+                        }
+                    }
+                }
+                all.truncate(8);
+                tell(all);
+            }
+            Question::Learn(word) => of_word(&mut voices, &word).for_each(|checker| checker.learn(&word)),
+            Question::Skip(word) => of_word(&mut voices, &word).for_each(|checker| checker.skip(&word)),
         }
     }
 }
 
-#[cfg(not(windows))]
-pub fn languages() -> Vec<String> {
-    Vec::new()
+/// The dictionaries that are for the letters of this word.
+fn of_word<'a>(voices: &'a mut [Voice], word: &str) -> impl Iterator<Item = &'a mut system::Checker> + use<'a> {
+    let script = word.chars().find_map(script_of_letter);
+    voices.iter_mut().filter(move |voice| Some(voice.0) == script).map(|voice| &mut voice.1)
 }
 
-#[cfg(not(windows))]
-fn work(_: Vec<String>, hear: Receiver<Question>) {
-    answer_nothing(hear);
+fn check(voices: &[Voice], text: &str) -> Vec<Range<usize>> {
+    let mut all = Vec::new();
+    for script in [Script::Latin, Script::Cyrillic, Script::Other] {
+        let mut of = voices.iter().filter(|voice| voice.0 == script).peekable();
+        if of.peek().is_none() || !text.chars().any(|c| script_of_letter(c) == Some(script)) {
+            continue;
+        }
+        let ours = only(text, script);
+        // With two languages in the same letters a word is wrong only if both say so.
+        let mut wrong: Option<Vec<Range<usize>>> = None;
+        for Voice(_, checker) in of {
+            let found = checker.mistakes(&ours);
+            wrong = Some(match wrong {
+                Some(before) => before.into_iter().filter(|p| found.contains(p)).collect(),
+                None => found,
+            });
+        }
+        all.extend(wrong.unwrap_or_default());
+    }
+    in_bytes(text, all)
 }
 
 #[cfg(test)]
@@ -332,13 +238,13 @@ mod tests {
     #[test]
     fn words_go_to_the_dictionary_of_their_letters() {
         let text = "Привет, world! Файл main.rs и iPhone, HTTP — 😄 слово";
-        let shown = |script| String::from_utf16(&only(text, script)).unwrap();
+        let shown = |script| only(text, script);
         assert_eq!(
             shown(Script::Cyrillic).split_whitespace().collect::<Vec<_>>(),
             ["Привет,", "!", "Файл", "и", ",", "—", "😄", "слово"]
         );
         assert_eq!(shown(Script::Latin).split_whitespace().collect::<Vec<_>>(), [",", "world!", ",", "—", "😄"]);
-        assert_eq!(only(text, Script::Latin).len(), text.encode_utf16().count());
+        assert_eq!(only(text, Script::Latin).encode_utf16().count(), text.encode_utf16().count());
     }
 
     #[test]
@@ -349,9 +255,18 @@ mod tests {
         assert_eq!(in_bytes("", vec![]), []);
     }
 
-    #[cfg(windows)]
     #[test]
-    fn windows_finds_mistakes() {
+    fn the_languages_of_the_person_are_found_among_the_dictionaries() {
+        let have = ["de-DE", "en-GB", "en-US", "ru-MO", "ru-RU"].map(String::from);
+        let of = |wanted: &[&str]| preferred(&have, wanted.iter().map(|w| w.to_string()).collect());
+        assert_eq!(of(&["ru", "fr-FR", "en-GB"]), ["ru-RU", "en-GB", "en-US"]);
+        assert_eq!(of(&["de-AT"]), ["de-DE", "en-US"]);
+        assert_eq!(preferred(&["en", "ru"].map(String::from), vec!["ru-RU".into()]), ["ru", "en"]);
+    }
+
+    /// With the dictionaries of this computer, if it has them.
+    #[test]
+    fn the_system_finds_mistakes() {
         let have = languages();
         let want: Vec<String> =
             ["en-US", "ru-RU"].iter().filter(|l| have.iter().any(|h| h == *l)).map(|l| l.to_string()).collect();
