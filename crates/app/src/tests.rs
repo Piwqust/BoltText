@@ -574,6 +574,8 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "ctrl-shift-0",
         "ctrl-=",
         "ctrl--",
+        "ctrl-alt-=",
+        "ctrl-alt--",
         "ctrl-shift-8",
         "ctrl-shift-7",
         "ctrl-shift-9",

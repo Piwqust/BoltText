@@ -145,6 +145,8 @@ struct Frame {
 struct Setting {
     ty: Type,
     room: f32,
+    /// How much there is before the column of text.
+    margin: f32,
     wrap: bool,
     live: bool,
     look: u64,
@@ -242,6 +244,8 @@ pub struct Editor {
     smooth: bool,
     /// The caret slides.
     slides: bool,
+    /// The line that is written stays in the middle.
+    typewriter: bool,
     no_scrollbar: bool,
 
     drag: Option<Drag>,
@@ -331,6 +335,7 @@ impl Editor {
             copied: None,
             smooth: true,
             slides: true,
+            typewriter: false,
             no_scrollbar: false,
             drag: None,
             drag_from: 0..0,
@@ -538,7 +543,7 @@ impl Editor {
             return false;
         }
         if self.file.readonly {
-            let said = crate::i18n::t("This file may only be read.", "Этот файл открыт только для чтения.");
+            let said = crate::i18n::t("This file is read-only.", "Этот файл открыт только для чтения.");
             cx.emit(EditorEvent::Say(said.into()));
         }
         !self.file.readonly
@@ -1000,7 +1005,8 @@ impl Editor {
         let system = window.text_system().clone();
         let looks: Look = look(cx).clone();
         let maths = cx.default_global::<Maths>().clone();
-        let env = Env { system: &system, maths: &maths, look: &looks, ty: &setting.ty, width: setting.room };
+        let (width, margin) = (setting.room, setting.margin);
+        let env = Env { system: &system, maths: &maths, look: &looks, ty: &setting.ty, width, margin };
         if range.len() > LONG_LINE {
             let style = layout::Style::new(layout::Face::Code, setting.ty.code_size, looks.ink);
             let columns = ((setting.room / env.letter_width(&style)) as usize).max(16);
@@ -1393,7 +1399,8 @@ impl Editor {
         let setting = self.setting.as_ref().expect("a line is laid out after the size is known");
         let system = window.text_system().clone();
         let maths = cx.default_global::<Maths>().clone();
-        let env = Env { system: &system, maths: &maths, look: look(cx), ty: &setting.ty, width: setting.room };
+        let (width, margin) = (setting.room, setting.margin);
+        let env = Env { system: &system, maths: &maths, look: look(cx), ty: &setting.ty, width, margin };
         env.grid_rows(&text, from - range.start, row as f32 * grid.row)
     }
 
@@ -1473,7 +1480,11 @@ impl Editor {
         let height = f32::from(self.frame.bounds.size.height) as f64;
         let settings = self.setting.as_ref();
         let live = settings.is_some_and(|s| s.live);
-        (if live { 42.0 } else { 10.0 }, height * if live { 0.5 } else { 0.35 })
+        let above = if live { 42.0 } else { 10.0 };
+        // A text that is seen as a whole needs no scrolling.
+        let rest = height - above - self.heights.total();
+        let whole = rest >= 0.0 && !self.typewriter;
+        (above, if whole { rest } else { height * if live { 0.5 } else { 0.35 } })
     }
 
     fn scroll_by(&mut self, distance: f64, window: &mut Window, cx: &mut App) {
@@ -1774,8 +1785,12 @@ impl Editor {
             let edits: Vec<_> = places.iter().cloned().zip(texts).collect();
             self.replace_many(&edits, after, cx);
         }
-        let said =
-            crate::i18n::count(places.len(), ["place replaced", "places replaced"], ["замена", "замены", "замен"]);
+        let number = crate::i18n::grouped(places.len());
+        let said = match (crate::i18n::is_russian(), places.len()) {
+            (true, _) => format!("Замен: {number}"),
+            (false, 1) => "1 replacement".into(),
+            (false, _) => format!("{number} replacements"),
+        };
         cx.emit(EditorEvent::Say(said));
     }
 

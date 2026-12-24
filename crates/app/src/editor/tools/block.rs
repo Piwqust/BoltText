@@ -314,7 +314,7 @@ impl Editor {
                 c.child(item(
                     "duplicate",
                     IconName::CopyPlus,
-                    t("Duplicate", "Повторить"),
+                    t("Duplicate", "Дублировать"),
                     key("edit.duplicate"),
                     |e, lines, _, cx| {
                         e.with_block(&lines, false, cx);

@@ -7,7 +7,10 @@ use letterpin_core::{
 };
 
 use super::{float::Shape, float::Shapes, *};
-use crate::editor::{Drag, tables::Change};
+use crate::editor::{
+    Drag,
+    tables::{Change, for_cell},
+};
 
 /// What is being moved.
 #[derive(Clone, PartialEq, Debug)]
@@ -141,10 +144,12 @@ impl Editor {
     /// Puts the selected text somewhere else; `copy` leaves it here too.
     fn move_text(&mut self, to: usize, copy: bool, cx: &mut Context<Self>) {
         let range = self.with_marks(self.selection.range());
-        if (range.start..=range.end).contains(&to) && !(copy && (to == range.start || to == range.end)) {
+        if range.is_empty() || (range.start..=range.end).contains(&to) && !(copy && (to == range.start || to == range.end)) {
             return;
         }
         let text = self.rope().text(range.clone()).into_owned();
+        let into_cell = !self.row_places(self.rope().line_of(to)).is_empty();
+        let text = if into_cell { for_cell(&text) } else { text };
         let start = if copy || to <= range.start { to } else { to - range.len() };
         let after = Selection { anchor: start, head: start + text.len() };
         let mut edits = vec![(to..to, text)];

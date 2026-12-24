@@ -468,6 +468,8 @@ pub struct Env<'a> {
     pub ty: &'a Type,
     /// The column the text stands in.
     pub width: f32,
+    /// How much room there is before it: the signs of headings hang there.
+    pub margin: f32,
 }
 
 impl Env<'_> {

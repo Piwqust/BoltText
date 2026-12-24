@@ -339,6 +339,56 @@ async fn the_end_of_a_broken_row_is_a_place_of_its_own(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+async fn the_signs_of_a_heading_have_room_in_a_narrow_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "# Раз\n\n###### Два\n\nтри";
+    desk.new_page(text).press("ctrl-home");
+    for margin in [20.0, 30.0, 80.0] {
+        desk.look(|e, window, cx| {
+            e.setting.as_mut().expect("it was drawn").margin = margin;
+            e.epoch += 1;
+            for (line, at) in [(0, 0), (2, text.find("######").unwrap())] {
+                e.selection = Selection::caret(at);
+                e.touch_here();
+                let layout = e.layout(line, window, cx);
+                let (signs, title) = (&layout.blocks[0], &layout.blocks[1]);
+                assert!(signs.x >= 3.0 - margin, "line {line}, margin {margin}: {}", signs.x);
+                assert!(title.x == 0.0 && (signs.x + signs.width()).abs() < 1.0);
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
+async fn a_text_that_is_seen_as_a_whole_is_not_scrolled(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("раз\n\nдва").press("ctrl-home");
+    let turned = |desk: &mut Desk| {
+        desk.look(|e, window, cx| {
+            let before = e.scroll;
+            e.scroll_by(200.0, window, cx);
+            (e.thumb().is_some(), e.scroll != before)
+        })
+    };
+    assert_eq!(turned(&mut desk), (false, false));
+    desk.new_page(&"строка\n\n".repeat(100)).press("ctrl-home");
+    assert_eq!(turned(&mut desk), (true, true));
+}
+
+#[gpui_kit::test]
+async fn code_ends_with_a_narrow_margin(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "```rust\nа\n```\n\nконец";
+    desk.new_page(text);
+    let (closed, open) = (desk.heights(text.len()), desk.heights(text.find('а').unwrap()));
+    assert!(closed[2] > 0.0 && closed[2] < closed[1] * 0.8, "{closed:?}");
+    assert_eq!(closed[..3], open[..3], "nothing jumps when the caret comes in");
+}
+
+#[gpui_kit::test]
 async fn a_page_goes_past_the_caret(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;

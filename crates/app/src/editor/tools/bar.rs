@@ -16,7 +16,7 @@ const PAUSE: Duration = Duration::from_millis(350);
 
 /// Colours that can be read on light and on dark paper: the letters, and two strengths of the ground.
 const HUES: &[(&str, &str, &str)] = &[
-    ("Grey", "Серый", "#84878f"),
+    ("Gray", "Серый", "#84878f"),
     ("Red", "Красный", "#d9484b"),
     ("Orange", "Оранжевый", "#d8731f"),
     ("Yellow", "Жёлтый", "#b98a10"),
@@ -70,7 +70,7 @@ impl Editor {
         let painted = state.ink.is_some() || state.ground.is_some();
         let opened = self.tools.colours;
         let colours = button("colours", IconName::Baseline, painted || opened, look)
-            .tooltip(tip(t("Colours", "Цвета")))
+            .tooltip(tip(t("Colors", "Цвета")))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.tools.colours = !this.tools.colours;
                 cx.notify();
@@ -181,7 +181,7 @@ impl Editor {
         };
         let title =
             |text: &'static str| div().px(u(2.0)).pt(u(4.0)).text_size(u(11.5)).text_color(look.soft).child(text);
-        let mut inks = vec![cell(0, Paint::Ink, None, ink.is_none(), t("As usual", "Обычный"), cx)];
+        let mut inks = vec![cell(0, Paint::Ink, None, ink.is_none(), t("Default", "Обычный"), cx)];
         for (at, (english, russian, hex)) in HUES.iter().enumerate() {
             let on = ink == Some(*hex);
             inks.push(cell(at + 1, Paint::Ink, Some(hex.to_string()), on, t(english, russian), cx));
@@ -189,7 +189,7 @@ impl Editor {
         let grounds = STRENGTHS.iter().enumerate().map(|(row, alpha)| {
             let mut cells: Vec<AnyElement> = Vec::new();
             if row == 0 {
-                let none = t("No ground", "Без фона");
+                let none = t("No background", "Без фона");
                 cells.push(cell(100, Paint::Ground, None, ground.is_none(), none, cx).into_any_element());
             } else {
                 cells.push(div().size(u(26.0)).flex_none().into_any_element());
@@ -210,7 +210,7 @@ impl Editor {
             .gap(u(4.0))
             .child(title(t("Text", "Текст")).pt(px(0.0)))
             .child(div().flex().gap(u(4.0)).children(inks))
-            .child(title(t("Ground", "Фон")))
+            .child(title(t("Background", "Фон")))
             .children(grounds)
     }
 }

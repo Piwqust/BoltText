@@ -173,7 +173,7 @@ impl Env<'_> {
                 flow.show(prefix, &s.text[prefix..], base);
                 out.blocks.push(self.block(flow, left, 0.0, rows(line_height)));
                 if s.ways.hint && s.text.is_empty() {
-                    let words = t("Type / to insert…", "Введите / — вставить блок");
+                    let words = t("Type / to insert", "Нажмите / для вставки");
                     let line = Box::new(self.word(words, &Style { colour: self.look.faint, ..base }));
                     out.marks.push(Mark::Label { x: left + 3.0, y: 0.0, height: line_height, line });
                 }
@@ -200,14 +200,19 @@ impl Env<'_> {
                 self.beginning(s, &mut flow, &mut out, left, base, height, above);
                 if body > prefix {
                     if s.touched {
-                        // The signs hang in the margin: the title itself stays where it is.
-                        let mut marks = Flow::default();
-                        marks.show(
-                            prefix,
-                            &s.text[prefix..body],
-                            Style { colour: self.look.faint, weight: 600.0, size: style.size, ..base },
-                        );
-                        let mut marks = self.block(marks, 0.0, above, Rows { width: None, ..rows(height) });
+                        // The signs hang in the margin: the title itself stays where it is. A narrow window has a
+                        // narrow margin, and there they are smaller rather than cut off.
+                        let signs = |size: f32| {
+                            let mut marks = Flow::default();
+                            let look = Style { colour: self.look.faint, weight: 600.0, size, ..base };
+                            marks.show(prefix, &s.text[prefix..body], look);
+                            self.block(marks, 0.0, above, Rows { width: None, ..rows(height) })
+                        };
+                        let mut marks = signs(style.size);
+                        let share = (left + self.margin - 4.0) / marks.width().max(1.0);
+                        if share < 1.0 {
+                            marks = signs((style.size * share * 2.0).floor().max(8.0) / 2.0);
+                        }
                         marks.x = left - marks.width();
                         out.blocks.push(marks);
                     } else {

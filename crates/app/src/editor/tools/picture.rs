@@ -102,7 +102,7 @@ impl Form {
             cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value))
         };
         let address = field(t("Address or path to the file", "Адрес или путь к файлу"), shown.address);
-        let alt = field(t("What is in the picture", "Что на картинке"), shown.alt);
+        let alt = field(t("Describe the image", "Опишите картинку"), shown.alt);
         address.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
@@ -210,7 +210,7 @@ impl Form {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(t("Choose a picture", "Выберите картинку").into()),
+            prompt: Some(t("Choose an image", "Выберите картинку").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else { return };
@@ -219,7 +219,7 @@ impl Form {
                 if is_picture(&path) {
                     return this.done(Some(path), window, cx);
                 }
-                let said = t("This file is not a picture", "Этот файл не картинка");
+                let said = t("This file isn’t an image", "Этот файл не картинка");
                 let _ = this.editor.update(cx, |_, cx| cx.emit(EditorEvent::Say(said.into())));
             });
         })
@@ -475,7 +475,7 @@ impl Editor {
             .p(u(3.0))
             .child(
                 button("edit", IconName::Pencil, false, look)
-                    .tooltip(tip(t("Edit picture", "Изменить картинку")))
+                    .tooltip(tip(t("Edit image", "Изменить картинку")))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.tools.picture = None;
                         this.ask_for_picture(Some(edited.clone()), window, cx);
@@ -483,20 +483,20 @@ impl Editor {
             )
             .child(bar_line(look))
             .child(align("left", IconName::TextAlignStart, "left", t("Align left", "По левому краю")))
-            .child(align("center", IconName::TextAlignCenter, "center", t("Centre", "По центру")))
+            .child(align("center", IconName::TextAlignCenter, "center", t("Center", "По центру")))
             .child(align("right", IconName::TextAlignEnd, "right", t("Align right", "По правому краю")))
             .child(bar_line(look))
             .child(
                 button("size", IconName::ImageUpscale, false, look)
                     .when(shown.width.is_none(), |b| b.opacity(0.4))
-                    .tooltip(tip(t("Its own size", "Исходный размер")))
+                    .tooltip(tip(t("Original size", "Исходный размер")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.alter_picture(at, |shown| shown.set_width(None), cx);
                     })),
             )
             .child(
                 button("delete", IconName::Trash, false, look)
-                    .tooltip(tip(t("Delete picture", "Удалить картинку")))
+                    .tooltip(tip(t("Delete image", "Удалить картинку")))
                     .hover(move |b| b.bg(red.opacity(0.12)))
                     .on_click(cx.listener(|this, _, _, cx| _ = this.picture_key("Delete", cx))),
             );

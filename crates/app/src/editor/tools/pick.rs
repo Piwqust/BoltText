@@ -107,7 +107,7 @@ const BLOCKS: &[Group] = &[
     ),
     (
         "Alerts",
-        "Заметки на полях",
+        "Врезки",
         &[
             ("paragraph.note", "alert note"),
             ("paragraph.tip", "alert tip"),

@@ -99,14 +99,16 @@ async fn headings(cx: &mut TestAppContext) {
         "- a|b", "ctrl-alt-1" => "- # a|b";
         "ab|\n===\nc", "ctrl-alt-2" => "## ab|\nc";
         "ab|\n===\nc", "ctrl-alt-1" => "ab|\nc";
-        "a|b", "ctrl-=" => "###### a|b";
-        "## a|b", "ctrl-=" => "# a|b";
-        "# a|b", "ctrl-=" => "# a|b";
-        "a|b\n---", "ctrl--" => "### a|b";
-        "###### a|b", "ctrl--" => "a|b";
-        "a|b", "ctrl--" => "a|b";
         "‹a\n\nb›", "ctrl-alt-1" => "‹# a\n\n# b›";
         "# a|b", "ctrl-shift-0" => "a|b";
+    );
+    commands!(desk;
+        "a|b", Promote => "###### a|b";
+        "## a|b", Promote => "# a|b";
+        "# a|b", Promote => "# a|b";
+        "a|b\n---", Demote => "### a|b";
+        "###### a|b", Demote => "a|b";
+        "a|b", Demote => "a|b";
     );
 }
 

@@ -282,7 +282,16 @@ async fn selected_text_is_moved_and_copied(cx: &mut TestAppContext) {
     desk.let_go(to, Modifiers::control());
     assert_eq!(desk.plain(), "раз **два** три\n\nконец**два**");
     assert_eq!(desk.undo(), text);
+    // A cell has no lines: they go into it as its own.
+    let table = "раз\nдва\n\n| а |\n|---|";
+    desk.new_page(table);
+    desk.edit(|e, cx| e.choose(0, "раз\nдва".len(), cx));
+    let (first, cell) = (desk.spot(2), desk.spot(table.find("а |").unwrap() + "а".len()));
+    desk.drag(first, cell);
+    assert_eq!(desk.plain(), "\n\n| араз<br/>два |\n|---|");
+    assert_eq!(desk.undo(), table);
     // A click alone puts the caret there.
+    desk.new_page(text);
     choose(&mut desk);
     desk.click(from);
     assert!(desk.edit(|e, _| e.chosen().is_empty()));

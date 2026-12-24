@@ -252,7 +252,7 @@ impl Keep {
     /// The address of a picture, and what went wrong on the way.
     fn address(&self, source: Source) -> Result<(String, Option<String>), String> {
         let failed = |error: std::io::Error| {
-            format!("{}: {error}", t("Couldn’t save the picture", "Не удалось сохранить картинку"))
+            format!("{}: {error}", t("Couldn’t save the image", "Не удалось сохранить картинку"))
         };
         let beside = self.beside.as_deref();
         if self.to == PictureTo::Stay
@@ -307,7 +307,7 @@ fn upload(script: &str, picture: &Path) -> Result<String, String> {
         const NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(NO_WINDOW);
     }
-    let said = t("The picture was not sent", "Картинка не отправлена");
+    let said = t("The image was not sent", "Картинка не отправлена");
     let output = command.output().map_err(|error| format!("{said}: {error}"))?;
     let text = String::from_utf8_lossy(&output.stdout);
     let last = text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
