@@ -1,17 +1,498 @@
-//! stub
-use super::Editor;
-use gpui_kit::{Context, Window};
+//! What floats over the text while one writes: lists of blocks, emoji and languages, the handle of a block, the bar over a
+//! selection, the bars of tables, pictures and links.
+//!
+//! At most one thing is open at a time; what follows the mouse is apart from that. When nothing is shown no frame does any
+//! work for it. Places are asked of the editor after it has laid out its lines, see `float`.
+
+mod bar;
+mod block;
+mod carry;
+mod float;
+mod link;
+mod note;
+mod pick;
+mod picture;
+mod size;
+mod table;
+mod words;
+
+use std::{ops::Range, path::PathBuf, time::Duration};
+
+use folio_core::buffer::Lines as _;
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity,
+    ExternalPaths, InteractiveElement as _, IntoElement, KeyBinding, MouseMoveEvent, ParentElement as _, Pixels, Point,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, actions, assets::IconName,
+    component::tooltip::Tooltip, div, ease_out_quint, point, prelude::FluentBuilder as _, px, size,
+};
+
+use self::{carry::Carry, pick::Pick, size::Size};
+use super::{
+    Editor,
+    pictures::{Source, is_picture},
+};
+use crate::{
+    commands,
+    theme::{Look, look, u},
+    ui::icon,
+};
+
+actions!(tools, [Next, Previous, Take, Leave]);
+
+pub(super) fn bind(cx: &mut App) {
+    let form = Some("ToolForm > Input");
+    cx.bind_keys([
+        KeyBinding::new("down", Next, form),
+        KeyBinding::new("up", Previous, form),
+        KeyBinding::new("enter", Take, form),
+        KeyBinding::new("escape", Leave, form),
+        KeyBinding::new("escape", Leave, Some("ToolForm")),
+    ]);
+}
+
+enum Open {
+    /// A list under what is being typed.
+    Pick(Pick),
+    /// The menu of a block, by its lines.
+    Menu(Range<usize>),
+    /// How large a table is to be.
+    Size(Size),
+    /// The menu of a row or a column.
+    Cells(table::Part),
+    Note(note::Note),
+    Picture(Entity<picture::Form>),
+    Words(Entity<words::Form>),
+}
 
 #[derive(Default)]
-pub(super) struct Tools {}
+pub(super) struct Tools {
+    open: Option<Open>,
+    /// Grows with everything that is opened, so that each comes in anew.
+    number: usize,
+    /// The lines of the block under the mouse.
+    block: Option<Range<usize>>,
+    table: Option<table::Hover>,
+    link: Option<link::Hover>,
+    /// The bar over the selection is shown, and its colours.
+    bar: bool,
+    colours: bool,
+    /// The selection is being made with the keys: the bar waits until it is finished.
+    by_keys: bool,
+    waiting: Option<Task<()>>,
+    /// The line of the picture that was clicked.
+    picture: Option<usize>,
+    carry: Option<Carry>,
+    /// The height at which pictures from another program hang over the text.
+    coming: Option<Pixels>,
+    /// Where a list was closed with Esc: it does not come again there.
+    refused: Option<usize>,
+    /// The text the tools know.
+    version: u64,
+}
+
+impl Tools {
+    /// Nothing is shown.
+    fn is_quiet(&self) -> bool {
+        self.open.is_none()
+            && self.block.is_none()
+            && self.table.is_none()
+            && self.link.is_none()
+            && !self.bar
+            && self.picture.is_none()
+            && self.carry.is_none()
+            && self.coming.is_none()
+    }
+}
 
 impl Editor {
-    pub(super) fn ask_for_picture(&mut self, _: Option<std::ops::Range<usize>>, _: &mut Window, _: &mut Context<Self>) {
+    /// Tools belong to Markdown that is being written.
+    fn has_tools(&self) -> bool {
+        self.is_live() && !self.file.readonly
     }
-    pub(super) fn ask_for_table(&mut self, cx: &mut Context<Self>) {
-        self.insert_table(4, 3, cx);
+
+    fn open_tool(&mut self, open: Open, cx: &mut Context<Self>) {
+        self.tools.open = Some(open);
+        self.tools.number += 1;
+        self.tools.link = None;
+        self.tools.table = None;
+        self.tools.bar = false;
+        cx.notify();
     }
-    pub(super) fn close_tools(&mut self, _: &mut Context<Self>) -> bool {
+
+    /// Closes what Esc closes. False: nothing was open.
+    pub(super) fn close_tools(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.tools.carry.take().is_some() {
+            self.drag = None;
+        } else if let Some(open) = self.tools.open.take() {
+            if let Open::Pick(pick) = open {
+                self.tools.refused = Some(pick.from);
+            }
+        } else if self.tools.picture.take().is_none() && !std::mem::take(&mut self.tools.bar) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Closes a window with fields in it and gives the keys back to the text.
+    fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tools.open = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// A key that a tool may want for itself. `name` is that of the action. True: it was taken.
+    pub(super) fn tool_key(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if name.starts_with("Select") {
+            self.tools.by_keys = name != "SelectAll";
+            self.tools.bar = false;
+        }
+        if name == "Cancel" {
+            return false;
+        }
+        if self.tools.picture.is_some() && self.tools.open.is_none() {
+            return self.picture_key(name, cx);
+        }
+        let taken = match &mut self.tools.open {
+            None => return false,
+            Some(Open::Pick(_)) => return self.pick_key(name, window, cx),
+            Some(Open::Size(size)) => size.key(name),
+            Some(_) => None,
+        };
+        match taken {
+            Some(size::Done::Changed) => cx.notify(),
+            Some(size::Done::Taken) => self.take_size(cx),
+            None => {
+                self.tools.open = None;
+                cx.notify();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A letter that a tool may want for itself.
+    pub(super) fn tool_letter(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.tools.is_quiet() {
+            return false;
+        }
+        if let Some(Open::Size(size)) = &mut self.tools.open
+            && size.letter(text)
+        {
+            cx.notify();
+            return true;
+        }
+        if !matches!(self.tools.open, Some(Open::Pick(_))) {
+            self.tools.open = None;
+        }
+        if let Some(line) = self.tools.picture.take() {
+            // One goes on writing after a picture that was clicked.
+            let end = self.picture_source(line).map_or(self.end_of(line), |(range, _)| range.end);
+            self.selection = folio_core::Selection::caret(end);
+        }
         false
     }
+
+    /// The caret or the text has moved.
+    pub(super) fn tools_follow(&mut self, cx: &mut Context<Self>) {
+        let version = self.version();
+        let changed = std::mem::replace(&mut self.tools.version, version) != version;
+        if changed {
+            // The mouse lies still while one types: what it stands on is of no interest now.
+            self.tools.block = None;
+            self.tools.table = None;
+            self.tools.link = None;
+        }
+        if self.selection.is_empty() {
+            (self.tools.bar, self.tools.colours) = (false, false);
+        } else if self.tools.by_keys && self.drag.is_none() {
+            self.bar_later(cx);
+        }
+        self.tools.by_keys = false;
+        match &self.tools.open {
+            Some(Open::Pick(_)) => self.refresh_pick(cx),
+            Some(_) if changed => self.tools.open = None,
+            Some(Open::Note(_) | Open::Menu(_) | Open::Cells(_)) => self.tools.open = None,
+            _ => {}
+        }
+        if changed {
+            self.tools.picture = None;
+        }
+    }
+
+    /// The text is moving under its tools: they are not to swim about.
+    pub(super) fn tools_scrolled(&mut self) {
+        if self.tools.is_quiet() {
+            return;
+        }
+        let carry = self.tools.carry.take();
+        let (number, version, picture) = (self.tools.number, self.tools.version, self.tools.picture);
+        let refused = match &self.tools.open {
+            Some(Open::Pick(pick)) => Some(pick.from),
+            _ => self.tools.refused,
+        };
+        // A window with fields stays: what was written in it would be lost.
+        let open = self.tools.open.take().filter(|o| matches!(o, Open::Picture(_)));
+        self.tools = Tools { carry, open, number, version, refused, picture, ..Tools::default() };
+    }
+
+    /// The mouse goes over the text with no button down.
+    pub(super) fn hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.pressed_button.is_some() || self.drag.is_some() {
+            return;
+        }
+        if !self.has_tools() {
+            return self.leave(cx);
+        }
+        if self.tools.open.is_some() {
+            return;
+        }
+        self.hover_block(event.position, cx);
+        self.hover_table(event.position, window, cx);
+        self.hover_link(event.position, window, cx);
+    }
+
+    /// The mouse is not over the text any more.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        let tools = &mut self.tools;
+        if tools.block.is_some() || tools.table.is_some() || tools.link.is_some() {
+            if !matches!(tools.open, Some(Open::Menu(_))) {
+                tools.block = None;
+            }
+            (tools.table, tools.link) = (None, None);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn hovered(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The tools themselves lie over the text: going to one of them is no leaving.
+        if !over && !self.frame.bounds.contains(&window.mouse_position()) {
+            self.leave(cx);
+        }
+    }
+
+    /// The button goes down in the text: what is open closes.
+    pub(super) fn tools_pressed(&mut self) {
+        let tools = &mut self.tools;
+        (tools.bar, tools.colours, tools.picture, tools.link) = (false, false, None, None);
+        if !matches!(tools.open, Some(Open::Pick(_))) {
+            tools.open = None;
+        }
+    }
+
+    /// A plain press on something that has a tool of its own, or on selected text. True: the caret stays where it is.
+    pub(super) fn press_tool(
+        &mut self,
+        at: usize,
+        point: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_tools() {
+            return false;
+        }
+        if let Some(line) = self.picture_at(point).filter(|line| self.picture_source(*line).is_some()) {
+            self.choose_picture(line, cx);
+            return true;
+        }
+        if let Some(range) = self.lost_picture_at(point) {
+            self.ask_for_picture(Some(range), window, cx);
+            return true;
+        }
+        if let Some(line) = self.code_name_at(point) {
+            self.ask_for_language(line, window, cx);
+            return true;
+        }
+        if self.take_text(at, point, cx) {
+            return true;
+        }
+        // The caret goes there all the same.
+        self.note_at(at, cx);
+        false
+    }
+
+    /// Files from another program are over the text: a line shows where pictures would go.
+    pub(super) fn dragged(&mut self, event: &DragMoveEvent<ExternalPaths>, cx: &mut Context<Self>) {
+        let pictures = event.drag(cx).paths().iter().any(|p| is_picture(p));
+        let at = event.event.position;
+        let coming = (pictures && self.has_tools() && event.bounds.contains(&at)).then_some(at.y);
+        if coming != self.tools.coming {
+            self.tools.coming = coming;
+            cx.notify();
+        }
+    }
+
+    /// Files from another program were let go. Pictures over a Markdown text become a part of it; false: they are for
+    /// others to open.
+    pub fn dropped(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let coming = self.tools.coming.take();
+        let at = window.mouse_position();
+        let pictures: Vec<Source> = files.iter().filter(|p| is_picture(p)).map(|p| Source::File(p.clone())).collect();
+        if pictures.is_empty() || !self.has_tools() || !self.frame.bounds.contains(&at) {
+            return false;
+        }
+        let line = self.drop_line(coming.unwrap_or(at.y));
+        self.drop_pictures(pictures, line, cx);
+        window.focus(&self.focus, cx);
+        true
+    }
+
+    // ---- places --------------------------------------------------------------------------------
+
+    /// The left edge of the column of text in the window, and how wide it is.
+    fn column(&self) -> (Pixels, f32) {
+        let room = self.setting.as_ref().map_or(0.0, |s| s.room);
+        (self.frame.bounds.left() + px(self.frame.left - self.scroll.x), room)
+    }
+
+    /// Where the lines of a block are in the window, as far as they are on the screen.
+    fn box_of(&self, lines: &Range<usize>) -> Option<Bounds<Pixels>> {
+        let (left, room) = self.column();
+        let mut inside = self.frame.lines.iter().filter(|p| lines.contains(&p.number));
+        let first = inside.next()?;
+        let last = inside.next_back().unwrap_or(first);
+        let top = self.frame.bounds.top();
+        let (from, to) = (first.y as f32, last.y as f32 + last.layout.height);
+        Some(Bounds::new(point(left, top + px(from)), size(px(room), px(to - from))))
+    }
+
+    /// The line at this height.
+    fn line_at(&self, y: Pixels) -> Option<usize> {
+        let y = f32::from(y - self.frame.bounds.top()) as f64;
+        let placed = self.frame.lines.iter().find(|p| p.y <= y && y < p.y + p.layout.height as f64)?;
+        Some(placed.number)
+    }
+
+    // ---- drawing -------------------------------------------------------------------------------
+
+    /// Everything that floats now.
+    pub(super) fn tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut all = Vec::new();
+        self.insert_hint(&mut all, window, cx);
+        if self.tools.is_quiet() || !self.has_tools() {
+            return all;
+        }
+        if !cx.has_active_drag() {
+            self.tools.coming = None;
+        }
+        let look = look(cx).clone();
+        self.draw_shapes(&look, &mut all, cx);
+        if self.tools.carry.is_some() {
+            return all;
+        }
+        self.draw_handle(&look, &mut all, cx);
+        self.draw_no_name(&look, &mut all, cx);
+        self.draw_table(&look, &mut all, cx);
+        self.draw_picture(&look, &mut all, cx);
+        self.draw_link(&look, &mut all, cx);
+        self.draw_bar(&look, &mut all, cx);
+        match &self.tools.open {
+            Some(Open::Pick(_)) => self.draw_pick(&look, &mut all, cx),
+            Some(Open::Menu(_)) => self.draw_menu(&look, &mut all, cx),
+            Some(Open::Size(_)) => self.draw_size(&look, &mut all, cx),
+            Some(Open::Cells(_)) => self.draw_cells(&look, &mut all, cx),
+            Some(Open::Note(_)) => self.draw_note(&look, &mut all, cx),
+            Some(Open::Picture(form)) => {
+                let form = form.clone();
+                self.draw_form(form, &mut all, cx);
+            }
+            Some(Open::Words(form)) => {
+                let form = form.clone();
+                self.draw_words(form, &mut all, cx);
+            }
+            None => {}
+        }
+        all
+    }
+
+    /// How tall a list may be: never more than there is.
+    fn tallest(&self, wanted: f32) -> f32 {
+        let height = f32::from(self.frame.bounds.size.height);
+        wanted.min((height - 24.0).max(80.0))
+    }
+}
+
+// ---- the parts all of them are made of -----------------------------------------------------------
+
+/// The ground of everything that floats.
+fn card(look: &Look) -> Div {
+    div()
+        .occlude()
+        .bg(look.raised)
+        .border_1()
+        .border_color(look.line)
+        .rounded(u(10.0))
+        .shadow(look.shadow())
+        .text_size(u(13.0))
+        .text_color(look.ink)
+}
+
+/// A card comes in softly. Nothing else moves.
+fn fade(number: usize, card: impl gpui_kit::Styled + IntoElement + 'static) -> impl IntoElement {
+    let soft = Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint());
+    card.with_animation(("tool", number), soft, |card, part| card.opacity(part))
+}
+
+fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// A small button with a picture. `on`: what it does is in force already.
+fn button(id: impl Into<ElementId>, name: IconName, on: bool, look: &Look) -> Stateful<Div> {
+    let (hover, pressed) = (look.hover, look.pressed);
+    div()
+        .id(id)
+        .size(u(28.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(6.0))
+        .when(on, |b| b.bg(look.accent.opacity(0.13)))
+        .hover(move |b| b.bg(hover))
+        .active(move |b| b.bg(pressed))
+        .child(icon(name, 15.0).text_color(if on { look.accent } else { look.ink.opacity(0.78) }))
+}
+
+/// The same for a command: its name and its key are in the tooltip.
+fn command_button(id: &'static str, on: bool, look: &Look, cx: &App) -> Stateful<Div> {
+    let command = commands::by_id(id).expect("a command that exists");
+    let key = commands::shown_key(command, cx);
+    let text = if key.is_empty() { command.title().to_string() } else { format!("{}  {key}", command.title()) };
+    button(id, command.icon, on, look).tooltip(tip(text))
+}
+
+/// A line of a menu.
+fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: SharedString, look: &Look) -> Stateful<Div> {
+    let (hover, pressed) = (look.hover, look.pressed);
+    div()
+        .id(id)
+        .h(u(30.0))
+        .px(u(9.0))
+        .flex()
+        .items_center()
+        .gap(u(10.0))
+        .rounded(u(6.0))
+        .hover(move |r| r.bg(hover))
+        .active(move |r| r.bg(pressed))
+        .when_some(name, |r, name| r.child(icon(name, 14.0).text_color(look.soft)))
+        .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
+        .when(!key.is_empty(), |r| {
+            r.child(div().flex_none().pl(u(14.0)).text_size(u(12.0)).text_color(look.soft).child(key))
+        })
+}
+
+/// A thin line between the lines of a menu.
+fn line(look: &Look) -> Div {
+    div().h(px(1.0)).my(u(4.0)).mx(u(4.0)).bg(look.line)
+}
+
+/// A thin line between buttons.
+fn bar_line(look: &Look) -> Div {
+    div().w(px(1.0)).h(u(16.0)).mx(u(3.0)).flex_none().bg(look.line)
+}
+
+fn is_near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    (a.x - b.x).abs() < px(4.0) && (a.y - b.y).abs() < px(4.0)
 }

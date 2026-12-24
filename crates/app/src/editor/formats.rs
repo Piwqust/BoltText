@@ -358,6 +358,11 @@ impl Editor {
         })
     }
 
+    /// Whether there is something in the selection that a format could go on.
+    pub(super) fn can_dress(&self) -> bool {
+        self.doc.as_ref().is_some_and(|doc| self.is_prose(doc) && !self.pieces(doc).is_empty())
+    }
+
     pub(super) fn toggle_format(&mut self, format: Format, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone().filter(|doc| self.is_prose(doc)) else { return };
         let (open, close) = format.marks();

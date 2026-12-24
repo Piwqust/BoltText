@@ -154,9 +154,9 @@ impl EditorElement {
             });
         });
         let editor = self.editor.clone();
-        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble {
-                editor.update(cx, |editor, cx| editor.mouse_up(cx));
+                editor.update(cx, |editor, cx| editor.mouse_up(window, cx));
             }
         });
         let (editor, over) = (self.editor.clone(), hitbox.clone());
@@ -302,7 +302,7 @@ impl Editor {
     }
 
     /// The strips of a range of the text on the screen.
-    fn strips(
+    pub(super) fn strips(
         &mut self,
         range: &Range<usize>,
         with_ends: bool,

@@ -16,7 +16,7 @@ use crate::{i18n::t, theme::mix};
 
 /// The room around the text of a code block, and of a cell.
 pub const PAD: f32 = 18.0;
-const CELL: (f32, f32) = (14.0, 7.0);
+pub(super) const CELL: (f32, f32) = (14.0, 7.0);
 
 pub enum Picture {
     Ready(Arc<RenderImage>, (f32, f32)),

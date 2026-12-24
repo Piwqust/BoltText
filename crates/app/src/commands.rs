@@ -55,6 +55,11 @@ impl Command {
         t(self.english, self.russian)
     }
 
+    /// Its name in both languages, for finding it.
+    pub fn words(&self) -> String {
+        format!("{} {}", self.english, self.russian)
+    }
+
     pub fn action(&self) -> Box<dyn Action> {
         (self.make)()
     }

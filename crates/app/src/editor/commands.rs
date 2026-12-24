@@ -27,7 +27,10 @@ macro_rules! on {
         $root$(.on_action($cx.listener(
             |$editor: &mut Editor, _: &$action, $window: &mut Window, $context: &mut Context<Editor>| {
                 let _ = (&$editor, &$window, &$context);
-                $body
+                // An open list or menu may want the key.
+                if !$editor.tool_key(stringify!($action), $window, $context) {
+                    $body
+                }
             },
         )))*
     };

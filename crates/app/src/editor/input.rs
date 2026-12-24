@@ -25,7 +25,12 @@ impl Editor {
     }
 
     /// Where a byte of the text is in the window, if its line is on the screen.
-    fn window_spot(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    pub(super) fn window_spot(
+        &mut self,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
         let line = self.rope().line_of(at);
         let y = self.frame.lines.iter().find(|p| p.number == line)?.y;
         let spot = self.spot(line, at - self.rope().line_range(line).start, window, cx);
@@ -80,8 +85,10 @@ impl EntityInputHandler for Editor {
                 let after = Selection::caret(range.start + text.len());
                 self.replace(range, text, after, Doing::Typing, cx);
             }
+            None if self.tool_letter(text, cx) => return,
             None => self.typed(text, cx),
         }
+        self.suggest(cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -150,6 +157,7 @@ impl Editor {
         }
         let at = self.at_point(event.position, window, cx);
         self.glide = 0.0;
+        self.tools_pressed();
         if event.button == MouseButton::Right {
             // The menu is about what is selected, or about the place under the pointer.
             if !self.selection.range().contains(&at) {
@@ -165,6 +173,10 @@ impl Editor {
             && let Some(address) = self.address_at(at)
         {
             return cx.emit(EditorEvent::OpenLink(address));
+        }
+        let plain = event.click_count == 1 && !event.modifiers.shift;
+        if plain && self.press_tool(at, event.position, window, cx) {
+            return;
         }
         let (range, drag) = match event.click_count {
             1 => (at..at, Drag::Letters),
@@ -196,11 +208,12 @@ impl Editor {
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag else { return };
         if event.pressed_button != Some(MouseButton::Left) {
-            return self.mouse_up(cx);
+            return self.mouse_up(window, cx);
         }
         if drag == Drag::Scrollbar {
             return self.move_scrollbar(event.position, window, cx);
         }
+        self.carry_to(event.position, window, cx);
         let bounds = self.frame.bounds;
         self.drag_past = if event.position.y < bounds.top() {
             f32::from(event.position.y - bounds.top())
@@ -214,6 +227,9 @@ impl Editor {
 
     /// Selects from where the button went down to a point.
     pub(super) fn drag_to(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.carry_to(position, window, cx) {
+            return;
+        }
         let bounds = self.frame.bounds;
         let inside = point(position.x, position.y.clamp(bounds.top() + px(1.0), bounds.bottom() - px(1.0)));
         let at = self.at_point(inside, window, cx);
@@ -236,11 +252,17 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn mouse_up(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
         self.drag_past = 0.0;
+        if drag == Drag::Carry {
+            return self.put_down(window, cx);
+        }
         if drag != Drag::Scrollbar {
             self.touch_here();
+            if !self.selection.is_empty() {
+                self.bar_now(cx);
+            }
         }
         cx.notify();
     }
@@ -255,6 +277,9 @@ impl Editor {
             let widest = self.frame.lines.iter().flat_map(|p| &p.layout.blocks).map(|b| b.width()).fold(0.0, f32::max);
             let room = self.setting.as_ref().map_or(0.0, |s| s.room);
             self.scroll.x = (self.scroll.x - sideways).clamp(0.0, (widest - room + 60.0).max(0.0));
+        }
+        if y != 0.0 {
+            self.tools_scrolled();
         }
         if !event.modifiers.shift && y != 0.0 {
             match event.delta {

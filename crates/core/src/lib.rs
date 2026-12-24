@@ -8,6 +8,7 @@
 //! - [`search`], [`stats`], [`html`]: finding, counting, exporting
 
 pub mod buffer;
+pub mod emoji;
 pub mod encoding;
 pub mod file;
 pub mod html;

@@ -172,7 +172,11 @@ impl Workspace {
     }
 
     pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        self.open(paths.iter().cloned().map(Request::new).collect(), window, cx);
+        // Pictures over a Markdown text become a part of it.
+        let taken = self.editor().cloned().is_some_and(|e| e.update(cx, |e, cx| e.dropped(paths, window, cx)));
+        if !taken {
+            self.open(paths.iter().cloned().map(Request::new).collect(), window, cx);
+        }
     }
 
     pub fn choose_files(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
