@@ -151,6 +151,7 @@ impl Buffer {
         Change { start, removed: old_len, inserted: new.len(), line, lines_removed, lines_inserted }
     }
 
+
     /// Puts `text` in place of `range`. `before` and `after` come back with undo and redo.
     pub fn edit(
         &mut self,
@@ -160,6 +161,7 @@ impl Buffer {
         after: Selection,
         doing: Doing,
     ) -> Change {
+
         let old = self.rope.slice(range.clone()).to_string();
         let change = self.put(range.start, old.len(), text);
         self.redo.clear();
@@ -496,6 +498,109 @@ mod tests {
         assert_eq!(buffer.rope().to_string(), "a-b-c");
         buffer.redo();
         assert_eq!(buffer.rope().to_string(), "a\nb==c");
+    }
+
+
+    /// Numbers that look like chance and are the same every time.
+    fn chance(seed: u64) -> impl FnMut(usize) -> usize {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        move |most| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) as usize % most.max(1)
+        }
+    }
+
+    #[test]
+    fn any_edits_go_back_and_come_again() {
+        const PIECES: [&str; 10] = ["a", "слово", " ", "\n", "\r\n", "\r", "😄", "e\u{301}", "\n\nabc", "👨‍👩‍👧"];
+        for seed in 1..1500 {
+            let mut next = chance(seed);
+            let first: String = (0..next(30)).map(|_| PIECES[next(PIECES.len())]).collect();
+            let mut buffer = Buffer::new(Rope::from_str(&first));
+            // The same text, edited in the simplest way.
+            let mut plain = first.clone();
+            let mut on_disk = first.clone();
+            let mut caret = Selection::caret(0);
+            let begun = caret;
+            for _ in 0..next(60) {
+                let places: Vec<usize> = (0..=plain.len()).filter(|at| plain.is_char_boundary(*at)).collect();
+                let mut place = |around: usize| {
+                    let near = places.partition_point(|at| *at < around);
+                    if next(3) == 0 { places[next(places.len())] } else { places[(near + next(4)).min(places.len() - 1)] }
+                };
+                let (a, b) = (place(caret.head), place(caret.head));
+                let range = a.min(b)..a.max(b);
+                let mut apply = |change: Change, text: &str| {
+                    let old = &plain[change.start..change.start + change.removed];
+                    assert_eq!(change.line, plain[..change.start].matches('\n').count());
+                    assert_eq!(change.lines_removed, old.matches('\n').count());
+                    assert_eq!((change.inserted, change.lines_inserted), (text.len(), text.matches('\n').count()));
+                    plain.replace_range(change.start..change.start + change.removed, text);
+                };
+                match next(12) {
+                    0..=4 => {
+                        let text = PIECES[next(PIECES.len())];
+                        let after = Selection::caret(caret.head + text.len());
+                        apply(buffer.edit(caret.head..caret.head, text, caret, after, Doing::Typing), text);
+                        caret = after;
+                    }
+                    5 | 6 => {
+                        let after = Selection::caret(range.start);
+                        apply(buffer.edit(range, "", caret, after, Doing::Deleting), "");
+                        caret = after;
+                    }
+                    7 => {
+                        let text = PIECES[next(PIECES.len())].repeat(next(3));
+                        let after = Selection { anchor: range.start, head: range.start + text.len() };
+                        apply(buffer.edit(range, &text, caret, after, Doing::Other), &text);
+                        caret = after;
+                    }
+                    8 => {
+                        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+                        for pair in places.chunks(5).filter(|pair| pair.len() > 1) {
+                            edits.push((pair[0]..pair[next(2)], PIECES[next(PIECES.len())].into()));
+                        }
+                        let texts: Vec<String> = edits.iter().rev().map(|e| e.1.clone()).collect();
+                        let after = Selection::caret(0);
+                        let changes = buffer.edit_many(&edits, caret, after);
+                        changes.into_iter().zip(&texts).for_each(|(change, text)| apply(change, text));
+                        if !edits.is_empty() {
+                            caret = after;
+                        }
+                    }
+                    9 => buffer.join(),
+                    10 => {
+                        buffer.mark_saved();
+                        on_disk = plain.clone();
+                    }
+                    _ => {
+                        let went = if next(3) == 0 { buffer.redo() } else { buffer.undo() };
+                        if let Some((selection, _)) = went {
+                            caret = selection;
+                            plain = buffer.rope().to_string();
+                        }
+                    }
+                }
+                assert_eq!(buffer.rope().to_string(), plain, "seed {seed}");
+                assert!(buffer.is_changed() || plain == on_disk, "seed {seed}: it says that the file is the same");
+                assert!(plain.is_char_boundary(caret.head) && plain.is_char_boundary(caret.anchor), "seed {seed}");
+            }
+            let last = caret;
+            let mut steps = 0;
+            while let Some((selection, _)) = buffer.undo() {
+                caret = selection;
+                steps += 1;
+            }
+            assert_eq!(buffer.rope().to_string(), first, "seed {seed}: all the way back");
+            assert!(steps == 0 || caret == begun, "seed {seed}");
+            for _ in 0..steps {
+                caret = buffer.redo().expect("as many as went back").0;
+            }
+            assert_eq!(buffer.rope().to_string(), plain, "seed {seed}: and here again");
+            assert!(steps == 0 || caret == last, "seed {seed}");
+        }
     }
 
     #[test]
