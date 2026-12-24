@@ -199,7 +199,9 @@ async fn what_is_drawn_above_the_window_moves_nothing_in_it(cx: &mut TestAppCont
     let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
     let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(image)]));
     desk.look(|editor, _, cx| {
-        editor.sketches.answer(Ok(Sketch { image, svg: "".into(), width: 400.0, height: 900.0 }.into()));
+        editor
+            .sketches
+            .answer(Ok(Sketch { image, svg: "".into(), paper: [255; 3], width: 400.0, height: 900.0 }.into()));
         editor.epoch += 1;
         cx.notify();
     });

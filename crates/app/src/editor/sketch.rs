@@ -13,7 +13,7 @@ use std::{
 use folio_diagrams::{Kind, Style};
 use gpui_kit::{App, AppContext as _, Asset, Hsla, RenderImage, SharedString, Task};
 use resvg::{
-    tiny_skia::{Pixmap, Transform},
+    tiny_skia::{Color, Pixmap, Transform},
     usvg::{self, fontdb},
 };
 
@@ -162,7 +162,7 @@ fn draw(kind: Kind, source: &str, style: &Style, room: f32, scale: f32) -> Resul
         Some(line) => format!("{} {}: {}", crate::i18n::t("Line", "Строка"), line + 1, mistake.text),
         None => mistake.text,
     })?;
-    picture(&drawing.svg, room, scale)
+    picture(&drawing.svg, room, scale, style.paper)
 }
 
 /// A file with an SVG picture and how much larger than it is it will be shown. GPUI could read it too, but
@@ -191,32 +191,36 @@ impl Asset for SvgFiles {
             let SvgFile(path, scale) = source;
             std::fs::metadata(&path).ok().filter(|m| m.len() < LARGEST_FILE)?;
             let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, options()).ok()?;
-            let picture = raster(&tree, f32::MAX, f32::from_bits(scale)).ok()?;
+            let picture = raster(&tree, f32::MAX, f32::from_bits(scale), None).ok()?;
             Some((picture.image, (picture.width, picture.height)))
         }
     }
 }
 
 /// An SVG as a picture no wider than `room` points.
-fn picture(svg: &str, room: f32, scale: f32) -> Result<Sketch, String> {
+fn picture(svg: &str, room: f32, scale: f32, paper: [u8; 3]) -> Result<Sketch, String> {
     let tree = usvg::Tree::from_str(svg, options()).map_err(|error| error.to_string())?;
-    Ok(Sketch { svg: svg.into(), ..raster(&tree, room, scale)? })
+    // On its paper at once: over nothing the edges of white boxes come out grey when the picture is scaled.
+    Ok(Sketch { svg: svg.into(), paper, ..raster(&tree, room, scale, Some(paper))? })
 }
 
 /// A diagram to look at closely.
 pub(super) fn large(sketch: &Sketch, scale: f32) -> Source {
-    match picture(&sketch.svg, f32::MAX, scale) {
+    match picture(&sketch.svg, f32::MAX, scale, sketch.paper) {
         Ok(large) => Source::Drawn(large.image, (large.width, large.height)),
         Err(_) => Source::Drawn(sketch.image.clone(), (sketch.width, sketch.height)),
     }
 }
 
-fn raster(tree: &usvg::Tree, room: f32, scale: f32) -> Result<Sketch, String> {
+fn raster(tree: &usvg::Tree, room: f32, scale: f32, paper: Option<[u8; 3]>) -> Result<Sketch, String> {
     let (width, height) = (tree.size().width(), tree.size().height());
     let share = (room / width).min(1.0);
     let sharp = (share * scale).min(LARGEST / width.max(height));
     let pixels = |points: f32| ((points * sharp).ceil() as u32).max(1);
     let mut pixmap = Pixmap::new(pixels(width), pixels(height)).ok_or("too large")?;
+    if let Some([r, g, b]) = paper {
+        pixmap.fill(Color::from_rgba8(r, g, b, 255));
+    }
     resvg::render(tree, Transform::from_scale(sharp, sharp), &mut pixmap.as_mut());
     let (w, h) = (pixmap.width(), pixmap.height());
     let mut data = pixmap.take();
@@ -232,7 +236,13 @@ fn raster(tree: &usvg::Tree, room: f32, scale: f32) -> Result<Sketch, String> {
     }
     let buffer = image::RgbaImage::from_raw(w, h, data).ok_or("too large")?;
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-    Ok(Sketch { image, svg: Arc::default(), width: width * share, height: height * share })
+    Ok(Sketch {
+        image,
+        svg: Arc::default(),
+        paper: paper.unwrap_or_default(),
+        width: width * share,
+        height: height * share,
+    })
 }
 
 /// Our own fonts; those of the system are read when a letter is in none of them.
