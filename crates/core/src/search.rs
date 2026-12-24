@@ -247,7 +247,7 @@ pub fn in_folders(
             if !Charset::is_text(&bytes[..bytes.len().min(8192)]) {
                 return WalkState::Continue;
             }
-            let Some(charset) = Charset::detect(&bytes, None) else { return WalkState::Continue };
+            let Some(mut charset) = Charset::detect(&bytes, None) else { return WalkState::Continue };
             let (text, _) = LineEnding::take(charset.decode(bytes).0);
             let mut hits = Vec::new();
             for (line, text) in text.lines().enumerate() {
