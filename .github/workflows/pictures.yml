@@ -4,9 +4,6 @@ name: Pictures
 # the run, and a person looks at them before they go into docs/media.
 on:
   workflow_dispatch:
-  push:
-    branches: [build]
-    paths: [".github/workflows/pictures.yml", "tools/brand/media.py", "samples/**"]
 
 permissions:
   contents: read
@@ -24,23 +21,20 @@ jobs:
         with:
           persist-credentials: false
       - run: packaging/linux/ci-setup.sh build
-      - run: sudo apt-get install -y -qq --no-install-recommends x11-xserver-utils xauth python3-pil
+      - run: sudo apt-get install -y -qq --no-install-recommends xauth python3-pil
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
         with:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-window
-          save-if: false
+          shared-key: pictures
       - run: cargo build --locked --profile local -p bolttext
       # Two dots to a point, as on the screens most people read GitHub on.
       - name: Take them
         env:
           BOLTTEXT_PICTURES: 1
-        run: |
-          xvfb-run -a -s "-screen 0 3000x2000x24" bash -c '
-            echo "Xft.dpi: 192" | xrdb -merge
-            python3 tools/brand/media.py target/local/bolttext'
+          GPUI_X11_SCALE_FACTOR: 2
+        run: xvfb-run -a -s "-screen 0 3000x2000x24" python3 tools/brand/media.py target/local/bolttext
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: media

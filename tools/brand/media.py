@@ -5,6 +5,7 @@
 Writes docs/media/{window,themes,marks,diagrams,code}-{light,dark}.{png,webp}. Needs Pillow. Without names it makes all of them.
 """
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,7 +105,14 @@ def marks(exe):
 def main():
     exe, names = str(Path(sys.argv[1]).resolve()), set(sys.argv[2:])
     OUT.mkdir(parents=True, exist_ok=True)
-    welcome, everything = (SAMPLES / "Welcome.md").as_posix(), (SAMPLES / "Everything at once.md").as_posix()
+    with tempfile.TemporaryDirectory(prefix="bolttext-media-") as folder:
+        # The title of the window shows the folders a file is in.
+        notes = Path(folder) / "Documents/Writing/Notes"
+        shutil.copytree(SAMPLES, notes)
+        take(exe, names, (notes / "Welcome.md").as_posix(), (notes / "Everything at once.md").as_posix())
+
+
+def take(exe, names, welcome, everything):
     wanted = lambda name: not names or name in names
     if wanted("window"):
         still("window", ["size 1240 780", f"open {welcome}", "wait 900"], exe, toc=True)
