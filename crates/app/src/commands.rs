@@ -629,8 +629,10 @@ pub fn bind(keys: Keys, cx: &mut App) {
     }
     for of_window in [true, false] {
         for command in COMMANDS.iter().filter(|c| (c.place == Place::Window) == of_window) {
-            // The menu bar of a Mac shows the first one it finds, and we show the last.
-            for key in keys.of(command).iter().rev() {
+            let all = keys.of(command);
+            // Our own menus show the last one that is bound, and the menu bar of a Mac shows the first.
+            let shown = all.last().filter(|_| cfg!(target_os = "macos") && all.len() > 1);
+            for key in shown.into_iter().chain(&all) {
                 put(key, command.action(), command.place, cx);
             }
         }

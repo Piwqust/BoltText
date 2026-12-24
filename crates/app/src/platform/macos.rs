@@ -65,9 +65,9 @@ pub fn system_locale() -> Option<String> {
 
 /// The name of a language in that language: "русский".
 pub fn language_name(id: &str) -> Option<String> {
-    let id = NSString::from_str(id);
-    let locale = NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &id);
-    locale.localizedStringForLanguageCode(&id).map(|name| name.to_string())
+    let locale = NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &NSString::from_str(id));
+    let language = NSString::from_str(id.split(['-', '_']).next().unwrap_or(id));
+    locale.localizedStringForLanguageCode(&language).map(|name| name.to_string())
 }
 
 /// Today as macOS is set to write it, or as Russians do.
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn languages_have_names_of_their_own() {
-        assert_eq!(language_name("ru").unwrap().to_lowercase(), "русский");
+        assert_eq!(language_name("ru-RU").unwrap().to_lowercase(), "русский");
         assert_eq!(language_name("de").unwrap(), "Deutsch");
         assert!(system_locale().is_some());
     }

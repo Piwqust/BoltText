@@ -1,7 +1,7 @@
 //! The files used lately, for the desktops and their windows for opening files: `recently-used.xbel`, one list for all
 //! programs. What others wrote there stays as it is, letter by letter.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui_kit::App;
 
@@ -15,7 +15,7 @@ pub fn add_to_recent(path: &Path, _: &App) {
     std::thread::spawn(move || note(&list, &path));
 }
 
-fn note(list: &PathBuf, path: &Path) -> Option<()> {
+fn note(list: &Path, path: &Path) -> Option<()> {
     if path.is_dir() {
         return None;
     }

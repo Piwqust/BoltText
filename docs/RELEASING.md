@@ -21,7 +21,7 @@ GitHub builds everything. A tag makes a **draft** with all files in it, and nobo
 
 6. **Wait** for the run called Release, about an hour. It stops by itself if the tag, `Cargo.toml` and the changelogs speak of different
    versions, if a test fails, or if a package does not start.
-7. **Look at the draft** under Releases: thirteen files, or fourteen with the zip for Windows on ARM. Read the text once as somebody who
+7. **Look at the draft** under Releases: twelve files, or thirteen with the zip for Windows on ARM. Read the text once as somebody who
    does not know the program. Then press **Publish release**.
 
 The links in the README lead to `releases/latest/download/…`, so the names of the files never change.
