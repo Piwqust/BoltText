@@ -32,7 +32,7 @@ impl Desk<'_> {
         })
     }
 
-    fn set(&mut self, change: impl FnOnce(&mut Settings)) {
+    fn choose(&mut self, change: impl FnOnce(&mut Settings)) {
         self.cx.update(|cx| settings::change(cx, change));
         self.settle();
     }
@@ -82,10 +82,10 @@ async fn marks_and_tags_stand_for_what_they_mean(cx: &mut TestAppContext) {
     assert_eq!(desk.things(0), ["formula", "frame"]);
     let rows = |desk: &mut Desk| desk.look(|e, w, cx| e.layout(0, w, cx).blocks[0].rows.len());
     assert_eq!(rows(&mut desk), 2, "a break ends the row");
-    desk.set(|s| (s.math, s.html) = (false, false));
+    desk.choose(|s| (s.math, s.html) = (false, false));
     assert_eq!((desk.things(0), rows(&mut desk)), (vec!["frame"], 1), "what is turned off is text");
     // The row is as tall with the caret in the formula as without it.
-    desk.set(|s| (s.math, s.html) = (true, true));
+    desk.choose(|s| (s.math, s.html) = (true, true));
     desk.new_page("дробь $\\frac{a}{b}$\n\nконец");
     let before = desk.heights(30)[0];
     assert_eq!(desk.heights(14)[0], before);
@@ -131,12 +131,13 @@ async fn sections_are_folded(cx: &mut TestAppContext) {
     assert!(desk.text().starts_with("# Раз?|\n"), "{}", desk.text());
     // Lines above move the fold along, and a place inside of it opens it.
     desk.press("ctrl-home enter");
-    assert!(desk.look(|editor, _, _| editor.is_folded(1) && editor.is_out_of_sight(3)));
-    desk.look(|editor, _, cx| editor.go_to(3, 0, cx));
-    assert!(desk.look(|editor, _, _| !editor.is_folded(1) && !editor.is_out_of_sight(3)));
+    let now = desk.text().replace('|', "").lines().position(|l| l.starts_with("# Раз")).unwrap();
+    assert!(now > 0 && desk.look(|editor, _, _| editor.is_folded(now) && editor.is_out_of_sight(now + 2)));
+    desk.look(|editor, _, cx| editor.go_to(now + 2, 0, cx));
+    assert!(desk.look(|editor, _, _| !editor.is_folded(now) && !editor.is_out_of_sight(now + 2)));
     desk.look(|editor, _, cx| editor.fold_all(true, cx));
     let folded = desk.heights(0);
-    assert_eq!(folded.iter().filter(|h| **h > 0.0).count(), 3, "{folded:?}");
+    assert_eq!(folded.iter().filter(|h| **h > 0.0).count(), now + 2, "{folded:?}");
     // A heading that is none any more hides nothing.
     desk.look(|editor, _, cx| editor.fold_all(false, cx));
     desk.look(|editor, _, cx| editor.toggle_fold(6, cx));
@@ -214,7 +215,7 @@ async fn every_place_can_be_seen_and_clicked(cx: &mut TestAppContext) {
     let sample = std::fs::read_to_string(Path::new("../../samples/Всё сразу.md")).unwrap().replace("\r\n", "\n");
     let odd = "a<br>\n<br><br>я ==б $x$== $\\frac{1}{2}$[^1]\n| $a$<br>`b` | ![c](d) |\n| - | - |\n| <kbd>е</kbd> | <span style=\"color:red\">ё</span> |\n\n[^1]: ^я^ &copy; <i>\n\n$$ x $$\n";
     for (text, mirrored) in [(sample.as_str(), false), (odd, false), (odd, true)] {
-        desk.set(|s| (s.right_to_left, s.sub_sup) = (mirrored, true));
+        desk.choose(|s| (s.right_to_left, s.sub_sup) = (mirrored, true));
         desk.new_page(text);
         desk.look(|editor, window, cx| {
             for number in 0..editor.rope().line_count() {

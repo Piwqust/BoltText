@@ -241,6 +241,8 @@ fn wrong_sources_say_why() {
         (Kind::Mermaid, "pie\n\"a\" : x", Some(1)),
         (Kind::Mermaid, "---\ntitle: x\n---\npie\n\"a\" : x", Some(4)),
         (Kind::Mermaid, "%%{init: {}}%%\n%%{init: {\n}}%%\npie\n\"a\" : x", Some(4)),
+        (Kind::Mermaid, "architecture\nservice a]b[", Some(1)),
+        (Kind::Mermaid, "radar\naxis a[\"x\"], b\"], c[\"y", Some(1)),
         (Kind::Flowchart, "", None),
         (Kind::Flowchart, "st=>nothing: x", Some(0)),
         (Kind::Sequence, "A->B: x\n???", Some(1)),

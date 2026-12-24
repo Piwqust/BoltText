@@ -4,7 +4,7 @@ use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, LinkType, 
 
 use super::{
     Alert, Align, Code, Doc, Heading, Inline, InlineKind, Item, Line, LineKind, Note, Page, Paragraph, Part, Picture,
-    Row, Syntax, Table,
+    Row, Syntax, Table, blocks,
     own::{self, part_of},
     tags::{self, Tag as Html},
 };
@@ -71,6 +71,7 @@ struct Reader<'a> {
     marker: Option<(usize, usize)>,
     halves: Vec<Half>,
     around: Vec<Around>,
+    nest: blocks::Nest,
 }
 
 pub fn parse(text: &str) -> Doc {
@@ -97,6 +98,7 @@ pub fn parse_with(text: &str, syntax: Syntax) -> Doc {
         marker: None,
         halves: Vec::new(),
         around: Vec::new(),
+        nest: blocks::Nest::default(),
     };
     reader.doc.lines = (0..count)
         .map(|n| Line::new(if reader.line(n).trim().is_empty() { LineKind::Blank } else { LineKind::Define }))
@@ -167,6 +169,12 @@ impl<'a> Reader<'a> {
             return;
         }
         self.flush();
+        if let Some(kind) = blocks::begins(&event, &self.doc) {
+            let lines = self.lines(&range);
+            self.nest.begin(kind, lines, &mut self.doc);
+        } else if blocks::ends(&event) {
+            self.nest.end();
+        }
         match event {
             Event::Start(tag) => self.start(tag, range),
             Event::End(tag) => self.end(tag, range),
@@ -771,6 +779,10 @@ impl<'a> Reader<'a> {
             }
             line.prefix = line.prefix.min(text.len() as u32);
             line.body = line.prefix;
+            if line.kind == LineKind::Define && text[line.prefix as usize..].trim().is_empty() {
+                // An empty line of a quote.
+                line.kind = LineKind::Blank;
+            }
             if let LineKind::Heading(_) = line.kind
                 && let rest = &text[line.prefix as usize..]
                 && rest.starts_with('#')
@@ -797,6 +809,7 @@ impl<'a> Reader<'a> {
             }
             self.doc.lines[n] = line;
         }
+        blocks::trim(&mut self.doc);
         self.sort();
         self.doc
     }

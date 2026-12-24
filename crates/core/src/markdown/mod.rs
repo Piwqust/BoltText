@@ -3,11 +3,14 @@
 //! The editor shows the source itself, dressed up: it hides the marks, sets headings larger, lays tables
 //! out in columns. For that it asks here about one line at a time.
 
+mod blocks;
 mod own;
 mod parse;
 mod tags;
 
 use std::ops::Range;
+
+pub use blocks::{Block, BlockKind, List, ListKind, offset};
 
 pub(crate) use parse::options as parse_options;
 pub use parse::{parse, parse_with};
@@ -312,6 +315,8 @@ pub struct Doc {
     pub pages: Vec<Page>,
     pub pictures: Vec<Picture>,
     pub notes: Vec<Note>,
+    /// In the order they begin.
+    pub blocks: Vec<Block>,
 }
 
 impl Doc {
@@ -431,7 +436,8 @@ impl Doc {
         let codes = self.codes.iter_mut().map(|c| &mut c.lines);
         let pages = self.pages.iter_mut().map(|p| &mut p.lines);
         let meta = self.meta.iter_mut().map(|m| &mut m.lines);
-        for lines in tables.chain(codes).chain(pages).chain(meta).chain(self.maths.iter_mut()) {
+        let blocks = self.blocks.iter_mut().map(|b| &mut b.lines);
+        for lines in tables.chain(codes).chain(pages).chain(meta).chain(blocks).chain(self.maths.iter_mut()) {
             *lines = below(lines.start)..below(lines.end).max(below(lines.start));
         }
     }

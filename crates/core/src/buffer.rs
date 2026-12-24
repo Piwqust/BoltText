@@ -228,6 +228,24 @@ impl Buffer {
         self.sealed = false;
     }
 
+    /// How many steps can be taken back.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Makes one step of the last two: what followed from an edit is taken back together with it.
+    pub fn join(&mut self) {
+        let Some(last) = self.undo.pop() else { return };
+        match self.undo.last_mut() {
+            Some(step) => {
+                let edits = std::mem::take(&mut step.edits).into_iter().chain(last.edits).collect();
+                *step = Step { before: step.before, edits, ..last };
+            }
+            None => self.undo.push(last),
+        }
+        self.sealed = true;
+    }
+
     pub fn undo(&mut self) -> Option<(Selection, Vec<Change>)> {
         let step = self.undo.pop()?;
         let changes = step.edits.iter().rev().map(|e| self.put(e.start, e.new.len(), &e.old)).collect();
@@ -413,6 +431,20 @@ impl Lines for Rope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joined_steps_go_back_together() {
+        let mut buffer = Buffer::new(Rope::from_str("abc"));
+        let at = Selection::caret;
+        buffer.edit(1..2, "xy", at(1), at(3), Doing::Other);
+        buffer.edit_many(&[(0..1, "1".into()), (3..4, "2".into())], at(3), at(4));
+        buffer.join();
+        assert_eq!((buffer.rope().to_string(), buffer.steps()), ("1xy2".into(), 1));
+        assert_eq!(buffer.undo().unwrap().0, at(1));
+        assert_eq!(buffer.rope().to_string(), "abc");
+        assert_eq!(buffer.redo().unwrap().0, at(4));
+        assert_eq!(buffer.rope().to_string(), "1xy2");
+    }
 
     fn typed(buffer: &mut Buffer, text: &str) {
         for letter in text.chars() {

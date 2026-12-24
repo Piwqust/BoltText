@@ -3,11 +3,13 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
+mod blocks;
 pub mod clipboard;
 mod commands;
 mod drawn;
 mod element;
 mod fold;
+pub mod formats;
 mod heights;
 mod hover;
 mod input;
@@ -18,8 +20,13 @@ mod live;
 mod look_tests;
 mod markup;
 mod math;
+mod numbers;
+mod pairs;
+mod pictures;
 mod sketch;
 pub mod spelling;
+mod tags;
+mod tools;
 
 use std::{
     collections::HashMap,
@@ -245,6 +252,8 @@ pub struct Editor {
     spelling: Option<spelling::Spelling>,
     /// What one step of indent is in this file.
     indent: String,
+    state: formats::StateCache,
+    tools: tools::Tools,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -318,6 +327,8 @@ impl Editor {
             counting: None,
             spelling: None,
             indent,
+            state: formats::StateCache::default(),
+            tools: tools::Tools::default(),
         };
         this.parse(cx);
         this.count(cx);
@@ -908,7 +919,7 @@ impl Editor {
         };
         let info = doc.line(line);
         let touched = self.touch.start <= range.end && range.start <= self.touch.end;
-        let part = self.part(line, &doc, &env, window, cx);
+        let part = self.block_part(line, &doc, &env, window, cx);
         let (mut closed, mut under, mut note, mut whole) = (None, None, None, None);
         match part {
             BlockPart::Written => {}
@@ -968,7 +979,7 @@ impl Editor {
     }
 
     /// What of a block of several lines this line shows.
-    fn part(&mut self, line: usize, doc: &Doc, env: &Env<'_>, window: &mut Window, cx: &mut App) -> BlockPart {
+    fn block_part(&mut self, line: usize, doc: &Doc, env: &Env<'_>, window: &mut Window, cx: &mut App) -> BlockPart {
         let kind = doc.line(line).kind;
         let Some(lines) = doc.block_of(line).filter(|l| l.end <= self.rope().line_count()) else {
             return BlockPart::Written;
@@ -1742,6 +1753,26 @@ fn percent_decoded(text: &str) -> String {
         at += if code.is_some() { 3 } else { 1 };
     }
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
+/// For tests.
+#[cfg(test)]
+impl Editor {
+    pub fn choose(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        self.select(Selection { anchor: from, head: to }, Bring::Near, cx);
+    }
+
+    pub fn chosen(&self) -> Range<usize> {
+        self.selection.range()
+    }
+
+    pub fn steps(&self) -> usize {
+        self.buffer.steps()
+    }
+
+    pub fn paint_text(&mut self, paint: formats::Paint, value: Option<&str>, cx: &mut Context<Self>) {
+        self.set_colour(paint, value, cx);
+    }
 }
 
 impl Focusable for Editor {

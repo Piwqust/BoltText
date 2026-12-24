@@ -125,10 +125,10 @@ async fn lists_go_on_by_themselves(cx: &mut TestAppContext) {
     assert_eq!(desk.text(), "- раз\n- два|");
     // Enter on an empty item ends the list.
     desk.press("enter enter").write("дальше");
-    assert_eq!(desk.text(), "- раз\n- два\nдальше|");
+    assert_eq!(desk.text(), "- раз\n- два\n\nдальше|");
     check!(desk, "9. a", "enter", "9. a\n10. |");
     check!(desk, "- [x] a", "enter", "- [x] a\n- [ ] |");
-    check!(desk, "> a", "enter", "> a\n> |");
+    check!(desk, "> a", "enter", "> a\n>\n> |");
     check!(desk, "- a\n- b", "tab", "- a\n  - b|");
     check!(desk, "- a\n  - b", "shift-tab", "- a\n- b|");
 }
@@ -153,14 +153,14 @@ async fn everything_can_be_taken_back(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
     desk.new_page("начало").write(" и ещё").press("enter").write("конец");
-    assert_eq!(desk.text(), "начало и ещё\nконец|");
+    assert_eq!(desk.text(), "начало и ещё\n\nконец|");
     // Word after word.
     desk.press("ctrl-z ctrl-z ctrl-z");
     assert_eq!(desk.text(), "начало и |");
     desk.press("ctrl-z ctrl-z");
     assert_eq!(desk.text(), "начало|");
     desk.press("ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y");
-    assert_eq!(desk.text(), "начало и ещё\nконец|");
+    assert_eq!(desk.text(), "начало и ещё\n\nконец|");
 }
 
 #[gpui_kit::test]
@@ -360,18 +360,18 @@ async fn a_text_is_copied_with_its_looks(cx: &mut TestAppContext) {
     let mut desk = open(dir.path(), &[], cx).await;
     let clipboard = |desk: &mut Desk| desk.cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
     on_clipboard(&mut desk, "", None);
-    desk.new_page("- [x] **раз**\n- два").press("ctrl-a ctrl-shift-c");
+    desk.new_page("- [x] **раз**\n- два").press("ctrl-a ctrl-a ctrl-shift-c");
     assert_eq!(clipboard(&mut desk), "- [x] **раз**\n- два");
     let html = editor::clipboard::fake::taken().unwrap();
     assert!(html.contains("<li>☑ <strong>раз</strong></li>"), "{html}");
     // Our own comes back as it was, not by way of HTML.
     desk.press("backspace ctrl-v");
     assert_eq!(desk.text(), "- [x] **раз**\n- два|");
-    desk.press("ctrl-a");
+    desk.press("ctrl-a ctrl-a");
     desk.dispatch(editor::keys::CopyHtml);
     assert!(clipboard(&mut desk).starts_with("<ul>\n<li><input"), "{}", clipboard(&mut desk));
-    // Without a selection it is the line.
-    desk.new_page("раз\n**два**");
+    // Without a selection it is the block.
+    desk.new_page("раз\n\n**два**");
     desk.dispatch(editor::keys::CopyHtml);
     assert_eq!(clipboard(&mut desk), "<p><strong>два</strong></p>\n");
     desk.dispatch(editor::keys::CopyMarkdown);
@@ -722,3 +722,4 @@ async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
         assert_eq!(desk.text().replace('|', ""), after, "{before:?} {rule:?}");
     }
 }
+mod markdown;

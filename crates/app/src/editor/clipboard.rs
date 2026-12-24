@@ -41,12 +41,9 @@ pub fn alert_names() -> [String; 5] {
 }
 
 impl Editor {
-    /// What is selected, or the line the caret is on.
-    fn chosen(&self) -> String {
-        if self.has_selection() {
-            return self.selected_text();
-        }
-        self.rope().line_text(self.caret_line()).into_owned()
+    /// What is selected, or the block the caret is in.
+    fn chosen_text(&self) -> String {
+        if self.has_selection() { self.selected_text() } else { self.block_text() }
     }
 
     fn as_html(&self, purpose: Purpose, cx: &App) -> String {
@@ -61,12 +58,12 @@ impl Editor {
             purpose,
             ..Body::default()
         };
-        html::piece(&self.chosen(), &body)
+        html::piece(&self.chosen_text(), &body)
     }
 
     /// For a letter or a document: with its looks, and as Markdown for whoever takes text only.
     pub(super) fn copy_rich(&mut self, cx: &mut Context<Self>) {
-        let (text, html) = (self.chosen(), self.as_html(Purpose::Paste, cx));
+        let (text, html) = (self.chosen_text(), self.as_html(Purpose::Paste, cx));
         if !text.trim().is_empty() {
             put(&text, &format!("{OURS}{html}"), cx);
         }
@@ -80,7 +77,7 @@ impl Editor {
     }
 
     pub(super) fn copy_markdown(&mut self, cx: &mut Context<Self>) {
-        let text = self.chosen();
+        let text = self.chosen_text();
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }

@@ -68,21 +68,42 @@ fn join_quotes(source: &str) -> String {
 }
 
 /// In a few diagrams the crate falls over a bracket that is closed before it is opened. A panic would be caught, but not in
-/// a build that ends the program with it.
+/// a build that ends the program with it. Tells the line with such a bracket.
 fn crossed(source: &str) -> Option<usize> {
-    let kind = source
-        .lines()
-        .map(str::trim)
-        .find(|line| ["architecture", "radar"].iter().any(|word| line.starts_with(word)))?;
-    let radar = kind.starts_with("radar");
-    let wrong = |part: &str| {
-        [('(', ')'), ('[', ']'), ('{', '}')].iter().any(|(open, close)| match (part.find(*open), part.find(*close)) {
+    let mut words = source.lines().map(str::trim);
+    let radar = words.find_map(|line| match line {
+        line if line.starts_with("architecture") => Some(false),
+        line if line.starts_with("radar") => Some(true),
+        _ => None,
+    })?;
+    if !radar {
+        let wrong = |line: &str, open: char, close: char| match (line.find(open), line.find(close)) {
             (Some(open), Some(close)) => close < open,
             _ => false,
-        })
-    };
-    // Every part of a list is read by itself.
-    source.lines().position(|line| if radar { line.split(',').any(wrong) || wrong(line) } else { wrong(line) })
+        };
+        return source.lines().position(|line| wrong(line, '(', ')') || wrong(line, '[', ']'));
+    }
+    let wrong = |part: &str| matches!((part.find('['), part.rfind(']')), (Some(open), Some(close)) if close < open);
+    source.lines().position(|line| {
+        let line = line.trim();
+        if line.starts_with("curve") {
+            return wrong(line.split('{').next().unwrap_or_default());
+        }
+        // The list of axes is cut at the commas outside of quotes and brackets.
+        let (mut quoted, mut deep, mut start) = (false, 0, 0);
+        let commas = line.char_indices().filter(|(_, letter)| {
+            match letter {
+                '"' => quoted = !quoted,
+                '(' | '[' | '{' if !quoted => deep += 1,
+                ')' | ']' | '}' if !quoted => deep -= 1,
+                ',' => return !quoted && deep == 0,
+                _ => {}
+            }
+            false
+        });
+        let ends: Vec<usize> = commas.map(|(at, _)| at).chain([line.len()]).collect();
+        line.starts_with("axis") && ends.into_iter().any(|end| wrong(&line[std::mem::replace(&mut start, end)..end]))
+    })
 }
 
 /// Whether nothing would be seen.

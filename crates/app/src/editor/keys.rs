@@ -45,6 +45,8 @@ actions!(
         LineAbove,
         Indent,
         Outdent,
+        IndentLines,
+        OutdentLines,
         MoveLineUp,
         MoveLineDown,
         CopyLineUp,
@@ -97,6 +99,8 @@ actions!(
         DuplicateBlock,
         CreateParagraph,
         DeleteBlock,
+        ParagraphBefore,
+        ParagraphAfter,
         CopyRich,
         CopyHtml,
         CopyMarkdown,
@@ -127,7 +131,7 @@ pub fn bind(cx: &mut App) {
         "backspace" => Backspace, "shift-backspace" => Backspace, "delete" => Delete,
         "ctrl-backspace" => DeleteWordLeft, "ctrl-delete" => DeleteWordRight,
         "enter" => NewLine, "shift-enter" => PlainNewLine, "ctrl-enter" => LineBelow, "ctrl-shift-enter" => LineAbove,
-        "ctrl-]" => Indent, "ctrl-[" => Outdent, "tab" => Indent, "shift-tab" => Outdent,
+        "ctrl-]" => IndentLines, "ctrl-[" => OutdentLines, "tab" => Indent, "shift-tab" => Outdent,
         "escape" => Cancel,
     );
 }
