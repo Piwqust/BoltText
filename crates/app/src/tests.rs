@@ -119,7 +119,7 @@ impl Desk<'_> {
         self.settle();
     }
 
-    /// Opens files as a second Letterpin does that was started for them.
+    /// Opens files as a second AnyText does that was started for them.
     fn bring(&mut self, files: &[&Path]) {
         let requests = files.iter().map(|f| Request { create: true, ..Request::new(f.to_path_buf()) }).collect();
         self.with(|workspace, window, cx| workspace.open(requests, window, cx));
@@ -391,12 +391,12 @@ async fn all_places_are_replaced(cx: &mut TestAppContext) {
     for count in [3, 3000] {
         desk.new_page(&"кот и кот, ".repeat(count));
         desk.edit(|editor, cx| {
-            editor.find(letterpin_core::search::Query { text: "кот".into(), ..Default::default() }, cx);
+            editor.find(anytext_core::search::Query { text: "кот".into(), ..Default::default() }, cx);
             assert_eq!(editor.found().1, count * 2);
             editor.replace_found("пёсик", true, cx);
             assert_eq!(editor.rope().to_string(), "пёсик и пёсик, ".repeat(count));
             // Shorter than before: the caret must not stay behind the end.
-            editor.find(letterpin_core::search::Query { text: "пёсик и пёсик, ".into(), ..Default::default() }, cx);
+            editor.find(anytext_core::search::Query { text: "пёсик и пёсик, ".into(), ..Default::default() }, cx);
             editor.replace_found("", true, cx);
             assert_eq!((editor.rope().len(), editor.caret()), (0, 0));
         });
@@ -922,7 +922,7 @@ async fn a_window_closed_before_it_was_read_hands_on_its_drafts(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-async fn what_others_wrote_while_letterpin_was_closed_is_asked_about(cx: &mut TestAppContext) {
+async fn what_others_wrote_while_anytext_was_closed_is_asked_about(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (data, file) = (dir.path().join("data"), dir.path().join("a.txt"));
     std::fs::write(&file, "было").unwrap();
@@ -1016,7 +1016,7 @@ async fn an_answer_is_about_the_text_that_was_asked_about(cx: &mut TestAppContex
     let mut desk = open(&dir.path().join("data"), &[&one], cx).await;
     desk.write("мой ").press("ctrl-w");
     desk.settle();
-    // While the question is there a second Letterpin brings another file.
+    // While the question is there a second AnyText brings another file.
     desk.bring(&[&two]);
     // Enter is still for the question.
     desk.press("enter");
@@ -1218,7 +1218,7 @@ async fn the_end_of_a_line_is_never_torn_apart(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn line_ends_of_several_kinds_become_alike(cx: &mut TestAppContext) {
-    use letterpin_core::encoding::LineEnding::{CrLf, Lf, Mixed};
+    use anytext_core::encoding::LineEnding::{CrLf, Lf, Mixed};
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
     let (before, after) = ("а\r\nб\nв\rг|\r\nд", "а\nб\nв\nг|\nд");

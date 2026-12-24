@@ -1,4 +1,4 @@
-"""Cuts the fonts Letterpin carries out of open fonts (OFL) that are on this computer.
+"""Cuts the fonts AnyText carries out of open fonts (OFL) that are on this computer.
 
 Only the letters stay (Latin, Cyrillic, Greek, punctuation, arrows, maths, boxes): the icons of the
 Nerd Fonts patch and the rarer scripts go, Windows' own fonts stand in for those.

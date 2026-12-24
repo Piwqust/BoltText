@@ -11,7 +11,7 @@ fail() { echo "   FAIL  $kind: $*"; [ ! -s "$to.txt" ] || tail -8 "$to.txt" | se
 # Whatever runs here could change what people will download, if it were let.
 if [ -z "${PACKAGES-}" ]; then
     mount -o remount,rw,bind "$p" 2>/dev/null || true
-    for f in "$p"/letterpin-linux-*; do
+    for f in "$p"/anytext-linux-*; do
         if (: >> "$f") 2>/dev/null; then fail "the packages can be written to in here"; fi
     done
     if (: > "$p/new") 2>/dev/null; then fail "files can be put beside the packages in here"; fi
@@ -21,21 +21,21 @@ unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME APPIMAGE APPDIR
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 case $kind in
     appimage | unpacked)
-        app=$work/Letterpin.AppImage
+        app=$work/AnyText.AppImage
         cp "$p"/*.AppImage "$app"; chmod 755 "$app"
         [ "$kind" = appimage ] || export APPIMAGE_EXTRACT_AND_RUN=1 ;;
     tar)
-        tar -C "$work" -xzf "$p"/letterpin-linux-*.tar.gz
-        "$work"/letterpin-*/install.sh > "$to.txt"
-        app=$HOME/.local/bin/letterpin
-        desktop-file-validate "$HOME/.local/share/applications/letterpin.desktop"
+        tar -C "$work" -xzf "$p"/anytext-linux-*.tar.gz
+        "$work"/anytext-*/install.sh > "$to.txt"
+        app=$HOME/.local/bin/anytext
+        desktop-file-validate "$HOME/.local/share/applications/anytext.desktop"
         grep -q "text/markdown:\*\.mdown" "$HOME/.local/share/mime/globs" || fail "it brings no kinds of files" ;;
     package)
-        app=$(command -v letterpin) || fail "it is not there"
-        grep -q "letterpin.desktop" /usr/share/applications/mimeinfo.cache || fail "it opens no files" ;;
+        app=$(command -v anytext) || fail "it is not there"
+        grep -q "anytext.desktop" /usr/share/applications/mimeinfo.cache || fail "it opens no files" ;;
 esac
 "$app" --version > "$to.txt" 2>&1 || fail "it does not start"
-grep -qE '^Letterpin [0-9]+\.[0-9]+\.[0-9]+$' "$to.txt" || fail "it says something else"
+grep -qE '^AnyText [0-9]+\.[0-9]+\.[0-9]+$' "$to.txt" || fail "it says something else"
 
 # The frame of the screen lies in a file.
 mkdir -p "$work/frame"
@@ -46,13 +46,13 @@ screen=$!
 export DISPLAY=:$display
 for _ in $(seq 100); do ! xwininfo -root >/dev/null 2>&1 || break; sleep 0.1; done
 unset WAYLAND_DISPLAY
-{ echo "# Letterpin"; for n in $(seq 40); do echo; echo "Line $n of a **text** with a [link](a.md) and \`code\`."; done; } > "$work/text.md"
+{ echo "# AnyText"; for n in $(seq 40); do echo; echo "Line $n of a **text** with a [link](a.md) and \`code\`."; done; } > "$work/text.md"
 "$app" --data "$work/data" "$work/text.md" > "$to.txt" 2>&1 &
 pid=$!
 came= drawn=
 for _ in $(seq 240); do
     kill -0 $pid 2>/dev/null || break
-    if xwininfo -root -tree 2>/dev/null | grep -q '"letterpin"'; then
+    if xwininfo -root -tree 2>/dev/null | grep -q '"anytext"'; then
         came=1
         # A black window packs into 8 KB, one with a text into much more.
         size=$(gzip -c "$work/frame/Xvfb_screen0" | wc -c)
@@ -83,8 +83,8 @@ kill $screen 2>/dev/null || true
 grep -q "second.txt" "$work/data/session.json" || fail "the file of the second start was not opened"
 echo "   ok    $kind"
 if [ "$kind" = tar ]; then
-    "$work"/letterpin-*/install.sh --remove >> "$to.txt"
-    left=$(find "$HOME/.local" -name '*letterpin*' | head -3)
+    "$work"/anytext-*/install.sh --remove >> "$to.txt"
+    left=$(find "$HOME/.local" -name '*anytext*' | head -3)
     [ -z "$left" ] || fail "install.sh --remove leaves $left"
     echo "   ok    install.sh takes it away again"
 fi

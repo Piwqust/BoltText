@@ -31,10 +31,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: Windows, on: windows-2025, exe: letterpin.exe, python: python }
-          - { os: macOS, on: macos-26, exe: letterpin, python: python3 }
-          - { os: Linux, on: ubuntu-24.04, exe: letterpin, python: python3 }
-          - { os: Linux on ARM, on: ubuntu-24.04-arm, exe: letterpin, python: python3 }
+          - { os: Windows, on: windows-2025, exe: anytext.exe, python: python }
+          - { os: macOS, on: macos-26, exe: anytext, python: python3 }
+          - { os: Linux, on: ubuntu-24.04, exe: anytext, python: python3 }
+          - { os: Linux on ARM, on: ubuntu-24.04-arm, exe: anytext, python: python3 }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 90
     steps:
@@ -73,7 +73,7 @@ jobs:
       # The program as it is, not in a test: it opens a text, takes keys, draws, ends. Each system draws its own window, and
       # the pictures are kept to be looked at.
       - name: Build the program
-        run: cargo build --locked --profile local -p letterpin ${{ runner.os == 'macOS' && '--features pictures' || '' }}
+        run: cargo build --locked --profile local -p anytext ${{ runner.os == 'macOS' && '--features pictures' || '' }}
 
       # Some of GitHub's Macs have no Metal, and without it GPUI draws nothing. Then it is only started and ended.
       - name: Is there a graphics card

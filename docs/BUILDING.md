@@ -1,11 +1,11 @@
-# Building Letterpin
+# Building AnyText
 
-Letterpin is one program in Rust. There is nothing to download besides its crates, and nothing to run beforehand.
+AnyText is one program in Rust. There is nothing to download besides its crates, and nothing to run beforehand.
 
 ```sh
-git clone https://github.com/Piwqust/Letterpin
-cd Letterpin
-cargo run --release -p letterpin -- README.md
+git clone https://github.com/Piwqust/AnyText
+cd AnyText
+cargo run --release -p anytext -- README.md
 ```
 
 You need Rust 1.93 or later from [rustup.rs](https://rustup.rs). The versions in CI and in the packages are made with 1.100.0. The
@@ -30,7 +30,7 @@ sudo dnf install gcc gcc-c++ cmake fontconfig-devel freetype-devel \
 sudo pacman -S --needed base-devel cmake fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland libxcb
 ```
 
-To open its window Letterpin wants a Vulkan or OpenGL ES driver, which every desktop has. On a computer without a graphics card that
+To open its window AnyText wants a Vulkan or OpenGL ES driver, which every desktop has. On a computer without a graphics card that
 is Mesa: `mesa-vulkan-drivers`.
 
 ## The profiles
@@ -57,8 +57,8 @@ What the tests cannot tell is how it looks. This starts the program as people ge
 pictures of it:
 
 ```sh
-cargo build --profile local -p letterpin          # on a Mac with --features pictures
-python tools/smoke.py target/local/letterpin --out pictures
+cargo build --profile local -p anytext          # on a Mac with --features pictures
+python tools/smoke.py target/local/anytext --out pictures
 ```
 
 It takes other steps too, `--do steps.txt`. What can stand in such a file is listed at the top of
@@ -77,10 +77,10 @@ Each system makes its own. They end up in `dist/`.
 `-Local` or `--local` makes them quicker, for a look. The packages for Linux are compiled in a container of AlmaLinux 8, so that they
 start on every distribution since 2018. The first time it is put together, which takes a while.
 
-Beside each of these lies a check that installs or starts what was made, without touching a Letterpin you already use:
+Beside each of these lies a check that installs or starts what was made, without touching a AnyText you already use:
 `packaging\windows\check.ps1`, `packaging/macos/check.sh`, `packaging/linux/check.sh`.
 
-The icons in the packages are drawn by the same code as the one in the program: `cargo run -p letterpin-icons -- <folder>`.
+The icons in the packages are drawn by the same code as the one in the program: `cargo run -p anytext-icons -- <folder>`.
 
 ## Where the systems differ
 

@@ -43,18 +43,18 @@ pub fn menus(facts: &Facts) -> Vec<Menu> {
         checked: false,
         disabled: false,
     };
-    let ours = Menu::new("Letterpin").items([
-        item(t("About Letterpin", "О программе Letterpin").into(), command("help.about")),
+    let ours = Menu::new("AnyText").items([
+        item(t("About AnyText", "О программе AnyText").into(), command("help.about")),
         MenuItem::Separator,
         item(t("Settings…", "Настройки…").into(), command("file.preferences")),
         MenuItem::Separator,
         MenuItem::os_submenu(t("Services", "Службы"), SystemMenuType::Services),
         MenuItem::Separator,
-        MenuItem::action(t("Hide Letterpin", "Скрыть Letterpin"), HideUs),
+        MenuItem::action(t("Hide AnyText", "Скрыть AnyText"), HideUs),
         MenuItem::action(t("Hide Others", "Скрыть остальные"), HideOthers),
         MenuItem::action(t("Show All", "Показать все"), ShowAll),
         MenuItem::Separator,
-        item(t("Quit Letterpin", "Завершить Letterpin").into(), command("file.quit")),
+        item(t("Quit AnyText", "Завершить AnyText").into(), command("file.quit")),
     ]);
     // On a Mac the menu of the windows is the last but one.
     let last = |group: &str| matches!(group, "window" | "help");
@@ -277,7 +277,7 @@ mod tests {
         }
         let facts = Facts { recent: vec!["/a/b.md".into()], ..Facts::default() };
         let menus = menus(&facts);
-        assert_eq!(menus.iter().map(|m| m.name.as_ref()).collect::<Vec<_>>()[0], "Letterpin");
+        assert_eq!(menus.iter().map(|m| m.name.as_ref()).collect::<Vec<_>>()[0], "AnyText");
         assert_eq!(menus.last().unwrap().name, commands::group_title("help"));
         let mut shown = Vec::new();
         menus.iter().for_each(|menu| names(&menu.items, &mut shown));

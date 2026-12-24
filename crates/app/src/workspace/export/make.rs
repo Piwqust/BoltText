@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use letterpin_core::{
+use anytext_core::{
     file,
     html::{self, Body, Marks},
     syntax::Language,
@@ -116,7 +116,7 @@ pub fn write_pdf(text: &Text, choices: &Choices, to: &Path) -> Result<(), String
 
 /// The page for the printer: a file that asks the browser to print it as soon as it is open.
 pub fn write_print(text: &Text, choices: &Choices) -> Result<PathBuf, String> {
-    let folder = run::browser().map_or_else(win::scratch, |browser| browser.room()).join("Letterpin print");
+    let folder = run::browser().map_or_else(win::scratch, |browser| browser.room()).join("AnyText print");
     std::fs::create_dir_all(&folder).map_err(unwritten)?;
     // Pages that were printed long ago.
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -141,7 +141,7 @@ pub struct Temporary(pub PathBuf);
 
 impl Temporary {
     pub fn new(place: &Path) -> std::io::Result<Self> {
-        let folder = place.join(format!("letterpin-export-{}-{}", std::process::id(), number()));
+        let folder = place.join(format!("anytext-export-{}-{}", std::process::id(), number()));
         std::fs::create_dir_all(&folder)?;
         Ok(Self(folder))
     }

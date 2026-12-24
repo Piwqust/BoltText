@@ -1,6 +1,6 @@
 //! Things that are moved with the mouse: blocks, rows and columns, selected text, the edge of a picture.
 
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::Lines as _,
     markdown::{Align, Row},

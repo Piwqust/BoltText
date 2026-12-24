@@ -1,5 +1,5 @@
 [package]
-name = "letterpin"
+name = "anytext"
 description = "A fast, good-looking editor for Markdown and every other text file"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "letterpin"
+name = "anytext"
 path = "src/main.rs"
 
 [features]
@@ -15,9 +15,9 @@ path = "src/main.rs"
 pictures = ["gpui-kit/test-support"]
 
 [dependencies]
-letterpin-core.workspace = true
-letterpin-spell.workspace = true
-letterpin-diagrams.workspace = true
+anytext-core.workspace = true
+anytext-spell.workspace = true
+anytext-diagrams.workspace = true
 ropey.workspace = true
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 anyhow = "1"

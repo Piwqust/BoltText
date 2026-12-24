@@ -2,16 +2,16 @@
 
 use std::{fs, io, path::Path};
 
-/// Copies the settings, the session, the keys and the drafts of Folio, if there is nothing of Letterpin in `base` yet.
+/// Copies the settings, the session, the keys and the drafts of Folio, if there is nothing of AnyText in `base` yet.
 /// The old ones stay where they are.
 pub fn take_over(base: &Path) {
-    let (old, new) = (base.join("Folio"), base.join("Letterpin"));
+    let (old, new) = (base.join("Folio"), base.join("AnyText"));
     if new.exists() || !old.is_dir() {
         return;
     }
     // All of it or nothing: a copy that breaks off half way does not become the settings.
-    let making = base.join(format!("Letterpin.{}", std::process::id()));
-    let done = letterpin_core::folder::copy(&old, &making).and_then(|()| fs::rename(&making, &new));
+    let making = base.join(format!("AnyText.{}", std::process::id()));
+    let done = anytext_core::folder::copy(&old, &making).and_then(|()| fs::rename(&making, &new));
     if let Err(error) = done {
         let _ = fs::remove_dir_all(&making);
         // Somebody else may have been quicker, and that is fine.
@@ -28,7 +28,7 @@ mod tests {
     #[test]
     fn what_folio_kept_is_taken_over_once() {
         let dir = tempfile::tempdir().unwrap();
-        let (old, new) = (dir.path().join("Folio"), dir.path().join("Letterpin"));
+        let (old, new) = (dir.path().join("Folio"), dir.path().join("AnyText"));
         take_over(dir.path());
         assert!(!new.exists(), "there was no Folio");
         fs::create_dir_all(old.join("drafts")).unwrap();

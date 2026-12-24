@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, point, px, size,
 };
-use letterpin_core::file::{self, Opened};
+use anytext_core::file::{self, Opened};
 
 use crate::{
     frame, i18n,
@@ -37,7 +37,7 @@ struct Open {
     hidden: bool,
 }
 
-/// What another Letterpin, or the command line, asks for.
+/// What another AnyText, or the command line, asks for.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Order {
     pub files: Vec<Request>,
@@ -69,7 +69,7 @@ impl Order {
                         None => place = line,
                     }
                 }
-                // Something a later Letterpin may know.
+                // Something a later AnyText may know.
                 _ if word.is_empty() || word.starts_with("--") => {}
                 _ => {
                     let path = win::path_of(&word);
@@ -102,7 +102,7 @@ impl Order {
     }
 }
 
-/// The file Letterpin was started for, read while the window is still being made.
+/// The file AnyText was started for, read while the window is still being made.
 static EARLY: Mutex<Option<(PathBuf, mpsc::Receiver<std::io::Result<Opened>>)>> = Mutex::new(None);
 
 pub fn read_early(order: &Order) {
@@ -163,7 +163,7 @@ impl Desk {
     }
 
     /// A name no draft has yet. Windows gives the numbers of programs again and again, and a draft of an earlier
-    /// Letterpin may still be needed.
+    /// AnyText may still be needed.
     pub fn draft_name(&mut self) -> String {
         loop {
             self.drafts += 1;
@@ -346,11 +346,11 @@ pub async fn open_window(
             } else {
                 WindowBounds::Windowed(bounds)
             }),
-            titlebar: Some(TitlebarOptions { title: Some("Letterpin".into()), ..TitleBar::title_bar_options() }),
+            titlebar: Some(TitlebarOptions { title: Some("AnyText".into()), ..TitleBar::title_bar_options() }),
             show: seen && !offscreen,
             focus: seen && !offscreen,
             window_min_size: Some(size(px(480.0), px(320.0))),
-            app_id: Some("letterpin".into()),
+            app_id: Some("anytext".into()),
             window_decorations: frame::decorations(),
             inactive_frame_interval: None,
             ..TitleBar::window_options()
@@ -498,7 +498,7 @@ fn bring_up(window: AnyWindowHandle, hwnd: isize, leave: Option<&str>, cx: &mut 
     }
 }
 
-/// Does what another Letterpin was asked for.
+/// Does what another AnyText was asked for.
 pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if order.quit {
         return cx.update(quit);

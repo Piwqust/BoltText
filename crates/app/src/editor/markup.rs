@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui_kit::Context;
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Block, BlockKind, Doc, InlineKind, LineKind, List, ListKind, Part, Row, cells, offset},

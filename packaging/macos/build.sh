@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds Letterpin.app on a Mac, for Apple silicon and Intel in one, and the disk image people download.
+# Builds AnyText.app on a Mac, for Apple silicon and Intel in one, and the disk image people download.
 #
-#   packaging/macos/build.sh                 # dist/macos/Letterpin.app and dist/macos/letterpin-macos-universal.dmg
+#   packaging/macos/build.sh                 # dist/macos/AnyText.app and dist/macos/anytext-macos-universal.dmg
 #   packaging/macos/build.sh --here          # only for this Mac's processor, and no disk image: for a look
 #   packaging/macos/build.sh --local         # quicker to build, larger (the profile "local")
 #   packaging/macos/build.sh --no-build      # packs the program that is already built
@@ -17,7 +17,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here=$root/packaging/macos
 out=$root/dist/macos
-profile=release build=1 sign=- universal=1 id=io.github.piwqust.Letterpin
+profile=release build=1 sign=- universal=1 id=io.github.piwqust.AnyText
 while [ $# -gt 0 ]; do
     case $1 in
         --here) universal= ;;
@@ -50,18 +50,18 @@ cd "$root"
 
 # ---- the program ---------------------------------------------------------------------------------
 if [ -n "$build" ]; then
-    say "Letterpin $version ($profile)"
+    say "AnyText $version ($profile)"
     for t in $triples; do
         if command -v rustup >/dev/null; then rustup target add "$t" >/dev/null 2>&1 || true; fi
-        cargo build --locked --profile "$profile" --target "$t" -p letterpin
+        cargo build --locked --profile "$profile" --target "$t" -p anytext
     done
 fi
-cargo run --locked --release -p letterpin-icons -- "$work/icons"
-app=$work/image/Letterpin.app
+cargo run --locked --release -p anytext-icons -- "$work/icons"
+app=$work/image/AnyText.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 set --
-for t in $triples; do set -- "$@" "$target/$t/$profile/letterpin"; done
-lipo -create "$@" -output "$app/Contents/MacOS/letterpin"
+for t in $triples; do set -- "$@" "$target/$t/$profile/anytext"; done
+lipo -create "$@" -output "$app/Contents/MacOS/anytext"
 
 # ---- the bundle ----------------------------------------------------------------------------------
 # macOS wants numbers: the time of the commit tells two builds of one version apart.
@@ -72,8 +72,8 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 # macOS speaks its own part of the program in the languages it finds folders for.
 mkdir "$app/Contents/Resources/en.lproj" "$app/Contents/Resources/ru.lproj"
 cp "$here/ru.strings" "$app/Contents/Resources/ru.lproj/InfoPlist.strings"
-cp "$work/icons/letterpin.icns" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/"
-oldest=$(vtool -show-build "$app/Contents/MacOS/letterpin" | awk '$1 == "minos" || $1 == "version" { print $2 }' | sort -uV | tail -1)
+cp "$work/icons/anytext.icns" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/"
+oldest=$(vtool -show-build "$app/Contents/MacOS/anytext" | awk '$1 == "minos" || $1 == "version" { print $2 }' | sort -uV | tail -1)
 [ "$oldest" = 11.0 ] || stop "the program wants macOS $oldest, and 11.0 was promised"
 
 # ---- the signature -------------------------------------------------------------------------------
@@ -89,18 +89,18 @@ say "signing ($([ "$sign" = - ] && echo "ad hoc" || echo "with a certificate"))"
 codesign "$@" --sign "$sign" "$app"
 codesign --verify --strict --deep "$app"
 mkdir -p "$out"
-rm -rf "$out/Letterpin.app"
-ditto "$app" "$out/Letterpin.app"
-say "$out/Letterpin.app: $(lipo -archs "$app/Contents/MacOS/letterpin"), $(du -sh "$out/Letterpin.app" | cut -f1)"
+rm -rf "$out/AnyText.app"
+ditto "$app" "$out/AnyText.app"
+say "$out/AnyText.app: $(lipo -archs "$app/Contents/MacOS/anytext"), $(du -sh "$out/AnyText.app" | cut -f1)"
 [ -n "$universal" ] || exit 0
 
 # ---- the disk image ------------------------------------------------------------------------------
 ln -s /Applications "$work/image/Applications"
-image=$out/letterpin-macos-universal.dmg
+image=$out/anytext-macos-universal.dmg
 rm -f "$image"
 # On a busy computer the disk is sometimes still in use when it is let go: "Resource busy".
 for try in 1 2 3 4 5; do
-    ! hdiutil create -quiet -volname Letterpin -srcfolder "$work/image" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$image" || break
+    ! hdiutil create -quiet -volname AnyText -srcfolder "$work/image" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$image" || break
     [ "$try" != 5 ] || stop "the disk image could not be made"
     sleep 5
 done

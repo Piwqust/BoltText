@@ -1,12 +1,12 @@
-# Puts Letterpin into place for the person who runs this, and makes it the program for text files.
+# Puts AnyText into place for the person who runs this, and makes it the program for text files.
 #
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Exe <Letterpin.exe>] [-NoDefaults]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Exe <AnyText.exe>] [-NoDefaults]
 #
 # Before anything is changed, everything it touches is written down in <install folder>\backup; restore.ps1 beside it puts
 # that back. Nothing here needs an administrator, and nothing outside HKEY_CURRENT_USER is changed.
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot '..\dist\Letterpin.exe'),
-    [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Programs\Letterpin'),
+    [string]$Exe = (Join-Path $PSScriptRoot '..\dist\AnyText.exe'),
+    [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Programs\AnyText'),
     [switch]$NoDefaults,
     # Another place for a rehearsal.
     [string]$Registry = 'HKCU:\Software',
@@ -18,11 +18,11 @@ $ErrorActionPreference = 'Stop'
 $kinds = [ordered]@{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\packaging\windows\types.txt') | Where-Object { $_ -and $_ -notlike '#*' }) {
     $name, $title, $types = $line.Split('|')
-    $kinds["Letterpin.$name"] = @{ Title = $title; Types = $types }
+    $kinds["AnyText.$name"] = @{ Title = $title; Types = $types }
 }
 $classes = "$Registry\Classes"
 $choices = "$Registry\Microsoft\Windows\CurrentVersion\Explorer\FileExts"
-$installed = Join-Path $Folder 'Letterpin.exe'
+$installed = Join-Path $Folder 'AnyText.exe'
 $backup = Join-Path $Folder 'backup'
 
 function Read-Default([string]$key) {
@@ -35,7 +35,7 @@ function Set-Default([string]$key, [string]$value) {
 
 # ---- the same program under its old name
 # It goes first and by its own means, which put everything back as it was before it. So what is written down below is what
-# opened these files before either of the two. Its settings and drafts stay, and Letterpin takes them over when it starts.
+# opened these files before either of the two. Its settings and drafts stay, and AnyText takes them over when it starts.
 $old = Join-Path (Split-Path -Parent $Folder) 'Folio'
 if ((Test-Path -LiteralPath (Join-Path $old 'Folio.exe')) -and (Test-Path -LiteralPath (Join-Path $old 'backup\associations.json'))) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $old 'restore.ps1') -Remove -Registry $Registry -Programs $Programs
@@ -79,13 +79,13 @@ foreach ($id in $kinds.Keys) {
     Set-Default "$classes\$id\DefaultIcon" "$installed,0"
     Set-Default "$classes\$id\shell\open\command" $command
 }
-$app = "$classes\Applications\Letterpin.exe"
+$app = "$classes\Applications\AnyText.exe"
 Set-Default "$app\shell\open\command" $command
-Set-ItemProperty -LiteralPath $app -Name FriendlyAppName -Value 'Letterpin'
+Set-ItemProperty -LiteralPath $app -Name FriendlyAppName -Value 'AnyText'
 New-Item -Path "$app\SupportedTypes" -Force | Out-Null
-$abilities = "$Registry\Letterpin\Capabilities"
+$abilities = "$Registry\AnyText\Capabilities"
 New-Item -Path "$abilities\FileAssociations" -Force | Out-Null
-Set-ItemProperty -LiteralPath $abilities -Name ApplicationName -Value 'Letterpin'
+Set-ItemProperty -LiteralPath $abilities -Name ApplicationName -Value 'AnyText'
 Set-ItemProperty -LiteralPath $abilities -Name ApplicationDescription -Value 'An editor for Markdown and any other text'
 Set-ItemProperty -LiteralPath $abilities -Name ApplicationIcon -Value "$installed,0"
 foreach ($id in $kinds.Keys) {
@@ -95,19 +95,19 @@ foreach ($id in $kinds.Keys) {
     }
 }
 if (-not (Test-Path "$Registry\RegisteredApplications")) { New-Item "$Registry\RegisteredApplications" | Out-Null }
-Set-ItemProperty "$Registry\RegisteredApplications" -Name Letterpin -Value 'Software\Letterpin\Capabilities'
-Set-Default "$Registry\Microsoft\Windows\CurrentVersion\App Paths\Letterpin.exe" $installed
+Set-ItemProperty "$Registry\RegisteredApplications" -Name AnyText -Value 'Software\AnyText\Capabilities'
+Set-Default "$Registry\Microsoft\Windows\CurrentVersion\App Paths\AnyText.exe" $installed
 
 $shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut((Join-Path $Programs 'Letterpin.lnk'))
+$link = $shell.CreateShortcut((Join-Path $Programs 'AnyText.lnk'))
 $link.TargetPath = $installed
-$link.Description = 'Letterpin'
+$link.Description = 'AnyText'
 $link.Save()
 
-$entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\Letterpin"
+$entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\AnyText"
 New-Item -Path $entry -Force | Out-Null
 $remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Folder 'restore.ps1')`" -Remove"
-@{ DisplayName = 'Letterpin'; DisplayVersion = "$version"; Publisher = 'Letterpin'; DisplayIcon = $installed; InstallLocation = $Folder; UninstallString = $remove }.GetEnumerator() |
+@{ DisplayName = 'AnyText'; DisplayVersion = "$version"; Publisher = 'AnyText'; DisplayIcon = $installed; InstallLocation = $Folder; UninstallString = $remove }.GetEnumerator() |
     ForEach-Object { Set-ItemProperty -LiteralPath $entry -Name $_.Key -Value $_.Value }
 Set-ItemProperty -LiteralPath $entry -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty -LiteralPath $entry -Name NoRepair -Value 1 -Type DWord
@@ -123,13 +123,13 @@ if (-not $NoDefaults) {
         }
     }
 }
-Add-Type -Namespace Letterpin -Name Shell -MemberDefinition @'
+Add-Type -Namespace AnyText -Name Shell -MemberDefinition @'
 [DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);
 [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
 public static extern int AssocQueryString(int flags, int what, string type, string verb, System.Text.StringBuilder text, ref uint size);
 '@
-[Letterpin.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-Write-Output "Letterpin is in $installed"
+[AnyText.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+Write-Output "AnyText is in $installed"
 if ($NoDefaults) { return }
 
 # A program chosen by hand stands above all this, and where several programs know a type, Windows wants the person to
@@ -139,12 +139,12 @@ foreach ($id in $kinds.Keys) {
     foreach ($type in $kinds[$id].Types.Split(' ')) {
         $size = [uint32]1024
         $text = New-Object System.Text.StringBuilder 1024
-        $answer = [Letterpin.Shell]::AssocQueryString(0, 2, $type, 'open', $text, [ref]$size)
+        $answer = [AnyText.Shell]::AssocQueryString(0, 2, $type, 'open', $text, [ref]$size)
         if ($answer -eq 0 -and $text.ToString() -eq $installed) { $ours += $type } else { $ask += $type }
     }
 }
 Write-Output "Windows opens $($ours.Count) types with it."
 if ($ask) {
-    Write-Output "Windows wants you to confirm Letterpin for: $($ask -join ' ')"
-    Write-Output 'Settings > Apps > Default apps > Letterpin, or: right click on a file > Open with > Choose another app > Letterpin > Always'
+    Write-Output "Windows wants you to confirm AnyText for: $($ask -join ' ')"
+    Write-Output 'Settings > Apps > Default apps > AnyText, or: right click on a file > Open with > Choose another app > AnyText > Always'
 }

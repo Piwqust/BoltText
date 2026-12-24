@@ -1,4 +1,4 @@
-"""Writes the mark and the word "Letterpin" as SVG, with the letters as shapes: no font is needed to show them.
+"""Writes the mark and the word "AnyText" as SVG, with the letters as shapes: no font is needed to show them.
 
     py tools/brand/logo.py        -> docs/media/{icon,logo-light,logo-dark}.svg
 
@@ -43,7 +43,7 @@ def mark():
 def word(colour, x, baseline, size):
     glyphs, names, scale = FONT.getGlyphSet(), FONT.getBestCmap(), size / FONT["head"].unitsPerEm
     out = []
-    for letter in "Letterpin":
+    for letter in "AnyText":
         # The i is the pin: a needle under a red head.
         name = names[ord("ı")] if letter == "i" else names[ord(letter)]
         if letter == "i":
@@ -68,7 +68,7 @@ def main():
     for name, colour in (("light", INK), ("dark", PAPER)):
         letters, end = word(colour, 78, 45.5, 46)
         (OUT / f"logo-{name}.svg").write_text(
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {end + 2:.0f} 64" role="img" aria-label="Letterpin">{DEFS}{mark()}{letters}</svg>\n', "utf8")
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {end + 2:.0f} 64" role="img" aria-label="AnyText">{DEFS}{mark()}{letters}</svg>\n', "utf8")
 
 
 if __name__ == "__main__":

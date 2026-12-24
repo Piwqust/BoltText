@@ -161,7 +161,7 @@ impl Browser {
     }
 }
 
-/// The browser of the person. Letterpin itself may be what opens `.html` files, so it is asked who opens addresses.
+/// The browser of the person. AnyText itself may be what opens `.html` files, so it is asked who opens addresses.
 pub fn browser() -> Option<Browser> {
     super::web_browser().or_else(|| Some(Browser(vec![chromium()?.to_string_lossy().into_owned(), "%u".into()])))
 }
@@ -201,7 +201,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn there_is_a_browser() {
-        // Every Windows Letterpin runs on has one.
+        // Every Windows AnyText runs on has one.
         assert!(browser().is_some() && chromium().is_some());
     }
 

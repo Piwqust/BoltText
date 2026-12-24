@@ -1,6 +1,6 @@
 //! A bubble at a footnote that was clicked: the beginning of the note, and the way to it.
 
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Doc, InlineKind, LineKind},

@@ -15,7 +15,7 @@ use gpui_kit::{
     },
     ease_out_quint, uniform_list,
 };
-use letterpin_core::folder;
+use anytext_core::folder;
 
 use self::{found::Finding, tree::Tree};
 use super::*;

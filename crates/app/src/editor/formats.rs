@@ -5,7 +5,7 @@
 use std::{cell::RefCell, ops::Range};
 
 use gpui_kit::Context;
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{self, Alert, BlockKind, Doc, Inline, InlineKind, LineKind, ListKind, Row},

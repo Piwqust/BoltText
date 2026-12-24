@@ -12,13 +12,13 @@ const TEXTS: &[Words] = &[
     ["You can restore it from the Recycle Bin.", "You can restore it from the Trash.", "You can restore it from the trash."],
     ["Start with Windows", "Get ready at login", "Get ready at login"],
     ["Запускать вместе с Windows", "Готовиться при входе в систему", "Готовиться при входе в систему"],
-    ["Windows manages this list.", "Makes Letterpin the app for Markdown, plain text, logs, JSON and YAML.",
-     "Makes Letterpin the app for all kinds of text it knows."],
+    ["Windows manages this list.", "Makes AnyText the app for Markdown, plain text, logs, JSON and YAML.",
+     "Makes AnyText the app for all kinds of text it knows."],
     ["Этим списком управляет Windows.",
-     "Letterpin станет программой для Markdown, простого текста, логов, JSON и YAML.",
-     "Letterpin станет программой для всех видов текста, которые знает."],
-    ["Open the list…", "Open with Letterpin", "Open with Letterpin"],
-    ["Открыть список…", "Открывать в Letterpin", "Открывать в Letterpin"],
+     "AnyText станет программой для Markdown, простого текста, логов, JSON и YAML.",
+     "AnyText станет программой для всех видов текста, которые знает."],
+    ["Open the list…", "Open with AnyText", "Open with AnyText"],
+    ["Открыть список…", "Открывать в AnyText", "Открывать в AnyText"],
     ["None chosen: the same as in the system.", "None chosen: the same as in the system.",
      "None chosen: the language of the system, and English."],
     ["Если не выбраны — как в системе.", "Если не выбраны — как в системе.", "Если не выбраны — язык системы и английский."],
@@ -54,8 +54,8 @@ fn for_mac(text: &str) -> String {
         ("in Explorer", "in the Finder"),
         ("в Проводнике", "в Finder"),
         ("the recycle bin", "the Trash"),
-        ("**File → Quit**", "**Letterpin → Quit Letterpin**"),
-        ("**Файл → Выход**", "**Letterpin → Завершить Letterpin**"),
+        ("**File → Quit**", "**AnyText → Quit AnyText**"),
+        ("**Файл → Выход**", "**AnyText → Завершить AnyText**"),
         ("`Ctrl`", "`⌘`"),
     ];
     let text = words.iter().fold(text.to_string(), |text, (theirs, ours)| text.replace(theirs, ours));
@@ -126,8 +126,8 @@ mod tests {
     fn the_guide_of_a_mac_names_its_keys() {
         assert_eq!(for_mac("Press `Ctrl+Shift+P` or `F1`, `Ctrl+Tab`, `Ctrl`."), "Press `⇧⌘P` or `F1`, `⌃Tab`, `⌘`.");
         for text in [
-            include_str!("../../assets/guide/letterpin.en.md"),
-            include_str!("../../assets/guide/letterpin.ru.md"),
+            include_str!("../../assets/guide/anytext.en.md"),
+            include_str!("../../assets/guide/anytext.ru.md"),
         ] {
             let ours = for_mac(text);
             for word in ["Ctrl", "Explorer", "Проводник", "F10", "recycle"] {

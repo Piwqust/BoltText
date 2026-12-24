@@ -8,7 +8,7 @@ use gpui_kit::{
     },
     uniform_list,
 };
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{BlockKind, LineKind, Part},

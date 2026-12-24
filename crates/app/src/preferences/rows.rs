@@ -41,7 +41,7 @@ pub enum Control {
     File,
     /// Getting ready when the person signs in. Windows keeps this, not the settings.
     SignIn,
-    /// Which files open in Letterpin. Windows keeps this too.
+    /// Which files open in AnyText. Windows keeps this too.
     Defaults,
 }
 
@@ -156,7 +156,7 @@ const SAVING: Words = ("Saving", "Сохранение");
 const NEW: Words = ("New files", "Новые файлы");
 const CHARSET: Words = ("Encoding", "Кодировка");
 const SEARCH: Words = ("Search in folder", "Поиск в папке");
-const WRITING: Words = ("How Letterpin writes", "Как пишет Letterpin");
+const WRITING: Words = ("How AnyText writes", "Как пишет AnyText");
 const MARKS: Words = ("Beyond plain Markdown", "Дополнения к Markdown");
 const PICTURES: Words = ("Images", "Картинки");
 const EXPORT: Words = ("Export", "Экспорт");
@@ -202,7 +202,7 @@ pub static ROWS: &[Row] = &[
         Page::General,
         START,
         ("Keep running after closing", "Не выгружать после закрытия"),
-        ("Letterpin stays in memory so the next file opens instantly.", "Letterpin остаётся в памяти, и следующий файл открывается сразу."),
+        ("AnyText stays in memory so the next file opens instantly.", "AnyText остаётся в памяти, и следующий файл открывается сразу."),
         switch!(stay_ready),
     ),
     row(
@@ -452,7 +452,7 @@ pub static ROWS: &[Row] = &[
         Page::Files,
         SAVING,
         ("Save automatically", "Автосохранение"),
-        ("Even when off, nothing is lost: Letterpin keeps drafts.", "Даже без него ничего не пропадёт: есть черновики."),
+        ("Even when off, nothing is lost: AnyText keeps drafts.", "Даже без него ничего не пропадёт: есть черновики."),
         switch!(auto_save),
     ),
     row(
@@ -631,7 +631,7 @@ pub static ROWS: &[Row] = &[
         Page::Pictures,
         EXPORT,
         ("Pandoc", "Pandoc"),
-        ("Writes and reads Word, EPUB, LaTeX and others. Leave empty to detect it.", "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, Letterpin найдёт его сам."),
+        ("Writes and reads Word, EPUB, LaTeX and others. Leave empty to detect it.", "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, AnyText найдёт его сам."),
         Control::Path {
             folder: false,
             hint: ("Detected automatically", "Определяется сам"),

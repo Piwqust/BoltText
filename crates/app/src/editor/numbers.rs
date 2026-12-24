@@ -2,7 +2,7 @@
 //! parsed again yet.
 
 use gpui_kit::Context;
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
 };

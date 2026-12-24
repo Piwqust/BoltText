@@ -1,6 +1,6 @@
 //! Questions, and the field that finds everything.
 
-use letterpin_core::{search::Where, syntax::Language};
+use anytext_core::{search::Where, syntax::Language};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
@@ -191,7 +191,7 @@ impl Workspace {
             // The files of a large folder are gathered while the field is open already.
             let (weak, open) = (palette.downgrade(), self.open_choices(cx));
             cx.spawn(async move |_, cx| {
-                let files = cx.background_spawn(async move { letterpin_core::search::files(&place, 60_000) }).await;
+                let files = cx.background_spawn(async move { anytext_core::search::files(&place, 60_000) }).await;
                 let _ = weak.update(cx, |palette, cx| {
                     let mut all = open;
                     let seen: std::collections::HashSet<PathBuf> = all
@@ -359,7 +359,7 @@ impl Workspace {
         let choices = all.map(|name| Choice {
             current: name == now,
             detail: if ours.contains(&name.as_str()) {
-                t("comes with Letterpin", "идёт вместе с Letterpin").into()
+                t("comes with AnyText", "идёт вместе с AnyText").into()
             } else {
                 SharedString::default()
             },

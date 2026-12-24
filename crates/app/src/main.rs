@@ -1,4 +1,4 @@
-//! Letterpin: an editor for Markdown and every other text file, drawn on the graphics card.
+//! AnyText: an editor for Markdown and every other text file, drawn on the graphics card.
 //!
 //! - `editor`: one text with its caret, and how it is laid out and drawn
 //! - `workspace`: the window around it
@@ -8,14 +8,14 @@
 //! - `drive`: checks in a window nobody sees
 //!
 //! ```text
-//! letterpin [files or a folder]
+//! anytext [files or a folder]
 //!   --data <folder>    settings and session live there instead of the usual place
 //!   --offscreen        the window is parked outside the screen (for checks)
 //!   --do <script>      steps for such a window, see `drive`
 //!   --line <number>    of the file before it
 //!   -n, --new-window   the files go into a window of their own
 //!   --ready            starts without a window, so that the next file opens at once
-//!   --quit             ends the Letterpin that is running
+//!   --quit             ends the AnyText that is running
 //! ```
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -55,13 +55,13 @@ use crate::{
 };
 
 const HELP: &str = "\
-Letterpin opens any text file, and Markdown the way it will look.
+AnyText opens any text file, and Markdown the way it will look.
 
-  letterpin [files and folders]     open them, in the window that is there already
-  letterpin -n [files]              the same in a new window
-  letterpin --data <folder>         keep settings, session and drafts there
-  letterpin --quit                  end the program that waits for the next file
-  letterpin --version";
+  anytext [files and folders]     open them, in the window that is there already
+  anytext -n [files]              the same in a new window
+  anytext --data <folder>         keep settings, session and drafts there
+  anytext --quit                  end the program that waits for the next file
+  anytext --version";
 
 fn main() {
     tick("main");
@@ -77,7 +77,7 @@ fn main() {
             Some("--offscreen") => offscreen = true,
             Some("--version" | "-V") => {
                 win::attach_console();
-                return println!("Letterpin {}", env!("CARGO_PKG_VERSION"));
+                return println!("AnyText {}", env!("CARGO_PKG_VERSION"));
             }
             Some("--help" | "-h") => {
                 win::attach_console();
@@ -112,7 +112,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let from_finder = tell.clone();
     win::listen(&pipe, move |text| drop(tell.try_send(text)));
-    std::thread::spawn(letterpin_core::syntax::warm_up);
+    std::thread::spawn(anytext_core::syntax::warm_up);
 
     let app = gpui_kit::application();
     #[cfg(target_os = "macos")]
@@ -149,7 +149,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         {
             menu_bar::install(cx);
-            // The files somebody has opened with Letterpin come by themselves, before this and not as words.
+            // The files somebody has opened with AnyText come by themselves, before this and not as words.
             while let Ok(text) = hear.try_recv() {
                 order.files.extend(Order::read(text.lines().map(String::from)).files);
                 order.ready = false;
@@ -187,7 +187,7 @@ fn main() {
 
 /// Tells how long the way to here took, if somebody wants to know.
 fn tick(what: &str) {
-    if std::env::var_os("LETTERPIN_TIMES").is_some() {
+    if std::env::var_os("ANYTEXT_TIMES").is_some() {
         let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         println!("{:7.1} ms  {what}  [{}]", win::age(), clock.as_millis());
     }

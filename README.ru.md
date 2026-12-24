@@ -1,15 +1,15 @@
 <div align="center">
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="400" alt="Letterpin"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="400" alt="AnyText"></picture>
 
 **Сразу открывает любой текстовый файл и показывает Markdown готовым.**<br>
 Редактор для Windows, macOS и Linux, написан на Rust.
 
-[Скачать](https://github.com/Piwqust/Letterpin/releases/latest) · [Что нового](CHANGELOG.ru.md) · [In English](README.md)
+[Скачать](https://github.com/Piwqust/AnyText/releases/latest) · [Что нового](CHANGELOG.ru.md) · [In English](README.md)
 
 </div>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="Окно Letterpin: текст Markdown в готовом виде, рядом оглавление."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="Окно AnyText: текст Markdown в готовом виде, рядом оглавление."></picture>
 
 ## Видна страница, а не разметка
 
@@ -35,13 +35,13 @@ Markdown правится сразу в готовом виде, как в [Mark
 | JSON 124 МБ в одну строку | 0,18 с | 1,5 мс |
 | Markdown 1 МБ с формулами и схемами | до 0,05 с | 1,5 мс |
 
-<sub>Letterpin 0.2, Windows 11, Core i9-14900K. Как измеряется и почему быстро: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (на английском).</sub>
+<sub>AnyText 0.2, Windows 11, Core i9-14900K. Как измеряется и почему быстро: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (на английском).</sub>
 
 После закрытия окна программа остаётся в памяти и занимает 1,6 МБ. Поэтому следующий файл появляется на экране быстрее, чем за десятую долю секунды. Ожидание можно отключить.
 
 ## Ничего не теряется
 
-Окно можно закрыть в любой момент: сохранять не обязательно, вопросов не будет. При следующем запуске вернутся вкладки, несохранённые правки и место, где вы остановились. Если открытый файл изменит другая программа, Letterpin спросит, чью версию оставить.
+Окно можно закрыть в любой момент: сохранять не обязательно, вопросов не будет. При следующем запуске вернутся вкладки, несохранённые правки и место, где вы остановились. Если открытый файл изменит другая программа, AnyText спросит, чью версию оставить.
 
 ## Ничего лишнего
 
@@ -55,13 +55,13 @@ Markdown правится сразу в готовом виде, как в [Mark
 
 | Система | |
 | --- | --- |
-| **Windows** 10 (1809) и новее | [`letterpin-setup.exe`](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-setup.exe) или [архив](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-windows-x64.zip), который не нужно устанавливать |
-| **macOS** 11 и новее, Apple Silicon и Intel | [`letterpin-macos-universal.dmg`](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-macos-universal.dmg) |
-| **Linux**, x86_64 и arm64, Wayland и X11 | AppImage, `.deb`, `.rpm` или `.tar.gz` на [странице выпуска](https://github.com/Piwqust/Letterpin/releases/latest) |
+| **Windows** 10 (1809) и новее | [`anytext-setup.exe`](https://github.com/Piwqust/AnyText/releases/latest/download/anytext-setup.exe) или [архив](https://github.com/Piwqust/AnyText/releases/latest/download/anytext-windows-x64.zip), который не нужно устанавливать |
+| **macOS** 11 и новее, Apple Silicon и Intel | [`anytext-macos-universal.dmg`](https://github.com/Piwqust/AnyText/releases/latest/download/anytext-macos-universal.dmg) |
+| **Linux**, x86_64 и arm64, Wayland и X11 | AppImage, `.deb`, `.rpm` или `.tar.gz` на [странице выпуска](https://github.com/Piwqust/AnyText/releases/latest) |
 
 Первый запуск, назначение программой для текстовых файлов и возврат: [docs/INSTALL.md](docs/INSTALL.md) (на английском).
 
-Из терминала `letterpin заметки.md` открывает файл в уже открытом окне, а `letterpin app.log --line 120` переходит к строке.
+Из терминала `anytext заметки.md` открывает файл в уже открытом окне, а `anytext app.log --line 120` переходит к строке.
 
 ## Полезные клавиши
 
@@ -79,16 +79,16 @@ Markdown правится сразу в готовом виде, как в [Mark
 ## Чего нет
 
 - Нескольких курсоров.
-- Картинок из интернета: вместо них рамка с адресом. Letterpin не выходит в сеть.
+- Картинок из интернета: вместо них рамка с адресом. AnyText не выходит в сеть.
 - Для экспорта в Word, OpenDocument, EPUB и LaTeX нужен [Pandoc](https://pandoc.org). HTML работает без него, PDF — с любым браузером семейства Chrome.
 - Таблицы, написанные на HTML, видны исходником.
 
 ## Сборка
 
 ```sh
-git clone https://github.com/Piwqust/Letterpin
-cd Letterpin
-cargo run --release -p letterpin
+git clone https://github.com/Piwqust/AnyText
+cd AnyText
+cargo run --release -p anytext
 ```
 
 Что нужно для сборки на каждой системе: [docs/BUILDING.md](docs/BUILDING.md). Как помочь: [CONTRIBUTING.md](CONTRIBUTING.md) (оба на английском).
@@ -97,4 +97,4 @@ cargo run --release -p letterpin
 
 [MarkText](https://github.com/marktext/marktext) — за идею и набор функций; его кода здесь нет. [GPUI](https://www.gpui.rs) из редактора Zed — за окно, которое рисует видеокарта. Остальные перечислены в [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-Letterpin бесплатный, лицензия [MIT](LICENSE).
+AnyText бесплатный, лицензия [MIT](LICENSE).

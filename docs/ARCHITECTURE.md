@@ -1,4 +1,4 @@
-# How Letterpin is put together
+# How AnyText is put together
 
 Four crates. Only one of them knows that there is a window.
 
@@ -19,6 +19,8 @@ Inside `crates/app/src`:
 | `commands` | Every command once, with its name and keys. Menus, the palette and the page of keys are made from this list |
 | `preferences`, `settings` | The settings: `settings.rs` names them, `preferences/rows.rs` shows them. A test fails if one has no row |
 | `theme`, `themes` | The colours, brought to a readable contrast when they are loaded |
+| `platform` | What each system does its own way: one side for Windows, one for macOS, one for Linux |
+| `frame`, `menu_bar` | The buttons of the window; the menu bar of a Mac |
 | `drive` | Checks in a window nobody sees |
 
 The window is drawn by [GPUI](https://www.gpui.rs), the engine of the Zed editor, with controls from GPUI Kit. `vendor/` holds two of
@@ -65,7 +67,7 @@ more time with `SEEDS=60 cargo test random_keys`.
 Pictures and times, without a window on the screen:
 
 ```sh
-letterpin --offscreen --data /tmp/empty --do steps.txt
+anytext --offscreen --data /tmp/empty --do steps.txt
 ```
 
 The steps are listed at the top of [drive.rs](../crates/app/src/drive.rs). `frames 200 60` in such a script scrolls two hundred times and

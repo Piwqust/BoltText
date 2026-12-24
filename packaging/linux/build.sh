@@ -1,5 +1,5 @@
 #!/bin/bash
-# Letterpin for Linux as people get it: an AppImage, an archive with install.sh, a .deb and an .rpm, in dist/linux.
+# AnyText for Linux as people get it: an AppImage, an archive with install.sh, a .deb and an .rpm, in dist/linux.
 #
 #   packaging/linux/build.sh                       # for this computer's processor (x86-64 or 64-bit ARM)
 #   packaging/linux/build.sh --local               # quicker to build, larger, for a look (the profile "local")
@@ -34,7 +34,7 @@ wants() { [[ ,$only, == *,$1,* ]]; }
 
 # AlmaLinux 8 has this one.
 glibc=2.28
-id=io.github.piwqust.Letterpin
+id=io.github.piwqust.AnyText
 
 # The AppImage's first part: it mounts the rest and starts it. This one is static and brings its own FUSE, so the
 # computer needs no libfuse2. https://github.com/AppImage/type2-runtime/releases/tag/20251108
@@ -76,12 +76,12 @@ if [ -n "$build" ]; then
     else
         stop "needs podman or docker"
     fi
-    image=letterpin-base:$(sha256sum "$pack/base.Containerfile" | cut -c1-12)
+    image=anytext-base:$(sha256sum "$pack/base.Containerfile" | cut -c1-12)
     if ! "${engine[@]}" image inspect "$image" >/dev/null 2>&1; then
         say "the old distribution it is compiled in"
         "${engine[@]}" build -q -t "$image" -f "$pack/base.Containerfile" "$pack"
     fi
-    say "Letterpin $version for $arch, $profile"
+    say "AnyText $version for $arch, $profile"
     registry=${CARGO_HOME:-$HOME/.cargo}/registry
     mkdir -p "$registry"
     "${engine[@]}" run "${options[@]}" --user "$(id -u):$(id -g)" \
@@ -95,10 +95,10 @@ trap 'rm -rf "$work"' EXIT
 made() { say "$1  $(du -h --apparent-size "$1" | cut -f1)"; }
 
 # ---- what every package holds ----------------------------------------------------------------------------
-[ -x "$stage/letterpin" ] || stop "nothing is compiled yet ($stage)"
+[ -x "$stage/anytext" ] || stop "nothing is compiled yet ($stage)"
 [ -f "$root/THIRD-PARTY-NOTICES.md" ] || stop "THIRD-PARTY-NOTICES.md is missing: tools/third_party.py writes it"
-"$pack/needs.sh" "$glibc" "$stage/letterpin" "$stage"/lib/*
-desktop-file-validate "$pack/letterpin.desktop"
+"$pack/needs.sh" "$glibc" "$stage/anytext" "$stage"/lib/*
+desktop-file-validate "$pack/anytext.desktop"
 day=$(sed -n "s/^## \[${version//./\\.}\] - \([0-9-]*\)$/\1/p" "$root/CHANGELOG.md" | head -1)
 sed "s/@VERSION@/$version/; s/@DATE@/${day:-$(date -u -d "@$stamp" +%F)}/" "$pack/metainfo.xml" > "$work/metainfo.xml"
 appstreamcli validate --no-net "$work/metainfo.xml"
@@ -106,17 +106,17 @@ appstreamcli validate --no-net "$work/metainfo.xml"
 # tree <folder> [libraries]: bin, lib and share, as they stand in /usr.
 tree() {
     local to=$1
-    install -Dm755 "$stage/letterpin" "$to/bin/letterpin"
+    install -Dm755 "$stage/anytext" "$to/bin/anytext"
     if [ -n "${2-}" ]; then
-        install -Dm755 -t "$to/lib/letterpin" "$stage"/lib/*
-        install -Dm644 -t "$to/share/doc/letterpin" "$stage"/licenses/*
+        install -Dm755 -t "$to/lib/anytext" "$stage"/lib/*
+        install -Dm644 -t "$to/share/doc/anytext" "$stage"/licenses/*
     fi
-    install -Dm644 "$pack/letterpin.desktop" "$to/share/applications/letterpin.desktop"
-    install -Dm644 "$pack/letterpin.xml" "$to/share/mime/packages/letterpin.xml"
+    install -Dm644 "$pack/anytext.desktop" "$to/share/applications/anytext.desktop"
+    install -Dm644 "$pack/anytext.xml" "$to/share/mime/packages/anytext.xml"
     install -Dm644 "$work/metainfo.xml" "$to/share/metainfo/$id.metainfo.xml"
     mkdir -p "$to/share/icons"
     cp -r "$stage/icons/hicolor" "$to/share/icons/"
-    install -Dm644 -t "$to/share/doc/letterpin" "$root"/{LICENSE,THIRD-PARTY-NOTICES.md}
+    install -Dm644 -t "$to/share/doc/anytext" "$root"/{LICENSE,THIRD-PARTY-NOTICES.md}
     chmod -R u=rwX,go=rX "$to"
 }
 
@@ -130,14 +130,14 @@ if wants appimage; then
     dir=$work/AppDir
     tree "$dir/usr" with-libraries
     # No script of ours in between: the program itself is what starts.
-    ln -s usr/bin/letterpin "$dir/AppRun"
+    ln -s usr/bin/anytext "$dir/AppRun"
     # The line belongs to the first part of the file, not to the action at its end.
-    sed "s/^StartupWMClass=.*/&\nX-AppImage-Version=$version/" "$pack/letterpin.desktop" > "$dir/letterpin.desktop"
-    cp "$stage/icons/hicolor/256x256/apps/letterpin.png" "$dir/letterpin.png"
-    ln -s letterpin.png "$dir/.DirIcon"
+    sed "s/^StartupWMClass=.*/&\nX-AppImage-Version=$version/" "$pack/anytext.desktop" > "$dir/anytext.desktop"
+    cp "$stage/icons/hicolor/256x256/apps/anytext.png" "$dir/anytext.png"
+    ln -s anytext.png "$dir/.DirIcon"
     # The time comes from SOURCE_DATE_EPOCH.
     mksquashfs "$dir" "$work/image.squashfs" -root-owned -noappend -no-progress -quiet -comp zstd -Xcompression-level 22 -b 1M
-    to=$out/letterpin-linux-$arch.AppImage
+    to=$out/anytext-linux-$arch.AppImage
     cat "$file" "$work/image.squashfs" > "$to.new"
     chmod 755 "$to.new"
     mv "$to.new" "$to"
@@ -146,11 +146,11 @@ fi
 
 # ---- the archive -------------------------------------------------------------------------------------------
 if wants tar; then
-    dir=$work/tar/letterpin-$version
+    dir=$work/tar/anytext-$version
     tree "$dir" with-libraries
     install -m755 "$pack/install.sh" "$dir/install.sh"
-    to=$out/letterpin-linux-$arch.tar.gz
-    tar -C "$work/tar" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "letterpin-$version" | gzip -n9 > "$to"
+    to=$out/anytext-linux-$arch.tar.gz
+    tar -C "$work/tar" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "anytext-$version" | gzip -n9 > "$to"
     made "$to"
 fi
 
@@ -160,26 +160,26 @@ fi
 if wants deb; then
     dir=$work/deb
     tree "$dir/usr"
-    mv "$dir/usr/share/doc/letterpin/LICENSE" "$dir/usr/share/doc/letterpin/copyright"
+    mv "$dir/usr/share/doc/anytext/LICENSE" "$dir/usr/share/doc/anytext/copyright"
     mkdir "$dir/DEBIAN"
     cat > "$dir/DEBIAN/control" <<C
-Package: letterpin
+Package: anytext
 Version: $version
 Architecture: $deb_arch
-Maintainer: Letterpin <noreply@github.com>
+Maintainer: AnyText <noreply@github.com>
 Installed-Size: $(du -sk "$dir/usr" | cut -f1)
 Depends: libc6 (>= $glibc), libgcc-s1 | libgcc1, libxcb1, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0
 Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, libegl1, libwayland-client0, xdg-utils, hicolor-icon-theme, shared-mime-info
 Suggests: hunspell-dictionary, chromium, pandoc
 Section: editors
 Priority: optional
-Homepage: https://github.com/Piwqust/Letterpin
+Homepage: https://github.com/Piwqust/AnyText
 Description: Editor for Markdown and every other text file
  Opens any text file at once, whatever its encoding and size. Markdown is
  edited in its finished look: tables, tasks, formulas and diagrams are drawn
  in place, and the marks appear only where the cursor is.
 C
-    to=$out/letterpin-linux-$arch.deb
+    to=$out/anytext-linux-$arch.deb
     dpkg-deb --root-owner-group -Zxz -z9 -b "$dir" "$to" >/dev/null
     made "$to"
 fi
@@ -187,13 +187,13 @@ fi
 if wants rpm; then
     dir=$work/rpm
     tree "$dir/files/usr"
-    cat > "$work/letterpin.spec" <<C
-Name: letterpin
+    cat > "$work/anytext.spec" <<C
+Name: anytext
 Version: $version
 Release: 1
 Summary: Editor for Markdown and every other text file
 License: MIT
-URL: https://github.com/Piwqust/Letterpin
+URL: https://github.com/Piwqust/AnyText
 Requires: hicolor-icon-theme
 Recommends: vulkan-loader, mesa-vulkan-drivers, xdg-utils, shared-mime-info
 %description
@@ -203,18 +203,18 @@ in place, and the marks appear only where the cursor is.
 %install
 cp -a "$dir/files/." "%{buildroot}/"
 %files
-/usr/bin/letterpin
-/usr/share/applications/letterpin.desktop
-/usr/share/icons/hicolor/*/apps/letterpin.png
+/usr/bin/anytext
+/usr/share/applications/anytext.desktop
+/usr/share/icons/hicolor/*/apps/anytext.png
 /usr/share/metainfo/$id.metainfo.xml
-/usr/share/mime/packages/letterpin.xml
-%doc /usr/share/doc/letterpin
+/usr/share/mime/packages/anytext.xml
+%doc /usr/share/doc/anytext
 C
     rpmbuild -bb --quiet --target "$rpm_arch" --define "_topdir $dir/top" --define "debug_package %{nil}" \
         --define "_build_id_links none" --define "__strip /bin/true" --define "_binary_payload w9.xzdio" \
         --define "_buildhost localhost" --define "use_source_date_epoch_as_buildtime 1" \
-        --define "clamp_mtime_to_source_date_epoch 1" "$work/letterpin.spec"
-    to=$out/letterpin-linux-$arch.rpm
+        --define "clamp_mtime_to_source_date_epoch 1" "$work/anytext.spec"
+    to=$out/anytext-linux-$arch.rpm
     mv "$dir/top/RPMS/$rpm_arch/"*.rpm "$to"
     made "$to"
 fi

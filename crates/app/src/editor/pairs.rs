@@ -1,7 +1,7 @@
 //! Letters that come in pairs: brackets, quotes, the marks of Markdown.
 
 use gpui_kit::Context;
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{InlineKind, LineKind, Part},

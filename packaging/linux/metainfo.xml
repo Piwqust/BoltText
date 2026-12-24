@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- What software centres show. build.sh fills in @VERSION@ and @DATE@. -->
 <component type="desktop-application">
-  <id>io.github.piwqust.Letterpin</id>
+  <id>io.github.piwqust.AnyText</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Letterpin</name>
+  <name>AnyText</name>
   <summary>Opens any text file at once, and shows Markdown the way it will look</summary>
   <summary xml:lang="ru">Сразу открывает любой текстовый файл, а Markdown показывает готовым</summary>
   <description>
@@ -21,20 +21,20 @@
       <li xml:lang="ru">Подсветка 180 языков, 23 темы</li>
     </ul>
   </description>
-  <launchable type="desktop-id">letterpin.desktop</launchable>
-  <icon type="stock">letterpin</icon>
+  <launchable type="desktop-id">anytext.desktop</launchable>
+  <icon type="stock">anytext</icon>
   <developer id="io.github.piwqust">
-    <name>Letterpin</name>
+    <name>AnyText</name>
   </developer>
-  <url type="homepage">https://github.com/Piwqust/Letterpin</url>
-  <url type="bugtracker">https://github.com/Piwqust/Letterpin/issues</url>
-  <url type="vcs-browser">https://github.com/Piwqust/Letterpin</url>
+  <url type="homepage">https://github.com/Piwqust/AnyText</url>
+  <url type="bugtracker">https://github.com/Piwqust/AnyText/issues</url>
+  <url type="vcs-browser">https://github.com/Piwqust/AnyText</url>
   <categories>
     <category>Utility</category>
     <category>TextEditor</category>
   </categories>
   <provides>
-    <binary>letterpin</binary>
+    <binary>anytext</binary>
     <mediatype>text/markdown</mediatype>
     <mediatype>text/plain</mediatype>
   </provides>
@@ -45,7 +45,7 @@
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="@VERSION@" date="@DATE@">
-      <url>https://github.com/Piwqust/Letterpin/releases/tag/v@VERSION@</url>
+      <url>https://github.com/Piwqust/AnyText/releases/tag/v@VERSION@</url>
     </release>
   </releases>
 </component>

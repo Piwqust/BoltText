@@ -1,6 +1,6 @@
 [package]
-name = "letterpin-core"
-description = "Letterpin without its window: files, encodings, the text buffer, syntax colours, Markdown, search"
+name = "anytext-core"
+description = "AnyText without its window: files, encodings, the text buffer, syntax colours, Markdown, search"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,7 +18,7 @@ two-face = { version = "0.4", default-features = false, features = ["syntect-oni
 unicode-segmentation = "1"
 ignore = "0.4"
 emojis = "0.9"
-letterpin-diagrams.workspace = true
+anytext-diagrams.workspace = true
 katex-native = "0.1.1"
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"

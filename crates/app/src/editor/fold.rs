@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui_kit::Context;
-use letterpin_core::{Change, buffer::Lines as _, markdown::Doc};
+use anytext_core::{Change, buffer::Lines as _, markdown::Doc};
 
 use super::{Editor, EditorEvent};
 
@@ -46,7 +46,7 @@ impl Editor {
                 let end = self.end_of(line);
                 let head = self.rope().line_of(self.selection.head);
                 if section.contains(&head) || section.contains(&self.rope().line_of(self.selection.anchor)) {
-                    self.selection = letterpin_core::Selection::caret(end);
+                    self.selection = anytext_core::Selection::caret(end);
                     self.touch_here();
                 }
             }
@@ -78,7 +78,7 @@ impl Editor {
         }
         self.refold();
         if let Some(hidden) = self.folds.around(self.caret_line()).cloned() {
-            self.selection = letterpin_core::Selection::caret(self.end_of(hidden.start - 1));
+            self.selection = anytext_core::Selection::caret(self.end_of(hidden.start - 1));
             self.touch_here();
         }
         self.drawn_at = None;
@@ -183,7 +183,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use letterpin_core::markdown::parse;
+    use anytext_core::markdown::parse;
 
     use super::*;
 

@@ -1,5 +1,5 @@
 [package]
-name = "letterpin-icons"
+name = "anytext-icons"
 description = "Writes the icon as the files that packages want"
 version.workspace = true
 edition.workspace = true

@@ -8,7 +8,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
     },
 };
-use letterpin_core::search::Query;
+use anytext_core::search::Query;
 
 use super::*;
 

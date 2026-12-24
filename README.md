@@ -1,15 +1,15 @@
 <div align="center">
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="400" alt="Letterpin"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="400" alt="AnyText"></picture>
 
 **Opens any text file at once, and shows Markdown the way it will look.**<br>
 A native editor for Windows, macOS and Linux, written in Rust.
 
-[Download](https://github.com/Piwqust/Letterpin/releases/latest) · [What's new](CHANGELOG.md) · [По-русски](README.ru.md)
+[Download](https://github.com/Piwqust/AnyText/releases/latest) · [What's new](CHANGELOG.md) · [По-русски](README.ru.md)
 
 </div>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="The window of Letterpin: a Markdown text in its finished look, with the contents beside it."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="The window of AnyText: a Markdown text in its finished look, with the contents beside it."></picture>
 
 ## You see the page, not the marks
 
@@ -29,7 +29,7 @@ PlantUML, flowchart, sequence and Vega-Lite: they are drawn by the program itsel
 
 ## Any text file
 
-Notes, code, logs, subtitles, settings, a letter from 1996. Letterpin finds out the encoding by itself: UTF-8, UTF-16, the Windows
+Notes, code, logs, subtitles, settings, a letter from 1996. AnyText finds out the encoding by itself: UTF-8, UTF-16, the Windows
 and DOS code pages, KOI8-R, Shift JIS, GB18030 and more. **When you save, everything you did not touch stays as it was**: the
 encoding, the byte order mark, every line break. What turns out not to be text is shown byte by byte.
 
@@ -39,7 +39,7 @@ encoding, the byte order mark, every line break. What turns out not to be text i
 | JSON, 124 MB on a single line | 0.18 s | 1.5 ms |
 | Markdown, 1 MB, with formulas and diagrams | under 0.05 s | 1.5 ms |
 
-<sub>Letterpin 0.2 on Windows 11 with a Core i9-14900K. How it is measured, and why it is fast: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).</sub>
+<sub>AnyText 0.2 on Windows 11 with a Core i9-14900K. How it is measured, and why it is fast: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).</sub>
 
 After its window is closed the program waits in memory with next to nothing, 1.6 MB, so that the next file is on the screen in
 less than a tenth of a second. You can switch that off.
@@ -47,7 +47,7 @@ less than a tenth of a second. You can switch that off.
 ## Nothing gets lost
 
 Close the window whenever you like, without saving and without a question. Next time everything is back: tabs, unsaved changes, the
-place where you stopped. If another program changes a file you are working on, Letterpin asks whose version to keep.
+place where you stopped. If another program changes a file you are working on, AnyText asks whose version to keep.
 
 ## A window without clutter
 
@@ -62,13 +62,13 @@ There are 23 themes, and you choose them beside your own text: point at one and 
 
 | System | |
 | --- | --- |
-| **Windows** 10 (1809) and later | [`letterpin-setup.exe`](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-setup.exe), or the [zip](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-windows-x64.zip) that needs no installing |
-| **macOS** 11 and later, Apple silicon and Intel | [`letterpin-macos-universal.dmg`](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-macos-universal.dmg) |
-| **Linux**, x86_64 and arm64, Wayland and X11 | AppImage, `.deb`, `.rpm` or `.tar.gz` from [the latest release](https://github.com/Piwqust/Letterpin/releases/latest) |
+| **Windows** 10 (1809) and later | [`anytext-setup.exe`](https://github.com/Piwqust/AnyText/releases/latest/download/anytext-setup.exe), or the [zip](https://github.com/Piwqust/AnyText/releases/latest/download/anytext-windows-x64.zip) that needs no installing |
+| **macOS** 11 and later, Apple silicon and Intel | [`anytext-macos-universal.dmg`](https://github.com/Piwqust/AnyText/releases/latest/download/anytext-macos-universal.dmg) |
+| **Linux**, x86_64 and arm64, Wayland and X11 | AppImage, `.deb`, `.rpm` or `.tar.gz` from [the latest release](https://github.com/Piwqust/AnyText/releases/latest) |
 
-The first start on each system, making Letterpin the program for your text files, and going back: [docs/INSTALL.md](docs/INSTALL.md).
+The first start on each system, making AnyText the program for your text files, and going back: [docs/INSTALL.md](docs/INSTALL.md).
 
-From a terminal, `letterpin notes.md` opens a file in the window you have, and `letterpin app.log --line 120` goes to a line.
+From a terminal, `anytext notes.md` opens a file in the window you have, and `anytext app.log --line 120` goes to a line.
 
 ## Keys worth knowing
 
@@ -86,7 +86,7 @@ On a Mac it is `⌘`. Every key can be changed in the settings.
 ## What it does not do
 
 - Several cursors at once.
-- Pictures from the internet: they are shown as a frame with the address. Letterpin never goes online.
+- Pictures from the internet: they are shown as a frame with the address. AnyText never goes online.
 - Word, OpenDocument, EPUB and LaTeX need [Pandoc](https://pandoc.org) for export. HTML works without it, and PDF with any browser of
   the Chrome family.
 - Tables written in HTML are shown as source.
@@ -94,9 +94,9 @@ On a Mac it is `⌘`. Every key can be changed in the settings.
 ## Building it yourself
 
 ```sh
-git clone https://github.com/Piwqust/Letterpin
-cd Letterpin
-cargo run --release -p letterpin
+git clone https://github.com/Piwqust/AnyText
+cd AnyText
+cargo run --release -p anytext
 ```
 
 What each system needs for that is in [docs/BUILDING.md](docs/BUILDING.md). Reports and changes are welcome:
@@ -108,4 +108,4 @@ To [MarkText](https://github.com/marktext/marktext) for the idea and the set of 
 [GPUI](https://www.gpui.rs) from the Zed editor, which draws the window on the graphics card, and to everyone in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-Letterpin is free under the [MIT License](LICENSE).
+AnyText is free under the [MIT License](LICENSE).

@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui_kit::{AppContext as _, Context, ImageFormat};
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     kinds::FileKind,
@@ -201,7 +201,10 @@ fn encoded(address: &str) -> String {
 /// A path as it is written in a text: from the folder of the text on, if it lies there.
 pub(super) fn written(path: &Path, beside: Option<&Path>) -> String {
     let short = beside.and_then(|folder| path.strip_prefix(folder).ok()).unwrap_or(path);
-    encoded(&short.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('#', "%23"))
+    let short = short.to_string_lossy();
+    // Elsewhere a backslash is a letter of the name like any other.
+    let short = if cfg!(windows) { short.replace('\\', "/") } else { short.into_owned() };
+    encoded(&short.replace('%', "%25").replace('#', "%23"))
 }
 
 /// Where pictures go, and whether that is in order.

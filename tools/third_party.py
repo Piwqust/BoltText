@@ -1,4 +1,4 @@
-"""THIRD-PARTY-NOTICES.md: every crate that is compiled into Letterpin on any of its systems (not what only the tests need),
+"""THIRD-PARTY-NOTICES.md: every crate that is compiled into AnyText on any of its systems (not what only the tests need),
 its licence and the texts of the licences, and what the program carries besides crates. The texts are read from the sources
 of the crates in the local Cargo registry: run `cargo fetch` first.
 
@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-SHIPPED = ("letterpin",)
+SHIPPED = ("anytext",)
 COPYRIGHT = re.compile(r"^\s*(copyright\b|\(c\)|©)", re.I)
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([-_.].*)?$", re.I)
 
@@ -84,7 +84,7 @@ def main():
     lic_count = collections.Counter(p.get("license") or "see licence file" for p in crates)
     L = []
     L.append("# Third-party notices\n")
-    L.append("Letterpin itself is under the MIT License (`LICENSE`). The programs built from this repository contain what is "
+    L.append("AnyText itself is under the MIT License (`LICENSE`). The programs built from this repository contain what is "
              "listed below, each under its own licence. `tools/third_party.py` writes this file; run it again when the "
              "dependencies change.\n")
     L.append(BUNDLED)

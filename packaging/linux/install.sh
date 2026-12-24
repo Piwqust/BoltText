@@ -1,11 +1,11 @@
 #!/bin/sh
-# Puts Letterpin from this folder on the computer, or takes it away again.
+# Puts AnyText from this folder on the computer, or takes it away again.
 #
 #   ./install.sh                     for you alone, into ~/.local: no administrator needed
 #   sudo ./install.sh --system       for everybody, into /usr/local
 #   ./install.sh --remove            takes it away (with --system: that one). Settings and drafts stay
 #
-# Run over an older version it replaces that one. Letterpin also runs without being installed: bin/letterpin in this folder.
+# Run over an older version it replaces that one. AnyText also runs without being installed: bin/anytext in this folder.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,10 +20,10 @@ for a; do
         *) echo "install.sh: unknown option $a" >&2; exit 2 ;;
     esac
 done
-[ -f "$here/share/applications/letterpin.desktop" ] || { echo "install.sh belongs into the unpacked folder of Letterpin" >&2; exit 1; }
+[ -f "$here/share/applications/anytext.desktop" ] || { echo "install.sh belongs into the unpacked folder of AnyText" >&2; exit 1; }
 
 # The one that waits in memory for the next file would go on being the old one.
-if [ -x "$prefix/bin/letterpin" ]; then "$prefix/bin/letterpin" --quit >/dev/null 2>&1 || true; fi
+if [ -x "$prefix/bin/anytext" ]; then "$prefix/bin/anytext" --quit >/dev/null 2>&1 || true; fi
 
 # Every file of this archive, and where it goes.
 each() {
@@ -34,7 +34,7 @@ each() {
 }
 put() {
     mkdir -p "$(dirname "$2")"
-    # A new file in place of the old one: a Letterpin that still runs keeps its own.
+    # A new file in place of the old one: a AnyText that still runs keeps its own.
     cp "$1" "$2.new"
     mv -f "$2.new" "$2"
 }
@@ -42,14 +42,14 @@ take() { rm -f "$2"; }
 
 if [ -n "$remove" ]; then
     each take
-    rmdir "$prefix/lib/letterpin" "$share/doc/letterpin" 2>/dev/null || true
-    echo "Letterpin is removed. Your settings and drafts are still in ${XDG_CONFIG_HOME:-$HOME/.config}/letterpin."
+    rmdir "$prefix/lib/anytext" "$share/doc/anytext" 2>/dev/null || true
+    echo "AnyText is removed. Your settings and drafts are still in ${XDG_CONFIG_HOME:-$HOME/.config}/anytext."
 else
     each put
     # A menu does not always look into ~/.local/bin.
-    sed "s|^Exec=letterpin|Exec=\"$prefix/bin/letterpin\"|" "$here/share/applications/letterpin.desktop" \
-        > "$share/applications/letterpin.desktop"
-    echo "Letterpin is installed. It is in the menu of your desktop; in a terminal: $prefix/bin/letterpin"
+    sed "s|^Exec=anytext|Exec=\"$prefix/bin/anytext\"|" "$here/share/applications/anytext.desktop" \
+        > "$share/applications/anytext.desktop"
+    echo "AnyText is installed. It is in the menu of your desktop; in a terminal: $prefix/bin/anytext"
 fi
 
 # The menu, the kinds of files and the icons are looked up in lists that have to be made again.

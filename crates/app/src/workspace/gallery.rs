@@ -14,7 +14,7 @@ use crate::{
     theme::{DISPLAY, Look, MONO, UI},
     ui::icon,
 };
-use letterpin_core::syntax::Token;
+use anytext_core::syntax::Token;
 
 actions!(gallery, [Left, Right, Up, Down, Take, Leave]);
 
@@ -290,7 +290,7 @@ pub fn sheet(title: &'static str, theirs: &Look, settled: bool, cx: &App) -> gpu
                                 .child(word("let", theirs.token(Token::Keyword)))
                                 .child(word("page", theirs.ink))
                                 .child(word("=", theirs.token(Token::Operator)))
-                                .child(word("\"Letterpin\"", theirs.token(Token::String))),
+                                .child(word("\"AnyText\"", theirs.token(Token::String))),
                         )
                         .child(
                             div()

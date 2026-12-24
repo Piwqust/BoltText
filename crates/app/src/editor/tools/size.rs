@@ -1,6 +1,6 @@
 //! How many rows and columns a new table has: a field of cells for the mouse, two numbers for the keys.
 
-use letterpin_core::Selection;
+use anytext_core::Selection;
 
 use super::{
     float::{Along, Float, Side, beside},

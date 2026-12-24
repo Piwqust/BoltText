@@ -1,7 +1,7 @@
 //! The handle to the left of the block under the mouse, and its menu.
 
 use gpui_kit::{MouseButton, MouseDownEvent};
-use letterpin_core::{
+use anytext_core::{
     Selection,
     markdown::{Alert, BlockKind, Doc, LineKind, ListKind},
 };

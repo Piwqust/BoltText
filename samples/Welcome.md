@@ -1,4 +1,4 @@
-# Welcome to Letterpin
+# Welcome to AnyText
 
 This is an ordinary **Markdown** file. The marks show up only where the cursor is: put it into *this word* or into `this code`, and you will see how they are written.
 
@@ -34,7 +34,7 @@ Write the way you would on paper: ~~cross things out~~, add [links](https://gith
 ```rust
 /// Greets everyone in turn.
 fn main() {
-    let names = ["world", "Letterpin", "Rust"];
+    let names = ["world", "AnyText", "Rust"];
     for (n, name) in names.iter().enumerate() {
         println!("{}. Hello, {name}!", n + 1);
     }

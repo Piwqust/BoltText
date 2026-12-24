@@ -1,12 +1,12 @@
-# How to use Letterpin
+# How to use AnyText
 
-Letterpin opens any text: Markdown notes, code, logs, config files. Double-click a file, change it and press `Ctrl+S`.
+AnyText opens any text: Markdown notes, code, logs, config files. Double-click a file, change it and press `Ctrl+S`.
 
 ## Nothing gets lost
 
 You can close the window at any moment. Whatever you have not saved comes back next time, together with the tabs and the place where you stopped.
 
-Letterpin stays in memory after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
+AnyText stays in memory after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
 
 ## Where things are
 

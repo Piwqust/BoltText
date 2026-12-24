@@ -1,4 +1,4 @@
-<!-- The title says what is different for the person who uses Letterpin. -->
+<!-- The title says what is different for the person who uses AnyText. -->
 
 ## What changes
 

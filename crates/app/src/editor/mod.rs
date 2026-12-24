@@ -47,7 +47,7 @@ use gpui_kit::{
     ImgResourceLoader, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource,
     StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
 };
-use letterpin_core::{
+use anytext_core::{
     Buffer, Change, Charset, LineEnding, Selection,
     buffer::{Doing, Lines as _},
     file::{OpenedText, Stamp, is_far},
@@ -1237,7 +1237,7 @@ impl Editor {
                 let code = &doc.codes[code as usize];
                 let body = code.body();
                 let is_formula = code.language == "math" && self.syntax.math;
-                let kind = letterpin_diagrams::Kind::of(&code.language).filter(|_| cx.global::<Settings>().diagrams);
+                let kind = anytext_diagrams::Kind::of(&code.language).filter(|_| cx.global::<Settings>().diagrams);
                 if body.is_empty() || !code.fenced || !code.closed || kind.is_none() && !is_formula {
                     return BlockPart::Written;
                 }
@@ -1358,7 +1358,7 @@ impl Editor {
         if address.contains("://") || address.starts_with("data:") || address.is_empty() {
             return None;
         }
-        let path = PathBuf::from(letterpin_core::html::plain(address.split(['?', '#']).next().unwrap_or(address)));
+        let path = PathBuf::from(anytext_core::html::plain(address.split(['?', '#']).next().unwrap_or(address)));
         if path.is_absolute() {
             return Some(path);
         }

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use letterpin_core::{file, from_html, html};
+use anytext_core::{file, from_html, html};
 
 use super::make::{Temporary, Text};
 use crate::{

@@ -88,7 +88,7 @@ pub fn attach_console() {
 pub fn settings_folder() -> PathBuf {
     let base = std::env::var_os("APPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
     super::former::take_over(&base);
-    base.join("Letterpin")
+    base.join("AnyText")
 }
 
 /// For files that are needed for a moment.
@@ -237,10 +237,10 @@ fn is_on_fixed_disk(path: &Path) -> bool {
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// Whether Letterpin gets ready by itself when the person signs in, so that the first file opens at once too.
+/// Whether AnyText gets ready by itself when the person signs in, so that the first file opens at once too.
 pub fn starts_at_login() -> bool {
     unsafe {
-        let (key, name) = (wide(RUN), wide("Letterpin"));
+        let (key, name) = (wide(RUN), wide("AnyText"));
         let none = ptr::null_mut();
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, none, none.cast(), ptr::null_mut())
             == 0
@@ -248,7 +248,7 @@ pub fn starts_at_login() -> bool {
 }
 
 pub fn start_at_login(on: bool) -> bool {
-    let (key, name) = (wide(RUN), wide("Letterpin"));
+    let (key, name) = (wide(RUN), wide("AnyText"));
     unsafe {
         if !on {
             return RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) == 0;
@@ -267,7 +267,7 @@ pub fn can_be_default() -> bool {
 
 /// True: it is done. False: the person does the rest in a window of Windows.
 pub fn be_default(cx: &mut App) -> bool {
-    cx.open_url("ms-settings:defaultapps?registeredAppUser=Letterpin");
+    cx.open_url("ms-settings:defaultapps?registeredAppUser=AnyText");
     false
 }
 
@@ -380,20 +380,20 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
     }
 }
 
-// One window for all files. The first Letterpin listens on a pipe; those started later tell it what to open and
+// One window for all files. The first AnyText listens on a pipe; those started later tell it what to open and
 // leave.
 
-/// Everybody at this computer has a Letterpin of his own, and so has every folder of settings.
+/// Everybody at this computer has a AnyText of his own, and so has every folder of settings.
 pub fn pipe_name(folder: Option<&Path>) -> String {
     use std::hash::{Hash as _, Hasher as _};
     let user: String = std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).collect();
-    let Some(folder) = folder else { return format!(r"\\.\pipe\letterpin-{user}") };
+    let Some(folder) = folder else { return format!(r"\\.\pipe\anytext-{user}") };
     let mut hash = std::hash::DefaultHasher::new();
     folder.to_string_lossy().to_lowercase().hash(&mut hash);
-    format!(r"\\.\pipe\letterpin-{user}-{:x}", hash.finish())
+    format!(r"\\.\pipe\anytext-{user}-{:x}", hash.finish())
 }
 
-/// Tells the Letterpin that is running what to do. False: there is none.
+/// Tells the AnyText that is running what to do. False: there is none.
 pub fn hand_over(pipe: &str, text: &str) -> bool {
     let name = wide(pipe);
     unsafe {
@@ -462,8 +462,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_second_letterpin_hands_its_files_to_the_first() {
-        let pipe = format!(r"\\.\pipe\letterpin-test-{}", std::process::id());
+    fn a_second_anytext_hands_its_files_to_the_first() {
+        let pipe = format!(r"\\.\pipe\anytext-test-{}", std::process::id());
         let files = "C:\\тексты\\письмо маме.txt\nb.md";
         assert!(!hand_over(&pipe, files), "nobody is there yet");
         let (tell, hear) = mpsc::channel();

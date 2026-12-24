@@ -44,7 +44,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use letterpin_core::{
+use anytext_core::{
     Charset, LineEnding, file,
     file::{Opened, SaveError, Stamp},
     html,
@@ -73,7 +73,7 @@ use crate::{
 };
 
 actions!(
-    letterpin,
+    anytext,
     [
         New,
         NewWindow,
@@ -191,7 +191,7 @@ pub struct Tab {
     draft: Option<(String, u64)>,
     /// Only looked at: the next file chosen in the panel takes its place.
     preview: bool,
-    /// Our own words about Letterpin: nothing to keep.
+    /// Our own words about AnyText: nothing to keep.
     guide: Option<&'static str>,
     strip: Option<Strip>,
     /// Saves by itself after a while.
@@ -712,7 +712,7 @@ impl Render for Workspace {
         let contents = contents.then(|| self.contents_column(cx).into_any_element());
         let (left, right) = if settings.toc_right { (None, contents) } else { (contents, None) };
         let root = div()
-            .id("letterpin")
+            .id("anytext")
             .size_full()
             .relative()
             .overflow_hidden()
@@ -720,7 +720,7 @@ impl Render for Workspace {
             .bg(look.paper)
             .text_color(look.ink)
             .track_focus(&self.focus)
-            .key_context("Letterpin");
+            .key_context("AnyText");
         let page = self.page(cx);
         let sheet = div()
             .relative()

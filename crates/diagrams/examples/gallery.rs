@@ -1,9 +1,9 @@
 //! Draws every source in `examples/gallery` on a light and on a dark page and writes PNGs, to be looked at:
-//! `cargo run -p letterpin-diagrams --example gallery -- <folder> [part of a name] [another folder of sources]`.
+//! `cargo run -p anytext-diagrams --example gallery -- <folder> [part of a name] [another folder of sources]`.
 
 use std::{fs, path::Path, sync::Arc, time::Instant};
 
-use letterpin_diagrams::{Kind, Style, draw};
+use anytext_diagrams::{Kind, Style, draw};
 use resvg::{tiny_skia, usvg};
 
 fn main() {

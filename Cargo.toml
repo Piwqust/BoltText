@@ -11,15 +11,15 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-letterpin-core = { path = "crates/core" }
-letterpin-diagrams = { path = "crates/diagrams" }
-letterpin-spell = { path = "crates/spell" }
+anytext-core = { path = "crates/core" }
+anytext-diagrams = { path = "crates/diagrams" }
+anytext-spell = { path = "crates/spell" }
 ropey = { version = "=2.0.0-beta.1", default-features = false, features = ["simd", "metric_lines_lf", "metric_chars", "metric_utf16"] }
 
 [patch.crates-io]
 # A window on which nothing moves lets the computer rest. Made for BoltTorrent, see its Cargo.toml.
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
-# Letterpin: the first frames are drawn without waiting for the graphics driver, see its Cargo.toml.
+# AnyText: the first frames are drawn without waiting for the graphics driver, see its Cargo.toml.
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [profile.dev]

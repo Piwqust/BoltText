@@ -1,7 +1,7 @@
 //! Lists that open under what is being typed: blocks after `/`, emoji after `:`, languages after ```.
 
 use gpui_kit::ScrollHandle;
-use letterpin_core::{
+use anytext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     emoji,
@@ -224,7 +224,7 @@ impl Editor {
                 let free = !written[..colon].ends_with(|c: char| c.is_alphanumeric() || matches!(c, ':' | '/'));
                 let from = start + prefix + colon;
                 let literal = doc.inlines(number).iter().any(|i| {
-                    use letterpin_core::markdown::InlineKind::{Code, Math, Url};
+                    use anytext_core::markdown::InlineKind::{Code, Math, Url};
                     matches!(i.kind, Code | Math | Url(_)) && i.full.start < at && at <= i.full.end
                 });
                 (good && free && !literal).then(|| (What::Emoji, from, name.to_lowercase()))

@@ -1,6 +1,6 @@
-/* What macOS says about Letterpin when it asks the person, in Russian. */
-"NSDocumentsFolderUsageDescription" = "Letterpin открывает и сохраняет здесь ваши тексты.";
-"NSDesktopFolderUsageDescription" = "Letterpin открывает и сохраняет здесь ваши тексты.";
-"NSDownloadsFolderUsageDescription" = "Letterpin открывает и сохраняет здесь ваши тексты.";
-"NSRemovableVolumesUsageDescription" = "Letterpin открывает и сохраняет ваши тексты на этом диске.";
-"NSNetworkVolumesUsageDescription" = "Letterpin открывает и сохраняет ваши тексты на этом диске.";
+/* What macOS says about AnyText when it asks the person, in Russian. */
+"NSDocumentsFolderUsageDescription" = "AnyText открывает и сохраняет здесь ваши тексты.";
+"NSDesktopFolderUsageDescription" = "AnyText открывает и сохраняет здесь ваши тексты.";
+"NSDownloadsFolderUsageDescription" = "AnyText открывает и сохраняет здесь ваши тексты.";
+"NSRemovableVolumesUsageDescription" = "AnyText открывает и сохраняет ваши тексты на этом диске.";
+"NSNetworkVolumesUsageDescription" = "AnyText открывает и сохраняет ваши тексты на этом диске.";

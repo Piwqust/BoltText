@@ -1,6 +1,6 @@
 ---
 title: Everything at once
-author: Letterpin
+author: AnyText
 tags: [example, markup]
 ---
 
@@ -11,7 +11,7 @@ tags: [example, markup]
 <h1 align="center">Everything at once</h1>
 
 <p align="center">
-  All that Letterpin can show, on a single page.<br>
+  All that AnyText can show, on a single page.<br>
   <img src="pictures/badge-status.svg" alt="status: third draft"> <img src="pictures/badge-reading.svg" alt="reading: 4 minutes">
 </p>
 

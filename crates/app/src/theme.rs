@@ -8,7 +8,7 @@ use gpui_kit::{
     component::{Theme, ThemeMode},
     point, px, rems, rgb,
 };
-use letterpin_core::syntax::Token;
+use anytext_core::syntax::Token;
 
 use crate::{
     settings::{Appearance, Settings},
@@ -284,7 +284,7 @@ pub fn apply(cx: &mut App) {
     let zoom = settings.interface_zoom;
     // Windows has a switch of its own for this, which counts too.
     let motion = if settings.animations { ReduceMotionPreference::System } else { ReduceMotionPreference::Reduce };
-    letterpin_diagrams::speak_russian(crate::i18n::is_russian());
+    anytext_diagrams::speak_russian(crate::i18n::is_russian());
     let l = Look::new(source, look(cx).version + 1);
     cx.set_global(l.clone());
     set_reduce_motion_preference(motion, cx);

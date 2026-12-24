@@ -1,19 +1,21 @@
 # Changelog
 
-What changed for the people who use Letterpin. The same in Russian: [CHANGELOG.ru.md](CHANGELOG.ru.md).
+What changed for the people who use AnyText. The same in Russian: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the numbers follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
 ### Changed
 
-- The program is called **Letterpin**. It was Folio before, a name a dozen Markdown editors have already.
+- The program is called **AnyText**. It was Folio before, a name a dozen Markdown editors have already.
 - A new installation begins with the themes Paper and Ink. All 23 were gone through so that every text can be read on every
   ground.
 
 ### Added
 
-- `letterpin --version` and `letterpin --help`.
+- `anytext --version` and `anytext --help`.
+- Versions for macOS and Linux, and an installer for Windows. Settings, tabs and drafts of Folio are taken over once.
+- What you typed is kept when the computer is shut down or you sign out.
 - A diagram can be saved as SVG or PNG from the viewer, an image copied or saved as a copy.
 - Bytes can be selected and copied in files that are not text.
 
@@ -22,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 - A file with bytes that are no letters kept a replacement sign for each of them once it was saved. Now they are written back as
   they were.
 - If Windows broke off while it put the new file in the place of the old one, the only whole copy could be deleted.
+- On a drive without a recycle bin AnyText asks before it deletes a file for good.
 - Files that another program holds open, files with several names, and very long names can be saved.
 - Export left out the text between two `---` lines.
 - Finding in a folder could end the program at certain spaces, or take all memory at a line with millions of places.

@@ -8,7 +8,7 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollEvent, ShapedLine, Style, TextAlign,
     UnderlineStyle, Window, fill, point, px, relative, size,
 };
-use letterpin_core::{buffer::Lines as _, markdown::LineKind};
+use anytext_core::{buffer::Lines as _, markdown::LineKind};
 
 use super::{
     CaretMove, Editor, Frame, Maths, Placed, Setting, Ways,

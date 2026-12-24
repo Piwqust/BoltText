@@ -654,8 +654,8 @@ impl<'a> Writer<'a, '_> {
         }
         if marks.diagrams
             && purpose == Purpose::Page
-            && let Some(kind) = letterpin_diagrams::Kind::of(&word)
-            && let Ok(drawing) = letterpin_diagrams::draw(kind, &text, &diagram_style())
+            && let Some(kind) = anytext_diagrams::Kind::of(&word)
+            && let Ok(drawing) = anytext_diagrams::draw(kind, &text, &diagram_style())
         {
             return self.raw(format!("<figure class=\"diagram\">{}</figure>\n", drawing.svg));
         }
@@ -779,8 +779,8 @@ fn back_name(note: usize, time: usize) -> String {
 }
 
 /// Diagrams are always drawn dark on light: they lie on a sheet of their own.
-fn diagram_style() -> letterpin_diagrams::Style {
-    letterpin_diagrams::Style {
+fn diagram_style() -> anytext_diagrams::Style {
+    anytext_diagrams::Style {
         dark: false,
         paper: [0xFF, 0xFF, 0xFF],
         panel: [0xF4, 0xF6, 0xF8],
@@ -933,7 +933,9 @@ pub fn file_address(path: &Path) -> String {
             other => clean.push(other),
         }
     }
-    let text = clean.to_string_lossy().replace('\\', "/");
+    let text = clean.to_string_lossy();
+    // Elsewhere a backslash is a letter of the name like any other.
+    let text = if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() };
     let (mut out, text) = match text.strip_prefix("//") {
         Some(share) => (String::from("file://"), share.to_string()),
         None => (String::from("file:///"), text.trim_start_matches('/').to_string()),
