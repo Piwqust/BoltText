@@ -13,7 +13,7 @@ pub fn warm_up() {
     LazyLock::force(&SET);
 }
 
-/// A language Folio knows the colours of.
+/// A language Letterpin knows the colours of.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Language(usize);
 

@@ -7,12 +7,12 @@ use std::{
     process::Command,
 };
 
-use folio_core::{
+use gpui_kit::{AppContext as _, Context, ImageFormat};
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     kinds::FileKind,
 };
-use gpui_kit::{AppContext as _, Context, ImageFormat};
 
 use super::{Editor, EditorEvent};
 use crate::{

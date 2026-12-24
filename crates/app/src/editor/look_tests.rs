@@ -2,8 +2,8 @@
 
 use std::{path::Path, sync::Arc};
 
-use folio_core::{Selection, buffer::Lines as _};
 use gpui_kit::{AppContext as _, Context, TestAppContext, Window, point, px};
+use letterpin_core::{Selection, buffer::Lines as _};
 
 use super::{Editor, drawn::Sketch, hover::Press, layout::Thing};
 use crate::{

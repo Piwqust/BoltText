@@ -6,8 +6,8 @@
 
 use std::{ops::Range, rc::Rc, sync::Arc};
 
-use folio_core::markdown::{Line, LineKind, Page};
 use gpui_kit::RenderImage;
+use letterpin_core::markdown::{Line, LineKind, Page};
 
 use super::{
     layout::{Along, Drawing, Env, Face, Flow, LineLayout, Mark, Object, Rect, Rows, Style, Thing},

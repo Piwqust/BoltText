@@ -1,12 +1,12 @@
 //! Tab after `div#menu.wide` in HTML writes the whole element.
 
-use folio_core::{
+use gpui_kit::Context;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{LineKind, Part},
     syntax::Language,
 };
-use gpui_kit::Context;
 
 use super::Editor;
 

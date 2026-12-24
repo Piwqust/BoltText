@@ -3,12 +3,12 @@
 
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
-use folio_core::file::Bytes;
 use gpui_kit::{
     Bounds, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Render, ScrollEvent, SharedString, Styled as _, Window,
     canvas, div, px,
 };
+use letterpin_core::file::Bytes;
 
 use crate::{
     settings::Settings,

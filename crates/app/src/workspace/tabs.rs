@@ -111,7 +111,8 @@ impl Workspace {
     }
 
     pub(super) fn set_title(&self, window: &mut Window, cx: &App) {
-        let title = self.active_tab().map_or_else(|| "Folio".into(), |tab| format!("{} — Folio", tab.title(cx)));
+        let title =
+            self.active_tab().map_or_else(|| "Letterpin".into(), |tab| format!("{} — Letterpin", tab.title(cx)));
         window.set_window_title(&title);
     }
 

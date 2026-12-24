@@ -7,13 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use folio_core::{
-    buffer::Lines as _,
-    markdown::{Align, InlineKind, LineKind},
-};
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, PathBuilder, Pixels, Point, TransformationMatrix, Window,
     assets::IconName, fill, point, px, size,
+};
+use letterpin_core::{
+    buffer::Lines as _,
+    markdown::{Align, InlineKind, LineKind},
 };
 
 use super::{

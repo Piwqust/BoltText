@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 
-use folio_core::syntax::Token;
 use gpui_kit::{
     App, BoxShadow, Global, Hsla, Rems, Rgba, WindowAppearance,
     base::{ReduceMotionPreference, set_reduce_motion_preference},
     component::{Theme, ThemeMode},
     point, px, rems, rgb,
 };
+use letterpin_core::syntax::Token;
 
 use crate::{
     settings::{Appearance, Settings},

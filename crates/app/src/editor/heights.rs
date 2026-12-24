@@ -2,7 +2,7 @@
 //!
 //! A line gets its true height once it has been on the screen; until then it is guessed.
 
-use folio_core::Change;
+use letterpin_core::Change;
 
 const CHUNK: usize = 256;
 

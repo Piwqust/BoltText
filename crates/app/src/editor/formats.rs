@@ -4,12 +4,12 @@
 
 use std::{cell::RefCell, ops::Range};
 
-use folio_core::{
+use gpui_kit::Context;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{self, Alert, BlockKind, Doc, Inline, InlineKind, LineKind, ListKind, Row},
 };
-use gpui_kit::Context;
 
 use super::{Editor, blocks::Edits};
 

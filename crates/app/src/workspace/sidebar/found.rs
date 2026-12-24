@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, ops::Range};
 
-use folio_core::search::{FileHits, Query, Where, in_folders};
+use letterpin_core::search::{FileHits, Query, Where, in_folders};
 
 use super::*;
 

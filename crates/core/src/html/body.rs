@@ -555,8 +555,8 @@ impl<'a> Writer<'a, '_> {
         }
         if marks.diagrams
             && purpose == Purpose::Page
-            && let Some(kind) = folio_diagrams::Kind::of(&word)
-            && let Ok(drawing) = folio_diagrams::draw(kind, &text, &diagram_style())
+            && let Some(kind) = letterpin_diagrams::Kind::of(&word)
+            && let Ok(drawing) = letterpin_diagrams::draw(kind, &text, &diagram_style())
         {
             return self.raw(format!("<figure class=\"diagram\">{}</figure>\n", drawing.svg));
         }
@@ -681,8 +681,8 @@ fn back_name(note: usize, time: usize) -> String {
 }
 
 /// Diagrams are always drawn dark on light: they lie on a sheet of their own.
-fn diagram_style() -> folio_diagrams::Style {
-    folio_diagrams::Style {
+fn diagram_style() -> letterpin_diagrams::Style {
+    letterpin_diagrams::Style {
         dark: false,
         paper: [0xFF, 0xFF, 0xFF],
         panel: [0xF4, 0xF6, 0xF8],

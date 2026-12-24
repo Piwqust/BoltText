@@ -2,12 +2,12 @@
 
 use std::cell::RefCell;
 
-use folio_core::{
+use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, InteractiveElement as _, Window};
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Alert, LineKind, ListKind, Part, Row},
 };
-use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, InteractiveElement as _, Window};
 
 use super::{
     Bring, Editor,

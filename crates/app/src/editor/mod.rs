@@ -42,7 +42,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use folio_core::{
+use gpui_kit::{
+    App, AppContext as _, Bounds, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    ImgResourceLoader, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
+};
+use letterpin_core::{
     Buffer, Change, Charset, LineEnding, Selection,
     buffer::{Doing, Lines as _},
     file::{OpenedText, Stamp},
@@ -50,11 +55,6 @@ use folio_core::{
     search::{MOST_FOUND, Query},
     stats::Stats,
     syntax::{self, Highlighter, Language, LineSpans},
-};
-use gpui_kit::{
-    App, AppContext as _, Bounds, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
-    ImgResourceLoader, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
 };
 use ropey::Rope;
 
@@ -1085,7 +1085,7 @@ impl Editor {
                 let code = &doc.codes[code as usize];
                 let body = code.body();
                 let is_formula = code.language == "math" && self.syntax.math;
-                let kind = folio_diagrams::Kind::of(&code.language).filter(|_| cx.global::<Settings>().diagrams);
+                let kind = letterpin_diagrams::Kind::of(&code.language).filter(|_| cx.global::<Settings>().diagrams);
                 if body.is_empty() || !code.fenced || !code.closed || kind.is_none() && !is_formula {
                     return BlockPart::Written;
                 }

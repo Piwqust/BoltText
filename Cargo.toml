@@ -4,21 +4,21 @@ members = ["crates/core", "crates/diagrams", "crates/spell", "crates/app"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
-folio-core = { path = "crates/core" }
-folio-diagrams = { path = "crates/diagrams" }
-folio-spell = { path = "crates/spell" }
+letterpin-core = { path = "crates/core" }
+letterpin-diagrams = { path = "crates/diagrams" }
+letterpin-spell = { path = "crates/spell" }
 ropey = { version = "=2.0.0-beta.1", default-features = false, features = ["simd", "metric_lines_lf", "metric_chars", "metric_utf16"] }
 
 [patch.crates-io]
 # A window on which nothing moves lets the computer rest. Made for BoltTorrent, see its Cargo.toml.
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
-# Folio: the first frames are drawn without waiting for the graphics driver, see its Cargo.toml.
+# Letterpin: the first frames are drawn without waiting for the graphics driver, see its Cargo.toml.
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [profile.dev]

@@ -8,11 +8,11 @@ use std::{
     time::Duration,
 };
 
-use folio_core::file::{self, Opened};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, point, px, size,
 };
+use letterpin_core::file::{self, Opened};
 
 use crate::{
     i18n,
@@ -35,7 +35,7 @@ struct Open {
     hidden: bool,
 }
 
-/// What another Folio, or the command line, asks for.
+/// What another Letterpin, or the command line, asks for.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Order {
     pub files: Vec<Request>,
@@ -93,7 +93,7 @@ impl Order {
     }
 }
 
-/// The file Folio was started for, read while the window is still being made.
+/// The file Letterpin was started for, read while the window is still being made.
 static EARLY: Mutex<Option<(PathBuf, mpsc::Receiver<std::io::Result<Opened>>)>> = Mutex::new(None);
 
 pub fn read_early(order: &Order) {
@@ -281,11 +281,11 @@ pub async fn open_window(
             } else {
                 WindowBounds::Windowed(bounds)
             }),
-            titlebar: Some(TitlebarOptions { title: Some("Folio".into()), ..TitleBar::title_bar_options() }),
+            titlebar: Some(TitlebarOptions { title: Some("Letterpin".into()), ..TitleBar::title_bar_options() }),
             show: seen && !offscreen,
             focus: seen && !offscreen,
             window_min_size: Some(size(px(480.0), px(320.0))),
-            app_id: Some("folio".into()),
+            app_id: Some("letterpin".into()),
             inactive_frame_interval: None,
             ..TitleBar::window_options()
         };
@@ -380,7 +380,7 @@ fn hide(at: usize, cx: &mut App) {
     .detach();
 }
 
-/// Does what another Folio was asked for.
+/// Does what another Letterpin was asked for.
 pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if order.quit {
         return cx.update(quit);

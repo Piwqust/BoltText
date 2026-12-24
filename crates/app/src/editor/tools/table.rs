@@ -1,8 +1,8 @@
 //! A bar over the column under the mouse, and handles at the edges of a table that move its rows and columns and hold
 //! their menus.
 
-use folio_core::markdown::LineKind;
 use gpui_kit::{MouseButton, MouseDownEvent};
+use letterpin_core::markdown::LineKind;
 
 use super::{
     carry::What,

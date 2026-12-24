@@ -1,7 +1,7 @@
 //! A small bar at a link under the mouse: where it leads, and what may be done with it.
 
-use folio_core::Selection;
 use gpui_kit::ClipboardItem;
+use letterpin_core::Selection;
 
 use super::{
     float::{Along, Float, Side, beside},

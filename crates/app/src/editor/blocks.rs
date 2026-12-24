@@ -4,12 +4,12 @@
 
 use std::{collections::HashSet, ops::Range, sync::Arc};
 
-use folio_core::{
+use gpui_kit::Context;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Alert, Block, BlockKind, Doc, LineKind, List, ListKind, Part, offset},
 };
-use gpui_kit::Context;
 
 use super::Editor;
 use crate::settings::Settings;

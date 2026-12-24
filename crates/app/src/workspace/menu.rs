@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub fn bind(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("Folio"))]);
+    cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("Letterpin"))]);
     find_bar::bind(cx);
     sidebar::bind(cx);
     picture::bind(cx);
@@ -157,7 +157,7 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
     }
     let root = tab_keys!(Tab1 1, Tab2 2, Tab3 3, Tab4 4, Tab5 5, Tab6 6, Tab7 7, Tab8 8, Tab9 9, Tab10 10);
     on!(root;
-        ShowGuide => |this, window, cx| this.open_guide(guide::Guide::Folio, window, cx),
+        ShowGuide => |this, window, cx| this.open_guide(guide::Guide::Letterpin, window, cx),
         ShowMarkdownHelp => |this, window, cx| this.open_guide(guide::Guide::Markdown, window, cx),
         OpenSettingsFile => |this, window, cx| {
             settings::change(cx, |_| ());

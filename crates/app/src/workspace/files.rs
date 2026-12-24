@@ -1,6 +1,6 @@
 //! Opening, saving, moving, and what others do to our files meanwhile.
 
-use folio_core::{folder, syntax::Language};
+use letterpin_core::{folder, syntax::Language};
 
 use super::*;
 use crate::win;

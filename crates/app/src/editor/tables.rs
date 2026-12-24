@@ -2,12 +2,12 @@
 
 use std::ops::Range;
 
-use folio_core::{
+use gpui_kit::Context;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Doc, LineKind, Row, cells},
 };
-use gpui_kit::Context;
 
 use super::Editor;
 

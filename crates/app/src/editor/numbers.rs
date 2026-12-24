@@ -1,11 +1,11 @@
 //! Numbered lists are counted anew when an item comes or goes. Works on the text itself: a large one may not have been
 //! parsed again yet.
 
-use folio_core::{
+use gpui_kit::Context;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
 };
-use gpui_kit::Context;
 
 use super::{Editor, blocks::Edits};
 

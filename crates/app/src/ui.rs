@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 
-use folio_core::kinds::FileKind;
 use gpui_kit::{
     AssetSource, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
     assets::{Assets as Common, IconName, icon_assets},
     component::tooltip::Tooltip,
     div, svg,
 };
+use letterpin_core::kinds::FileKind;
 
 use crate::theme::u;
 
@@ -178,7 +178,7 @@ icon_assets!(
     ]
 );
 
-/// The kit's icons and the ones only Folio needs.
+/// The kit's icons and the ones only Letterpin needs.
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -229,7 +229,7 @@ pub fn file_icon(kind: FileKind) -> IconName {
 }
 
 /// The name of a language as the person reads it.
-pub fn name_of_language(language: folio_core::syntax::Language) -> &'static str {
+pub fn name_of_language(language: letterpin_core::syntax::Language) -> &'static str {
     if language.is_plain() { crate::i18n::t("Plain text", "Обычный текст") } else { language.name() }
 }
 

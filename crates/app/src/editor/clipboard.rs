@@ -1,18 +1,18 @@
 //! Copying as HTML, and pasting what other programs put on the clipboard as HTML.
 
-use folio_core::{
+use gpui_kit::{App, ClipboardItem, Context};
+use letterpin_core::{
     buffer::Lines as _,
     from_html,
     html::{self, Body, Purpose},
     markdown::LineKind,
 };
-use gpui_kit::{App, ClipboardItem, Context};
 
 use super::Editor;
 use crate::{i18n::t, settings::Settings};
 
 /// Says that the HTML is our own: its Markdown lies beside it, and nothing need be guessed.
-const OURS: &str = "<!--folio-->";
+const OURS: &str = "<!--letterpin-->";
 /// More than this and the plain text will do.
 const LONGEST: usize = 8 << 20;
 

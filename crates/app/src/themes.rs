@@ -1,4 +1,4 @@
-//! The themes. The first light and the first dark one are what a new Folio wears; the last fourteen are palettes many
+//! The themes. The first light and the first dark one are what a new Letterpin wears; the last fourteen are palettes many
 //! programs share (Solarized, Gruvbox, Nord, Dracula, One Dark, Tokyo Night, Catppuccin, Rosé Pine, Everforest).
 //! Where a colour cannot be read well enough on its ground, `Look` makes it a little stronger.
 

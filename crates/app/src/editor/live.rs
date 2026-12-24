@@ -5,11 +5,11 @@
 
 use std::{ops::Range, sync::Arc};
 
-use folio_core::{
+use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
+use letterpin_core::{
     markdown::{self, Alert, Align, Doc, Inline, InlineKind, Line, LineKind, MetaForm, Part, Row as TableRow},
     syntax::Span,
 };
-use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
 
 use super::{
     drawn::{Closed, Panel, Shown},

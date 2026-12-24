@@ -3,8 +3,8 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use folio_spell::Speller;
 use gpui_kit::Global;
+use letterpin_spell::Speller;
 
 use super::{layout::Rect, *};
 

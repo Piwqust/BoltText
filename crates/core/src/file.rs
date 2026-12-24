@@ -150,7 +150,7 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn beside(path: &Path) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.{}.folio", std::process::id()))
+    path.with_file_name(format!(".{name}.{}.letterpin", std::process::id()))
 }
 
 /// Windows' own swap keeps the owner, the permissions and the date of creation of the old file.

@@ -126,7 +126,7 @@ pub fn open(page: Page, _window: &mut Window, cx: &mut App) {
             show: !hidden,
             focus: !hidden,
             window_min_size: Some(size(px(700.0), px(440.0))),
-            app_id: Some("folio".into()),
+            app_id: Some("letterpin".into()),
             inactive_frame_interval: None,
             ..TitleBar::window_options()
         };
@@ -314,7 +314,7 @@ impl Preferences {
                 switch("sign-in", win::starts_with_windows(), flip, cx).into_any_element()
             }
             Control::Defaults => controls::small_button("defaults", t("Open the list…", "Открыть список…"))
-                .on_click(|_, _, cx| cx.open_url("ms-settings:defaultapps?registeredAppUser=Folio"))
+                .on_click(|_, _, cx| cx.open_url("ms-settings:defaultapps?registeredAppUser=Letterpin"))
                 .into_any_element(),
             Control::File => controls::small_button("file", t("Show in folder", "Показать в папке"))
                 .on_click(|_, _, cx| {
@@ -487,7 +487,7 @@ impl Preferences {
     fn charset_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let now = cx.global::<Settings>().new_charset.clone();
         if self.charsets.is_none() {
-            let names = folio_core::Charset::offered().map(|c| c.name().into()).collect();
+            let names = letterpin_core::Charset::offered().map(|c| c.name().into()).collect();
             self.charsets = Some(Self::long_list(names, &now, |s, v| s.new_charset = v, window, cx));
         }
         match &self.charsets {
@@ -501,7 +501,7 @@ impl Preferences {
         let Some(all) = self.dictionaries.clone() else {
             self.dictionaries = Some(Vec::new());
             cx.spawn(async move |this, cx| {
-                let found = cx.background_spawn(async { dictionaries::offered(folio_spell::languages()) }).await;
+                let found = cx.background_spawn(async { dictionaries::offered(letterpin_spell::languages()) }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.dictionaries = Some(found);
                     cx.notify();

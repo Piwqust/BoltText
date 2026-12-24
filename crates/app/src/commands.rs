@@ -25,7 +25,7 @@ pub enum Place {
 impl Place {
     fn context(self) -> &'static str {
         match self {
-            Self::Window => "Folio",
+            Self::Window => "Letterpin",
             Self::Text => "Editor",
             Self::Markdown => "Editor && Markdown",
             Self::Code => "Editor && !Markdown",
@@ -263,11 +263,11 @@ commands! {
     "text.font" Type Window [] w::PickTextFont, "Text font…", "Шрифт текста…";
     "text.code-font" Type Window [] w::PickCodeFont, "Code font…", "Шрифт кода…";
 
-    "help.guide" CircleQuestionMark Window [] w::ShowGuide, "How to use Folio", "Как пользоваться Folio";
+    "help.guide" CircleQuestionMark Window [] w::ShowGuide, "How to use Letterpin", "Как пользоваться Letterpin";
     "help.markdown" FileType Window [] w::ShowMarkdownHelp, "Markdown in one page", "Markdown на одной странице";
     "help.keys" Keyboard Window [] w::ShowKeys, "Keyboard shortcuts", "Сочетания клавиш";
     "help.settings-file" FileBraces Window [] w::OpenSettingsFile, "Open the settings file", "Открыть файл настроек";
-    "help.about" Info Window [] w::About, "About Folio", "О программе";
+    "help.about" Info Window [] w::About, "About Letterpin", "О программе";
 }
 
 /// A line of a menu.

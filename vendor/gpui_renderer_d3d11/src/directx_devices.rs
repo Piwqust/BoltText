@@ -41,7 +41,7 @@ pub(crate) struct DirectXDevices {
     pub(crate) dxgi_factory: IDXGIFactory6,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
-    /// Folio: see [`DirectXDevices::stand_in`].
+    /// Letterpin: see [`DirectXDevices::stand_in`].
     pub(crate) is_stand_in: bool,
 }
 
@@ -74,7 +74,7 @@ impl DirectXDevices {
         })
     }
 
-    /// Folio: Windows' own renderer, which draws on the processor (WARP). It is there in some
+    /// Letterpin: Windows' own renderer, which draws on the processor (WARP). It is there in some
     /// 10 ms, while the driver of a graphics card takes some 200 to load.
     pub(crate) fn stand_in() -> Result<Self> {
         let dxgi_factory = get_dxgi_factory(false).context("Creating DXGI factory")?;
@@ -90,7 +90,7 @@ impl DirectXDevices {
         })
     }
 
-    /// Folio: whether a graphics card draws and not the processor.
+    /// Letterpin: whether a graphics card draws and not the processor.
     pub(crate) fn is_hardware(&self) -> bool {
         unsafe { self.adapter.GetDesc1() }
             .is_ok_and(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)

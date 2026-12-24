@@ -183,10 +183,10 @@ pub fn recycle(hwnd: isize, paths: &[std::path::PathBuf]) -> bool {
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// Whether Folio gets ready by itself when the person signs in, so that the first file opens at once too.
+/// Whether Letterpin gets ready by itself when the person signs in, so that the first file opens at once too.
 pub fn starts_with_windows() -> bool {
     unsafe {
-        let (key, name) = (wide(RUN), wide("Folio"));
+        let (key, name) = (wide(RUN), wide("Letterpin"));
         let none = ptr::null_mut();
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, none, none.cast(), ptr::null_mut())
             == 0
@@ -194,7 +194,7 @@ pub fn starts_with_windows() -> bool {
 }
 
 pub fn start_with_windows(on: bool) -> bool {
-    let (key, name) = (wide(RUN), wide("Folio"));
+    let (key, name) = (wide(RUN), wide("Letterpin"));
     unsafe {
         if !on {
             return RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) == 0;
@@ -298,20 +298,20 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
     }
 }
 
-// One window for all files. The first Folio listens on a pipe; those started later tell it what to open and
+// One window for all files. The first Letterpin listens on a pipe; those started later tell it what to open and
 // leave.
 
-/// Everybody at this computer has a Folio of his own, and so has every folder of settings.
+/// Everybody at this computer has a Letterpin of his own, and so has every folder of settings.
 pub fn pipe_name(folder: Option<&Path>) -> String {
     use std::hash::{Hash as _, Hasher as _};
     let user: String = std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).collect();
-    let Some(folder) = folder else { return format!(r"\\.\pipe\folio-{user}") };
+    let Some(folder) = folder else { return format!(r"\\.\pipe\letterpin-{user}") };
     let mut hash = std::hash::DefaultHasher::new();
     folder.to_string_lossy().to_lowercase().hash(&mut hash);
-    format!(r"\\.\pipe\folio-{user}-{:x}", hash.finish())
+    format!(r"\\.\pipe\letterpin-{user}-{:x}", hash.finish())
 }
 
-/// Tells the Folio that is running what to do. False: there is none.
+/// Tells the Letterpin that is running what to do. False: there is none.
 pub fn hand_over(pipe: &str, text: &str) -> bool {
     let name = wide(pipe);
     unsafe {
@@ -380,8 +380,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_second_folio_hands_its_files_to_the_first() {
-        let pipe = format!(r"\\.\pipe\folio-test-{}", std::process::id());
+    fn a_second_letterpin_hands_its_files_to_the_first() {
+        let pipe = format!(r"\\.\pipe\letterpin-test-{}", std::process::id());
         let files = "C:\\тексты\\письмо маме.txt\nb.md";
         assert!(!hand_over(&pipe, files), "nobody is there yet");
         let (tell, hear) = mpsc::channel();

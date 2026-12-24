@@ -1914,75 +1914,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "folio"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "folio-core",
- "folio-diagrams",
- "folio-spell",
- "gpui-kit",
- "image",
- "katex-native",
- "png",
- "raw-window-handle",
- "regex",
- "resvg",
- "ropey",
- "serde",
- "serde_json",
- "smallvec",
- "tempfile",
- "tiny-skia",
- "unicode-linebreak",
- "unicode-segmentation",
- "windows-link 0.2.1",
- "windows-sys 0.61.2",
- "winresource",
-]
-
-[[package]]
-name = "folio-core"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "chardetng",
- "emojis",
- "encoding_rs",
- "folio-diagrams",
- "html5ever",
- "ignore",
- "katex-native",
- "markup5ever_rcdom",
- "memchr",
- "pulldown-cmark",
- "regex",
- "ropey",
- "syntect",
- "tempfile",
- "two-face",
- "unicode-segmentation",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "folio-diagrams"
-version = "0.3.0"
-dependencies = [
- "mermaid-svg",
- "resvg",
- "serde_json",
-]
-
-[[package]]
-name = "folio-spell"
-version = "0.3.0"
-dependencies = [
- "windows 0.62.2",
-]
-
-[[package]]
 name = "font-types"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4159,6 +4090,75 @@ name = "lebe"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
+
+[[package]]
+name = "letterpin"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "gpui-kit",
+ "image",
+ "katex-native",
+ "letterpin-core",
+ "letterpin-diagrams",
+ "letterpin-spell",
+ "png",
+ "raw-window-handle",
+ "regex",
+ "resvg",
+ "ropey",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
+ "tiny-skia",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "windows-link 0.2.1",
+ "windows-sys 0.61.2",
+ "winresource",
+]
+
+[[package]]
+name = "letterpin-core"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "chardetng",
+ "emojis",
+ "encoding_rs",
+ "html5ever",
+ "ignore",
+ "katex-native",
+ "letterpin-diagrams",
+ "markup5ever_rcdom",
+ "memchr",
+ "pulldown-cmark",
+ "regex",
+ "ropey",
+ "syntect",
+ "tempfile",
+ "two-face",
+ "unicode-segmentation",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "letterpin-diagrams"
+version = "0.4.0"
+dependencies = [
+ "mermaid-svg",
+ "resvg",
+ "serde_json",
+]
+
+[[package]]
+name = "letterpin-spell"
+version = "0.4.0"
+dependencies = [
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "libc"

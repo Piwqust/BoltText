@@ -49,7 +49,7 @@ impl EventEmitter<Closed> for PictureView {}
 #[derive(Clone)]
 pub enum Source {
     File(PathBuf),
-    /// Drawn by Folio itself: a diagram, and its width and height in points.
+    /// Drawn by Letterpin itself: a diagram, and its width and height in points.
     Drawn(Arc<RenderImage>, (f32, f32)),
 }
 

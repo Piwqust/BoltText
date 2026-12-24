@@ -106,7 +106,7 @@ impl Workspace {
             .text_size(u(13.0))
             .text_color(if active { look.ink } else { look.soft });
         let Some(tab) = self.active_tab() else {
-            return layer.child(div().text_color(look.soft).child(if self.is_opening() { "" } else { "Folio" }));
+            return layer.child(div().text_color(look.soft).child(if self.is_opening() { "" } else { "Letterpin" }));
         };
         // Three folders are enough to know the place.
         let folders: Vec<SharedString> = match tab.path(cx) {

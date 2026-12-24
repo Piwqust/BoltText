@@ -11,12 +11,12 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let ico = out.join("folio.ico");
+    let ico = out.join("letterpin.ico");
     fs::write(&ico, icon_file(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
     let mut resource = winresource::WindowsResource::new();
     resource.set_icon(ico.to_str().unwrap());
-    resource.set("ProductName", "Folio");
-    resource.set("FileDescription", "Folio");
+    resource.set("ProductName", "Letterpin");
+    resource.set("FileDescription", "Letterpin");
     resource.compile().unwrap();
 }
 

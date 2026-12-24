@@ -5,7 +5,6 @@ mod tree;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use folio_core::folder;
 use gpui_kit::{
     Animation, AnimationExt as _, ClickEvent, CursorStyle, DragMoveEvent, EventEmitter, FontWeight, KeyBinding,
     MouseButton, ScrollStrategy, UniformListScrollHandle,
@@ -16,6 +15,7 @@ use gpui_kit::{
     },
     ease_out_quint, uniform_list,
 };
+use letterpin_core::folder;
 
 use self::{found::Finding, tree::Tree};
 use super::*;

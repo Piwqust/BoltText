@@ -30,12 +30,6 @@ use std::{
     time::Duration,
 };
 
-use folio_core::{
-    Charset, LineEnding, file,
-    file::{Opened, SaveError, Stamp},
-    html,
-    kinds::FileKind,
-};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
@@ -49,6 +43,12 @@ use gpui_kit::{
     div, ease_out_quint, img,
     prelude::FluentBuilder as _,
     px,
+};
+use letterpin_core::{
+    Charset, LineEnding, file,
+    file::{Opened, SaveError, Stamp},
+    html,
+    kinds::FileKind,
 };
 
 pub use self::menu::bind;
@@ -73,7 +73,7 @@ use crate::{
 };
 
 actions!(
-    folio,
+    letterpin,
     [
         New,
         NewWindow,
@@ -189,7 +189,7 @@ pub struct Tab {
     draft: Option<(String, u64)>,
     /// Only looked at: the next file chosen in the panel takes its place.
     preview: bool,
-    /// Our own words about Folio: nothing to keep.
+    /// Our own words about Letterpin: nothing to keep.
     guide: Option<&'static str>,
     strip: Option<Strip>,
     /// Saves by itself after a while.
@@ -522,7 +522,7 @@ impl Render for Workspace {
         let contents = contents.then(|| self.contents_column(cx).into_any_element());
         let (left, right) = if settings.toc_right { (None, contents) } else { (contents, None) };
         let root = div()
-            .id("folio")
+            .id("letterpin")
             .size_full()
             .relative()
             .overflow_hidden()
@@ -530,7 +530,7 @@ impl Render for Workspace {
             .bg(look.paper)
             .text_color(look.ink)
             .track_focus(&self.focus)
-            .key_context("Folio");
+            .key_context("Letterpin");
         let page = self.page(cx);
         let sheet = div()
             .relative()

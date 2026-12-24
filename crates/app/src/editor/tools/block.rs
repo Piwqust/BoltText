@@ -1,10 +1,10 @@
 //! The handle to the left of the block under the mouse, and its menu.
 
-use folio_core::{
+use gpui_kit::{MouseButton, MouseDownEvent};
+use letterpin_core::{
     Selection,
     markdown::{Alert, BlockKind, Doc, LineKind, ListKind},
 };
-use gpui_kit::{MouseButton, MouseDownEvent};
 
 use super::{
     carry::What,

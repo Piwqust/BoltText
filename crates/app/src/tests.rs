@@ -313,12 +313,12 @@ async fn all_places_are_replaced(cx: &mut TestAppContext) {
     for count in [3, 3000] {
         desk.new_page(&"кот и кот, ".repeat(count));
         desk.edit(|editor, cx| {
-            editor.find(folio_core::search::Query { text: "кот".into(), ..Default::default() }, cx);
+            editor.find(letterpin_core::search::Query { text: "кот".into(), ..Default::default() }, cx);
             assert_eq!(editor.found().1, count * 2);
             editor.replace_found("пёсик", true, cx);
             assert_eq!(editor.rope().to_string(), "пёсик и пёсик, ".repeat(count));
             // Shorter than before: the caret must not stay behind the end.
-            editor.find(folio_core::search::Query { text: "пёсик и пёсик, ".into(), ..Default::default() }, cx);
+            editor.find(letterpin_core::search::Query { text: "пёсик и пёсик, ".into(), ..Default::default() }, cx);
             editor.replace_found("", true, cx);
             assert_eq!((editor.rope().len(), editor.caret()), (0, 0));
         });

@@ -329,7 +329,7 @@ impl Session {
         if value.get("windows").is_some() {
             return serde_json::from_value(value).unwrap_or_default();
         }
-        // Folio 0.1 had one window.
+        // Letterpin 0.1 had one window.
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct First {
@@ -363,7 +363,7 @@ fn write<T: Serialize>(file: &Path, value: &T) {
     if let Some(folder) = file.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    if let Err(error) = folio_core::file::write_whole(file, &text) {
+    if let Err(error) = letterpin_core::file::write_whole(file, &text) {
         eprintln!("Could not write {}: {error}", file.display());
     }
 }
@@ -383,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn the_session_of_the_first_folio_is_read() {
+    fn the_session_of_the_first_letterpin_is_read() {
         let dir = tempfile::tempdir().unwrap();
         let old = r#"{ "folder": "C:/a", "files": [{ "path": "C:/a/b.md", "caret": 5 }], "active": 0, "recent": ["C:/x.txt"],
             "window": [[1.0, 2.0, 900.0, 700.0], false] }"#;

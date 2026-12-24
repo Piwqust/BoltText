@@ -1,5 +1,5 @@
 [package]
-name = "folio"
+name = "letterpin"
 description = "A fast, good-looking editor for Markdown and every other text file"
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "folio"
+name = "letterpin"
 path = "src/main.rs"
 
 [dependencies]
-folio-core.workspace = true
-folio-spell.workspace = true
-folio-diagrams.workspace = true
+letterpin-core.workspace = true
+letterpin-spell.workspace = true
+letterpin-diagrams.workspace = true
 ropey.workspace = true
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 anyhow = "1"

@@ -443,7 +443,7 @@ impl WindowsPlatform {
                     Some(LPARAM(std::ptr::from_ref(recovered) as isize)),
                 );
             }
-            // Folio: only a lost device needs a rest.
+            // Letterpin: only a lost device needs a rest.
             if !recovered.takes_over() {
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
@@ -1485,7 +1485,7 @@ impl WindowsPlatformInner {
             return Some(0);
         }
         self.state.graphics.replace(Some(graphics.clone()));
-        // Folio: nothing is lost, the windows go over one by one with their next frame, see `draw_window`.
+        // Letterpin: nothing is lost, the windows go over one by one with their next frame, see `draw_window`.
         if graphics.takes_over() {
             return Some(0);
         }

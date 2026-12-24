@@ -1,12 +1,12 @@
-# How to use Folio
+# How to use Letterpin
 
-Folio opens any text: Markdown notes, code, logs, settings of programs. Double-click a file in Explorer, change it and press `Ctrl+S`.
+Letterpin opens any text: Markdown notes, code, logs, settings of programs. Double-click a file in Explorer, change it and press `Ctrl+S`.
 
 ## Nothing gets lost
 
 You can close the window at any moment. Whatever you have not saved comes back next time, together with the tabs and the place where you stopped.
 
-Folio stays in memory for a while after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
+Letterpin stays in memory for a while after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
 
 ## Where things are
 

@@ -1,10 +1,5 @@
 //! The language of a block of code, chosen from a list after a click on its name.
 
-use folio_core::{
-    Selection,
-    buffer::{Doing, Lines as _},
-    markdown::{BlockKind, LineKind, Part},
-};
 use gpui_kit::{
     AppContext as _, FocusHandle, Focusable, Render, ScrollStrategy, Subscription, UniformListScrollHandle, WeakEntity,
     component::{
@@ -12,6 +7,11 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
     },
     uniform_list,
+};
+use letterpin_core::{
+    Selection,
+    buffer::{Doing, Lines as _},
+    markdown::{BlockKind, LineKind, Part},
 };
 
 use super::{

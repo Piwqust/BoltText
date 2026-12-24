@@ -1,5 +1,5 @@
 [package]
-name = "folio-spell"
+name = "letterpin-spell"
 description = "Spelling, asked of Windows"
 version.workspace = true
 edition.workspace = true

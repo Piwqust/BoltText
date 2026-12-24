@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use folio_core::{file, from_html, html};
+use letterpin_core::{file, from_html, html};
 
 use super::make::{Temporary, Text};
 use crate::{i18n::t, win::run};
@@ -181,7 +181,7 @@ pub fn read(pandoc: Option<&Path>, path: &Path, media: &Path) -> Result<String, 
 
 pub fn missing() -> &'static str {
     t(
-        "For this Folio needs Pandoc, a free converter of documents, and it is not on this computer. Install it from the address below, or show where it is in the settings.",
+        "For this Letterpin needs Pandoc, a free converter of documents, and it is not on this computer. Install it from the address below, or show where it is in the settings.",
         "Для этого нужен Pandoc — бесплатный конвертер документов, а на этом компьютере его нет. Установите его по адресу ниже или укажите в настройках, где он лежит.",
     )
 }

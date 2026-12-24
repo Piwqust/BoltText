@@ -43,7 +43,7 @@ pub enum Control {
     File,
     /// Getting ready when the person signs in. Windows keeps this, not the settings.
     SignIn,
-    /// Which files open in Folio. Windows keeps this too.
+    /// Which files open in Letterpin. Windows keeps this too.
     Defaults,
 }
 
@@ -152,7 +152,7 @@ const SAVING: Words = ("Saving", "Сохранение");
 const NEW: Words = ("New files", "Новые файлы");
 const CHARSET: Words = ("Encoding", "Кодировка");
 const SEARCH: Words = ("Search in folder", "Поиск в папке");
-const WRITING: Words = ("How Folio writes", "Как пишет Folio");
+const WRITING: Words = ("How Letterpin writes", "Как пишет Letterpin");
 const MARKS: Words = ("Beyond plain Markdown", "Дополнения к Markdown");
 const PICTURES: Words = ("Pictures", "Картинки");
 const EXPORT: Words = ("Export", "Экспорт");
@@ -173,7 +173,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         START,
-        ("When Folio starts", "При запуске"),
+        ("When Letterpin starts", "При запуске"),
         NONE,
         one_of!(Choice startup [
             ("Open what was open", "Открыть, что было открыто") => Startup::Last,
@@ -199,8 +199,8 @@ pub static ROWS: &[Row] = &[
         START,
         ("Keep ready after closing", "Оставаться наготове"),
         (
-            "The closed window leaves Folio in memory, so the next file opens at once.",
-            "После закрытия окна Folio остаётся в памяти, и следующий файл открывается сразу.",
+            "The closed window leaves Letterpin in memory, so the next file opens at once.",
+            "После закрытия окна Letterpin остаётся в памяти, и следующий файл открывается сразу.",
         ),
         switch!(stay_ready),
     ),
@@ -218,7 +218,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         START,
-        ("Files that open in Folio", "Какие файлы открывать в Folio"),
+        ("Files that open in Letterpin", "Какие файлы открывать в Letterpin"),
         ("Windows keeps this list.", "Этот список хранит Windows."),
         Control::Defaults,
     ),
@@ -462,8 +462,8 @@ pub static ROWS: &[Row] = &[
         SAVING,
         ("Save automatically", "Автосохранение"),
         (
-            "Without it nothing is lost either: Folio keeps drafts.",
-            "Без него тоже ничего не пропадёт: Folio хранит черновики.",
+            "Without it nothing is lost either: Letterpin keeps drafts.",
+            "Без него тоже ничего не пропадёт: Letterpin хранит черновики.",
         ),
         switch!(auto_save),
     ),
@@ -653,8 +653,8 @@ pub static ROWS: &[Row] = &[
         EXPORT,
         ("Pandoc", "Pandoc"),
         (
-            "Writes and reads Word, EPUB, LaTeX and others. Empty: Folio looks for it itself.",
-            "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, Folio найдёт его сам.",
+            "Writes and reads Word, EPUB, LaTeX and others. Empty: Letterpin looks for it itself.",
+            "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, Letterpin найдёт его сам.",
         ),
         Control::Path {
             folder: false,

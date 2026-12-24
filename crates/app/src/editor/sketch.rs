@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use folio_diagrams::{Kind, Style};
 use gpui_kit::{App, AppContext as _, Asset, Hsla, RenderImage, SharedString, Task};
+use letterpin_diagrams::{Kind, Style};
 use resvg::{
     tiny_skia::{Color, Pixmap, Transform},
     usvg::{self, fontdb},
@@ -134,7 +134,7 @@ impl Editor {
     }
 
     /// Lines have come or gone: the pictures move along with their blocks.
-    pub(super) fn move_sketches(&mut self, change: &folio_core::Change) {
+    pub(super) fn move_sketches(&mut self, change: &letterpin_core::Change) {
         if change.lines_inserted == change.lines_removed || self.sketches.last.is_empty() {
             return;
         }
@@ -152,8 +152,8 @@ fn bytes(colour: Hsla) -> [u8; 3] {
 }
 
 fn draw(kind: Kind, source: &str, style: &Style, room: f32, scale: f32) -> Result<Sketch, String> {
-    let drawn = std::panic::catch_unwind(|| folio_diagrams::draw(kind, source, style)).unwrap_or_else(|_| {
-        Err(folio_diagrams::Mistake {
+    let drawn = std::panic::catch_unwind(|| letterpin_diagrams::draw(kind, source, style)).unwrap_or_else(|_| {
+        Err(letterpin_diagrams::Mistake {
             text: crate::i18n::t("cannot be drawn", "не получается нарисовать").into(),
             line: None,
         })

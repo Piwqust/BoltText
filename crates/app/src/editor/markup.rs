@@ -3,12 +3,12 @@
 
 use std::ops::Range;
 
-use folio_core::{
+use gpui_kit::Context;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Block, BlockKind, Doc, InlineKind, LineKind, List, ListKind, Part, Row, cells, offset},
 };
-use gpui_kit::Context;
 
 use super::{Bring, Editor, blocks::Edits};
 use crate::settings::Settings;

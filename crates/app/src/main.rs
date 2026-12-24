@@ -1,4 +1,4 @@
-//! Folio: an editor for Markdown and every other text file, drawn on the graphics card.
+//! Letterpin: an editor for Markdown and every other text file, drawn on the graphics card.
 //!
 //! - `editor`: one text with its caret, and how it is laid out and drawn
 //! - `workspace`: the window around it
@@ -7,14 +7,14 @@
 //! - `drive`: checks in a window nobody sees
 //!
 //! ```text
-//! folio [files or a folder]
-//!   --data <folder>    settings and session live there instead of %APPDATA%\Folio
+//! letterpin [files or a folder]
+//!   --data <folder>    settings and session live there instead of %APPDATA%\Letterpin
 //!   --offscreen        the window is parked outside the screen (for checks)
 //!   --do <script>      steps for such a window, see `drive`
 //!   --line <number>    of the file before it
 //!   -n, --new-window   the files go into a window of their own
 //!   --ready            starts without a window, so that the next file opens at once
-//!   --quit             ends the Folio that is running
+//!   --quit             ends the Letterpin that is running
 //! ```
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -49,6 +49,15 @@ use crate::{
     settings::Settings,
 };
 
+const HELP: &str = "\
+Letterpin opens any text file, and Markdown the way it will look.
+
+  letterpin [files and folders]     open them, in the window that is there already
+  letterpin -n [files]              the same in a new window
+  letterpin --data <folder>         keep settings, session and drafts there
+  letterpin --quit                  end the program that waits for the next file
+  letterpin --version";
+
 fn main() {
     tick("main");
     let (mut data, mut script, mut offscreen, mut words) = (None, None, false, Vec::new());
@@ -58,6 +67,8 @@ fn main() {
             Some("--data") => data = args.next().map(PathBuf::from),
             Some("--do") => script = args.next().map(PathBuf::from),
             Some("--offscreen") => offscreen = true,
+            Some("--version" | "-V") => return println!("Letterpin {}", env!("CARGO_PKG_VERSION")),
+            Some("--help" | "-h") => return println!("{HELP}"),
             _ => words.push(arg.to_string_lossy().into_owned()),
         }
     }
@@ -71,12 +82,12 @@ fn main() {
     }
     let folder = data.unwrap_or_else(|| {
         let base = std::env::var_os("APPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-        base.join("Folio")
+        base.join("Letterpin")
     });
     desk::read_early(&order);
     let (tell, hear) = async_channel::unbounded::<String>();
     win::listen(&pipe, move |text| drop(tell.try_send(text)));
-    std::thread::spawn(folio_core::syntax::warm_up);
+    std::thread::spawn(letterpin_core::syntax::warm_up);
 
     let app = gpui_kit::application();
     tick("platform");
@@ -113,7 +124,7 @@ fn main() {
 
 /// Tells how long the way to here took, if somebody wants to know.
 fn tick(what: &str) {
-    if std::env::var_os("FOLIO_TIMES").is_some() {
+    if std::env::var_os("LETTERPIN_TIMES").is_some() {
         let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         println!("{:7.1} ms  {what}  [{}]", win::age(), clock.as_millis());
     }

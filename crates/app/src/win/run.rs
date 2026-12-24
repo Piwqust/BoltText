@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn there_is_a_browser() {
-        // Every Windows Folio runs on has one.
+        // Every Windows Letterpin runs on has one.
         assert!(browser().is_some());
         assert!(today().chars().filter(char::is_ascii_digit).count() >= 2, "{}", today());
     }

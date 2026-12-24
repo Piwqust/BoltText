@@ -52,7 +52,7 @@ pub fn clear(command: &Command, cx: &mut App) {
     put(keys, cx);
 }
 
-/// The keys Folio gives it, unless another command has got one of them meanwhile.
+/// The keys Letterpin gives it, unless another command has got one of them meanwhile.
 pub fn reset(command: &Command, cx: &mut App) -> Result<(), Refused> {
     let mut keys = cx.try_global::<Keys>().cloned().unwrap_or_default();
     keys.0.remove(command.id);
@@ -80,7 +80,7 @@ fn put(mut keys: Keys, cx: &mut App) {
     keys.0.retain(|id, keys| commands::by_id(id).is_some_and(|c| c.keys != keys.as_slice()));
     let folder = cx.global::<Settings>().folder().to_path_buf();
     let _ = std::fs::create_dir_all(&folder);
-    if let Err(error) = folio_core::file::write_whole(&folder.join("keys.json"), keys.write().as_bytes()) {
+    if let Err(error) = letterpin_core::file::write_whole(&folder.join("keys.json"), keys.write().as_bytes()) {
         eprintln!("Could not write the keys: {error}");
     }
     commands::bind(keys, cx);

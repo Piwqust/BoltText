@@ -1365,7 +1365,7 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    /// Folio: whether the window has just gone over from the stand-in to the graphics card.
+    /// Letterpin: whether the window has just gone over from the stand-in to the graphics card.
     #[cfg(feature = "d3d11")]
     fn hardware_takes_over(&self) -> bool {
         if !self.state.renderer.borrow().draws_with_stand_in() {
@@ -1412,7 +1412,7 @@ impl WindowsWindowInner {
             }
         }
 
-        // Folio: once the graphics driver is loaded, the graphics card draws.
+        // Letterpin: once the graphics driver is loaded, the graphics card draws.
         #[cfg(feature = "d3d11")]
         let force_render = self.hardware_takes_over() || force_render;
         let force_render = self.state.force_render_pending.take() || force_render;

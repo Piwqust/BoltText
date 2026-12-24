@@ -1,6 +1,7 @@
 //! Lists that open under what is being typed: blocks after `/`, emoji after `:`, languages after ```.
 
-use folio_core::{
+use gpui_kit::ScrollHandle;
+use letterpin_core::{
     Selection,
     buffer::{Doing, Lines as _},
     emoji,
@@ -8,7 +9,6 @@ use folio_core::{
     search::fuzzy,
     syntax::Language,
 };
-use gpui_kit::ScrollHandle;
 
 use super::{
     float::{Along, Float, Side, beside},
@@ -220,7 +220,7 @@ impl Editor {
                 let free = !written[..colon].ends_with(|c: char| c.is_alphanumeric() || matches!(c, ':' | '/'));
                 let from = start + prefix + colon;
                 let literal = doc.inlines(number).iter().any(|i| {
-                    use folio_core::markdown::InlineKind::{Code, Math, Url};
+                    use letterpin_core::markdown::InlineKind::{Code, Math, Url};
                     matches!(i.kind, Code | Math | Url(_)) && i.full.start < at && at <= i.full.end
                 });
                 (good && free && !literal).then(|| (What::Emoji, from, name.to_lowercase()))

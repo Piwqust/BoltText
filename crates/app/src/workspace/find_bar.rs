@@ -1,6 +1,5 @@
 //! Finding and replacing in the open text.
 
-use folio_core::search::Query;
 use gpui_kit::{
     EventEmitter, KeyBinding,
     assets::IconName,
@@ -9,6 +8,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
     },
 };
+use letterpin_core::search::Query;
 
 use super::*;
 

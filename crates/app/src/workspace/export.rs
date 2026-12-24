@@ -167,7 +167,7 @@ fn own_css(css: &str) -> String {
     css.to_string()
 }
 
-/// Gives a page to the browser of the person. Folio itself may be what opens `.html` files, so the browser is asked
+/// Gives a page to the browser of the person. Letterpin itself may be what opens `.html` files, so the browser is asked
 /// by name. In checks nobody is to see anything: then it is only told where the page lies.
 fn open_in_browser(page: &Path) -> Result<(), String> {
     if win::is_hidden() {

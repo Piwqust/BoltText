@@ -2,7 +2,6 @@
 
 use std::{ops::Range, path::PathBuf};
 
-use folio_core::{Charset, search::fuzzy, syntax::Language};
 use gpui_kit::{
     Action, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyBinding,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -13,6 +12,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     uniform_list,
 };
+use letterpin_core::{Charset, search::fuzzy, syntax::Language};
 
 use crate::{
     glide::Glide,

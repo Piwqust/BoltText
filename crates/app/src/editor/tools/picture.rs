@@ -2,11 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use folio_core::{
-    Selection,
-    buffer::{Doing, Lines as _},
-    markdown::InlineKind,
-};
 use gpui_kit::{
     AppContext as _, ClipboardItem, FocusHandle, Focusable, MouseButton, MouseDownEvent, PathPromptOptions, Render,
     Subscription, WeakEntity,
@@ -14,6 +9,11 @@ use gpui_kit::{
         Sizable as _,
         input::{Input, InputEvent, InputState},
     },
+};
+use letterpin_core::{
+    Selection,
+    buffer::{Doing, Lines as _},
+    markdown::InlineKind,
 };
 
 use super::{
@@ -255,7 +255,8 @@ impl Render for Form {
         let label = |text: &'static str| div().w(u(66.0)).flex_none().text_color(look.soft).child(text);
         let offers = (!self.offers.is_empty()).then(|| {
             let rows = self.offers.iter().enumerate().map(|(at, offer)| {
-                let name = if offer.folder { IconName::Folder } else { file_icon(folio_core::kinds::FileKind::Image) };
+                let name =
+                    if offer.folder { IconName::Folder } else { file_icon(letterpin_core::kinds::FileKind::Image) };
                 row(("offer", at), Some(name), &offer.name, SharedString::default(), &look)
                     .when(self.selected == Some(at), |r| r.bg(look.pressed))
                     .on_click(cx.listener(move |this, _, window, cx| this.fill(at, window, cx)))
