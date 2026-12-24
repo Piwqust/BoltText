@@ -1,0 +1,40 @@
+name: Something is wrong
+description: Letterpin crashed, damaged a file, shows something wrong, or does not do what it says
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what came out instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repeat
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Open the attached file
+        2. …
+  - type: upload
+    id: files
+    attributes:
+      label: A file or a picture that shows it
+      description: A small file that behaves the same helps most. Nothing private, please.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version of Letterpin
+      description: "`letterpin --version`, or Help → About."
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      multiple: true
+      options: [Windows 11, Windows 10, macOS on Apple silicon, macOS on Intel, Linux on Wayland, Linux on X11]
+    validations:
+      required: true
