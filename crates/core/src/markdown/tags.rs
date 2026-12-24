@@ -129,6 +129,10 @@ fn tag(text: &str, start: usize) -> Option<Tag> {
     at = end;
     let mut attributes = Vec::new();
     loop {
+        // Every `<` of a text without a single `>` would be read to the end of it.
+        if attributes.len() > 100 {
+            return None;
+        }
         at = space(at);
         match text.as_bytes().get(at)? {
             b'>' => {

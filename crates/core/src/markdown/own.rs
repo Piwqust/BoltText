@@ -28,12 +28,34 @@ pub(super) fn part_of(line: usize, lines: &Range<usize>) -> Part {
     }
 }
 
+/// The first bytes of all lines.
+pub(super) fn starts_of(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(memchr::memchr_iter(b'\n', text.as_bytes()).map(|at| at + 1)).collect()
+}
+
+fn line_at<'a>(text: &'a str, starts: &[usize], n: usize) -> &'a str {
+    let end = starts.get(n + 1).map_or(text.len(), |next| next - 1);
+    &text[starts[n]..end]
+}
+
+/// The properties at the very beginning: what they are written in, they themselves, and the text after their last line.
+pub(crate) fn front(text: &str) -> Option<(MetaForm, &str, &str)> {
+    if !text.starts_with(['-', '+', ';', '{']) {
+        return None;
+    }
+    let starts = starts_of(text);
+    let line = |n: usize| line_at(text, &starts, n);
+    let found = meta(starts.len(), line)?;
+    let last = found.lines.end - 1;
+    let end = starts[last] + line(last).len();
+    // The brackets belong to an object, the other lines only stand around it.
+    let inside = if text.starts_with('{') { &text[..end] } else { &text[starts[1]..starts[last]] };
+    Some((found.form, inside, &text[end..]))
+}
+
 /// `starts` are the first bytes of all lines.
 pub(super) fn find<'a>(text: &'a str, starts: &[usize], syntax: Syntax) -> Own<'a> {
-    let line = |n: usize| {
-        let end = starts.get(n + 1).map_or(text.len(), |next| next - 1);
-        &text[starts[n]..end]
-    };
+    let line = |n: usize| line_at(text, starts, n);
     let meta = meta(starts.len(), line);
     let first = meta.as_ref().map_or(0, |m| m.lines.end);
     let maths = if syntax.math && memchr::memmem::find(text.as_bytes(), b"$$").is_some() {

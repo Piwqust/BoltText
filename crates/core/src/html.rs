@@ -3,6 +3,7 @@
 //! A page is one file. Its style, its formulas with their fonts, its diagrams and, if asked, its pictures are inside.
 
 mod body;
+mod clean;
 mod code;
 mod math;
 
@@ -178,9 +179,11 @@ impl Page {
         let mut out = String::with_capacity(body.len() + fonts.len() + 8 * 1024);
         out.push_str("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
         out.push_str("<meta name=\"viewport\" content=\"width=device-width\">\n");
-        // Whatever HTML stands in the text, nothing in it runs. Only the line below that asks to print may.
+        // Whatever HTML stands in the text, nothing in it runs, and no `<base>` leads the table of contents elsewhere.
+        // Only the line below that asks to print may run.
         let word = if self.print_at_once { format!("'nonce-{}'", self.word(body)) } else { "'none'".into() };
-        let _ = writeln!(out, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src {word}\">");
+        let rules = format!("script-src {word}; base-uri 'none'");
+        let _ = writeln!(out, "<meta http-equiv=\"Content-Security-Policy\" content=\"{rules}\">");
         out.push_str("<title>");
         escape(&self.title, &mut out);
         out.push_str("</title>\n<style>\n");
@@ -314,6 +317,13 @@ pub(crate) fn escape(text: &str, out: &mut String) {
             other => out.push(other),
         }
     }
+}
+
+/// An address that does something instead of leading somewhere. Browsers pass over spaces and line ends in it.
+pub(crate) fn is_script(address: &str) -> bool {
+    let start: String = address.chars().filter(|c| !c.is_whitespace() && !c.is_control()).take(24).collect();
+    let start = start.to_ascii_lowercase();
+    ["javascript:", "vbscript:", "data:text/", "data:application/", "data:image/svg"].iter().any(|s| start.starts_with(s))
 }
 
 /// The name a heading has in an address, as GitHub gives it.
