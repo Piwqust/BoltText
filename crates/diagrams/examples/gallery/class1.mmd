@@ -1,0 +1,28 @@
+classDiagram
+    Animal <|-- Duck
+    Animal <|-- Fish
+    Animal <|-- Zebra
+    Animal : +int age
+    Animal : +String gender
+    Animal: +isMammal()
+    Animal: +mate()
+    class Duck{
+      +String beakColor
+      +swim()
+      +quack()
+    }
+    class Fish{
+      -int sizeInFeet
+      -canEat()
+    }
+    class Zebra{
+      <<interface>>
+      +bool is_wild
+      +run()
+    }
+    class Документ {
+      +String название
+      +сохранить(путь) bool
+    }
+    Zebra "1" *-- "много" Документ : содержит
+    Duck ..> Документ : uses

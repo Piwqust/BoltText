@@ -1,0 +1,26 @@
+@startuml
+package "Фигуры" {
+  abstract class Фигура {
+    + {abstract} площадь(): f32
+    # имя: String
+    - {static} счёт: int
+  }
+  class Circle
+  interface Drawable
+}
+Фигура <|-- Circle
+Фигура <|-- Square
+Drawable <|.. Фигура
+Circle "1" *-- "many" Point : содержит >
+Square --> Point
+class Point {
+  +x: f32
+  +y: f32
+}
+note right of Circle : Круг радиуса r
+enum Color {
+  RED
+  GREEN
+}
+Фигура ..> Color : uses
+@enduml

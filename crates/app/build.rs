@@ -6,10 +6,12 @@ mod icon;
 fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    fs::write(out.join("logo.png"), icon::render(256).encode_png().unwrap()).unwrap();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let ico = PathBuf::from(env::var("OUT_DIR").unwrap()).join("folio.ico");
+    let ico = out.join("folio.ico");
     fs::write(&ico, icon_file(&[16, 20, 24, 32, 40, 48, 64, 128, 256])).unwrap();
     let mut resource = winresource::WindowsResource::new();
     resource.set_icon(ico.to_str().unwrap());
@@ -37,7 +39,8 @@ fn icon_file(sizes: &[u32]) -> Vec<u8> {
 }
 
 fn picture(side: u32) -> Vec<u8> {
-    let rgba = icon::render(side);
+    let pixels = icon::render(side);
+    let pixels = pixels.pixels();
     let mut out = Vec::new();
     out.extend_from_slice(&40u32.to_le_bytes());
     out.extend_from_slice(&(side as i32).to_le_bytes());
@@ -47,8 +50,8 @@ fn picture(side: u32) -> Vec<u8> {
     out.extend_from_slice(&[0u8; 24]);
     for y in (0..side as usize).rev() {
         for x in 0..side as usize {
-            let i = (y * side as usize + x) * 4;
-            out.extend_from_slice(&[rgba[i + 2], rgba[i + 1], rgba[i], rgba[i + 3]]);
+            let c = pixels[y * side as usize + x].demultiply();
+            out.extend_from_slice(&[c.blue(), c.green(), c.red(), c.alpha()]);
         }
     }
     // The mask is empty: the transparency does its work.

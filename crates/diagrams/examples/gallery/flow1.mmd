@@ -1,0 +1,18 @@
+flowchart TB
+    c1-->a2
+    subgraph one [Первая группа]
+    a1[Начало работы]-->a2{Всё готово?}
+    end
+    subgraph two [Second group]
+    direction LR
+    b1(Round)-->b2[(Database)]
+    b2 -.->|опционально| b3[[Subroutine]]
+    end
+    subgraph three
+    c1((Circle))==>c2>Flag]
+    end
+    one --> two
+    three --> two
+    two --> c2
+    a2 -- Да, конечно --> d[/Параллелограмм с длинным названием/]
+    a2 -- Нет --> e{{Hexagon}}

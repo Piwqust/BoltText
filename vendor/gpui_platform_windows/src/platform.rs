@@ -82,7 +82,7 @@ pub struct WindowsPlatform {
 }
 
 pub(crate) struct WindowsPlatformInner {
-    state: WindowsPlatformState,
+    pub(crate) state: WindowsPlatformState,
     raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
     // The below members will never change throughout the entire lifecycle of the app.
     validation_number: usize,
@@ -101,7 +101,7 @@ pub(crate) struct WindowsPlatformState {
     /// Shared with each window to coordinate draws across windows on the UI
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
-    graphics: RefCell<Option<GraphicsSession>>,
+    pub(crate) graphics: RefCell<Option<GraphicsSession>>,
     low_power_mode_enabled: Cell<bool>,
 }
 
@@ -443,7 +443,10 @@ impl WindowsPlatform {
                     Some(LPARAM(std::ptr::from_ref(recovered) as isize)),
                 );
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            // Folio: only a lost device needs a rest.
+            if !recovered.takes_over() {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
             unsafe {
                 SendMessageW(
                     platform_window.as_raw(),
@@ -1482,6 +1485,10 @@ impl WindowsPlatformInner {
             return Some(0);
         }
         self.state.graphics.replace(Some(graphics.clone()));
+        // Folio: nothing is lost, the windows go over one by one with their next frame, see `draw_window`.
+        if graphics.takes_over() {
+            return Some(0);
+        }
         self.broadcast_recovery_message(WM_GPUI_GPU_DEVICE_LOST, lparam);
         Some(0)
     }

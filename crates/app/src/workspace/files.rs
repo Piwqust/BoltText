@@ -1,12 +1,20 @@
-//! Opening, saving, and what others do to our files meanwhile.
+//! Opening, saving, moving, and what others do to our files meanwhile.
 
-use folio_core::syntax::Language;
+use folio_core::{folder, syntax::Language};
 
 use super::*;
+use crate::win;
 
 impl Workspace {
     /// Opens files one after another; the last one is shown.
     pub fn open(&mut self, requests: Vec<Request>, window: &mut Window, cx: &mut Context<Self>) {
+        if let [request] = &requests[..]
+            && let Some(opened) = desk::take_early(&request.path)
+        {
+            // Read while the window was being made: the first picture of it has the text already.
+            self.opened(request.path.clone(), opened, request, window, cx);
+            return crate::tick("the text is there");
+        }
         let home = i18n::home();
         cx.spawn_in(window, async move |this, cx| {
             for request in requests {
@@ -15,23 +23,31 @@ impl Workspace {
                 if !matches!(shown, Ok(false)) {
                     continue;
                 }
+                if request.create && !path.exists() && path.parent().is_some_and(Path::is_dir) {
+                    // A name given on the command line: the file appears with the first saving.
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        let editor = cx.new(|cx| Editor::empty_at(path, cx));
+                        this.add(Page::Text(editor), false, window, cx);
+                    });
+                    continue;
+                }
                 if path.is_dir() {
-                    let _ = this.update_in(cx, |this, window, cx| this.open_folder(path, window, cx));
+                    let _ = this.update_in(cx, |this, window, cx| this.open_folder(path, false, window, cx));
                     continue;
                 }
                 if FileKind::of(&path) == FileKind::Image && !request.as_text {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        let page = Page::Picture(path.clone(), cx.focus_handle());
-                        this.add(page, window, cx);
+                        let page = Page::Picture(picture_page(path.clone(), cx));
+                        this.add(page, request.preview, window, cx);
                     });
                     continue;
                 }
+                let charset = request.charset.or(request.as_text.then_some(Charset::UTF8));
                 let _ = this.update(cx, |this, cx| {
                     this.opening = Some(name_of(&path));
                     cx.notify();
                 });
-                let (file, charset, home) =
-                    (path.clone(), request.charset.or(request.as_text.then_some(Charset::UTF8)), home.clone());
+                let (file, home) = (path.clone(), home.clone());
                 let opened = cx.background_spawn(async move { file::open(&file, charset, home.as_deref()) }).await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.opening = None;
@@ -47,6 +63,7 @@ impl Workspace {
             t.path(cx).is_some_and(|p| same(&p, path)) && (!request.as_text || matches!(t.page, Page::Text(_)))
         });
         let Some(at) = found else { return false };
+        self.tabs[at].preview &= request.preview;
         self.show(at, window, cx);
         if let (Some((line, column)), Some(editor)) = (request.place, self.editor()) {
             editor.clone().update(cx, |editor, cx| editor.go_to(line, column, cx));
@@ -70,7 +87,10 @@ impl Workspace {
                     editor.update(cx, |editor, cx| editor.go_to(line, column, cx));
                 }
                 self.replace_bytes_of(&path, cx);
-                self.add(Page::Text(editor), window, cx);
+                if cx.global::<Settings>().open_for_reading {
+                    editor.update(cx, |editor, cx| editor.set_reading(true, cx));
+                }
+                self.add(Page::Text(editor), request.preview, window, cx);
                 if damaged {
                     let said = t(
                         "Some bytes of this file are no text and are shown as �. Saving would lose them.",
@@ -81,7 +101,7 @@ impl Workspace {
             }
             Ok(Opened::Bytes { .. }) => {
                 let view = cx.new(|cx| HexView::new(path.clone(), cx));
-                self.add(Page::Bytes(view), window, cx);
+                self.add(Page::Bytes(view), request.preview, window, cx);
             }
             Err(error) => {
                 let what = if error.kind() == std::io::ErrorKind::NotFound {
@@ -89,11 +109,11 @@ impl Workspace {
                 } else {
                     format!("{}: {error}", t("Couldn’t open", "Не удалось открыть"))
                 };
-                self.session.recent.retain(|p| *p != path);
+                desk::forget(Some(&path), cx);
                 return self.say(format!("{} — {what}", name_of(&path)), window, cx);
             }
         }
-        self.session.remember(&path);
+        desk::remember(&path, cx);
     }
 
     /// The bytes of a file make room for its text.
@@ -110,23 +130,23 @@ impl Workspace {
 
     /// Opens again what was open last time, and `requests` in front of it.
     pub fn restore(&mut self, mut requests: Vec<Request>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut active = self.session.active;
+        self.asleep = false;
+        let mut active = self.state.active;
         // What is asked for may be among them: then it only comes to the front.
         requests.retain(|request| {
-            let found =
-                self.session.files.iter().position(|f| f.path.as_deref().is_some_and(|p| same(p, &request.path)));
+            let found = self.state.files.iter().position(|f| f.path.as_deref().is_some_and(|p| same(p, &request.path)));
             active = found.unwrap_or(active);
             found.is_none()
         });
         let front = requests.is_empty();
-        self.pending = std::mem::take(&mut self.session.files).into_iter().enumerate().collect();
+        self.pending = std::mem::take(&mut self.state.files).into_iter().enumerate().collect();
         // The one to be seen comes first, the others while it is being read.
         self.pending.sort_by_key(|(number, _)| (*number != active, *number));
         let queue = self.pending.clone();
         if !requests.is_empty() {
             self.open(requests, window, cx);
         }
-        let (drafts, home) = (self.folder.join("drafts"), i18n::home());
+        let (drafts, home) = (Self::drafts_folder(cx), i18n::home());
         cx.spawn_in(window, async move |this, cx| {
             // The numbers they had last time and the tabs they are in now.
             let mut done: Vec<(usize, usize)> = Vec::new();
@@ -140,7 +160,7 @@ impl Workspace {
                         let before = done.iter().filter(|d| d.0 < number).max().map(|d| d.1);
                         let at = before.and_then(|id| this.tabs.iter().position(|t| t.id == id)).map_or(0, |at| at + 1);
                         done.push((number, this.next_id));
-                        this.add_behind(at, page, saved.draft.clone(), window, cx);
+                        this.add_behind(at, page, &saved, window, cx);
                         if front && number == active {
                             this.show(at, window, cx);
                         }
@@ -153,35 +173,25 @@ impl Workspace {
     }
 
     /// Adds a tab without bringing it to the front, unless it is the only one.
-    fn add_behind(
-        &mut self,
-        at: usize,
-        page: Page,
-        draft: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let events = self.listen_to(&page, window, cx);
-        self.tabs.insert(at, Tab { id: self.next_id, page, _events: events, draft: draft.map(|name| (name, 0)) });
-        self.next_id += 1;
+    fn add_behind(&mut self, at: usize, page: Page, saved: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = saved.draft.clone().map(|name| (name, 0));
+        let tab = Tab { draft, preview: saved.preview, ..self.new_tab(page, window, cx) };
+        self.tabs.insert(at, tab);
         if self.tabs.len() == 1 {
             self.show(0, window, cx);
         } else if at <= self.active {
             self.active += 1;
         }
+        self.tell_sidebar(cx);
     }
 
     pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         self.open(paths.iter().cloned().map(Request::new).collect(), window, cx);
     }
 
-    pub fn choose_files(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: !folders,
-            directories: folders,
-            multiple: !folders,
-            prompt: None,
-        });
+    pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
+        let answer = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = answer.await {
                 let _ = this.update_in(cx, |this, window, cx| {
@@ -192,13 +202,136 @@ impl Workspace {
         .detach();
     }
 
-    pub fn open_folder(&mut self, folder: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |sidebar, cx| sidebar.set_root(Some(folder), cx));
+    pub fn choose_folder(&mut self, add: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+        let answer = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = answer.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    paths.into_iter().for_each(|folder| this.open_folder(folder, add, window, cx))
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Shows a folder in the panel: beside those that are there, or instead of them.
+    pub fn open_folder(&mut self, folder: PathBuf, add: bool, _: &mut Window, cx: &mut Context<Self>) {
+        desk::remember(&folder, cx);
+        if cx.global::<Settings>().folders_in_new_window && !add && !self.sidebar.read(cx).roots().is_empty() {
+            let state = WindowState { folders: vec![folder], ..WindowState::default() };
+            return cx.spawn(async move |_, cx| drop(desk::open_window(state, Vec::new(), true, cx).await)).detach();
+        }
+        self.sidebar.update(cx, |sidebar, cx| match add {
+            true => sidebar.add_root(folder, cx),
+            false => sidebar.set_roots(vec![folder], cx),
+        });
         if !cx.global::<Settings>().sidebar {
             self.toggle_sidebar(cx);
         }
+    }
+
+    // ---- other names and places ----------------------------------------------------------------
+
+    /// Asks for another name of the file in front.
+    pub(super) fn rename_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.active_path(cx) else { return };
+        let old = name_of(&path);
+        let stem = old.rfind('.').filter(|at| *at > 0).unwrap_or(old.len());
+        let act: Rc<dyn Fn(&mut Self, String, &mut Window, &mut Context<Self>)> =
+            Rc::new(move |this, name, window, cx| {
+                if !folder::is_name(&name) {
+                    let said = t("Windows does not take this name", "Windows не примет такое имя");
+                    return this.say(format!("{said}: {name}"), window, cx);
+                }
+                let to = path.with_file_name(name);
+                if to != path {
+                    this.move_on_disk(&path, &to, window, cx);
+                }
+            });
+        self.ask_name(t("Rename", "Переименовать"), old, 0..stem, act, window, cx);
+    }
+
+    pub(super) fn move_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.active_path(cx) else { return };
+        let answer = cx.prompt_for_new_path(path.parent().unwrap_or(&path), Some(&name_of(&path)));
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(to))) = answer.await {
+                let _ = this.update_in(cx, |this, window, cx| this.move_on_disk(&path, &to, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn move_on_disk(&mut self, from: &Path, to: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, to) = (from.to_path_buf(), to.to_path_buf());
+        cx.spawn_in(window, async move |this, cx| {
+            let (a, b) = (from.clone(), to.clone());
+            let done = cx.background_spawn(async move { folder::rename(&a, &b) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok(()) => this.moved(&from, &to, window, cx),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let said = t("There is such a file already", "Такой файл уже есть");
+                        this.say(format!("{said}: {}", name_of(&to)), window, cx);
+                    }
+                    Err(error) => {
+                        this.say(format!("{}: {error}", t("Couldn’t move", "Не удалось переместить")), window, cx)
+                    }
+                }
+                this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
+            });
+        })
+        .detach();
+    }
+
+    /// A file or a folder has another path now. The open texts go with it.
+    pub(super) fn moved(&mut self, from: &Path, to: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        for tab in &mut self.tabs {
+            let Some(path) = tab.path(cx) else { continue };
+            let Ok(rest) = path.strip_prefix(from) else { continue };
+            let new = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
+            match &mut tab.page {
+                Page::Text(editor) => editor.update(cx, |editor, cx| editor.set_path(new, cx)),
+                Page::Bytes(view) => view.update(cx, |view, cx| {
+                    view.path = new;
+                    cx.notify();
+                }),
+                Page::Picture(view) => view.update(cx, |view, cx| {
+                    view.source = picture::Source::File(new);
+                    cx.notify();
+                }),
+            }
+        }
+        desk::forget(Some(from), cx);
+        self.tell_sidebar(cx);
+        self.set_title(window, cx);
         self.keep_soon(cx);
         cx.notify();
+    }
+
+    pub(super) fn recycle(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, hwnd) = (path.to_path_buf(), win::handle(window));
+        cx.spawn_in(window, async move |this, cx| {
+            let gone = path.clone();
+            let done = cx.background_spawn(async move { win::recycle(hwnd, &[gone]) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if done {
+                    // What was open and is as it was on the disk goes too.
+                    for at in (0..this.tabs.len()).rev() {
+                        let inside = this.tabs[at].path(cx).is_some_and(|p| p.starts_with(&path));
+                        if inside && !this.tabs[at].is_changed(cx) {
+                            this.close_now(at, window, cx);
+                        }
+                    }
+                } else {
+                    let said = t("Couldn’t delete", "Не удалось удалить");
+                    this.say(format!("{said}: {}", name_of(&path)), window, cx);
+                }
+                this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
+            });
+        })
+        .detach();
     }
 
     // ---- saving --------------------------------------------------------------------------------
@@ -254,7 +387,12 @@ impl Workspace {
                 format!("{}.{}", clean.trim(), if editor.read(cx).is_markdown() { "md" } else { "txt" })
             }
         };
-        let folder = old.as_deref().and_then(Path::parent).map(Path::to_path_buf).or(self.sidebar.read(cx).root());
+        let folder = old.as_deref().and_then(Path::parent).map(Path::to_path_buf).or(self
+            .sidebar
+            .read(cx)
+            .roots()
+            .first()
+            .cloned());
         let folder = folder
             .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Documents")))
             .unwrap_or_default();
@@ -275,6 +413,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let rule = cx.global::<Settings>().last_line;
+        editor.update(cx, |editor, cx| editor.end_with(rule, cx));
         let (rope, version, info) = {
             let editor = editor.read(cx);
             (editor.rope().clone(), editor.version(), editor.file.clone())
@@ -285,7 +425,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| match saved {
                 Ok(stamp) => {
                     editor.update(cx, |editor, cx| editor.saved(path.clone(), stamp, version, cx));
-                    this.session.remember(&path);
+                    desk::remember(&path, cx);
                     this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
                     this.tell_sidebar(cx);
                     this.set_title(window, cx);
@@ -378,33 +518,123 @@ impl Workspace {
         .detach();
     }
 
-    /// Notices files that were changed by others. One that has no changes here is simply read again.
-    pub fn look_at_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut again = Vec::new();
-        for tab in &self.tabs {
-            let Page::Text(editor) = &tab.page else { continue };
-            let (Some(path), Some(stamp)) = (editor.read(cx).file.path.clone(), editor.read(cx).file.stamp) else {
-                continue;
-            };
-            let Ok(now) = Stamp::of(&path) else { continue };
-            if now == stamp || self.asked.get(&path) == Some(&now) {
-                continue;
-            }
-            self.asked.insert(path.clone(), now);
-            again.push((editor.clone(), path));
+    /// Saves the file by itself when nothing has been written for a while.
+    pub(super) fn save_later(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Settings>();
+        let (on, wait) = (settings.auto_save, Duration::from_secs_f32(settings.auto_save_delay));
+        let tab = &mut self.tabs[at];
+        tab.saving = None;
+        let Page::Text(editor) = &tab.page else { return };
+        if !on || !editor.read(cx).is_changed() || editor.read(cx).file.path.is_none() {
+            return;
         }
-        for (editor, path) in again {
-            if editor.read(cx).is_changed() {
-                let said = t(
-                    "was changed by another program. Your changes are kept.",
-                    "изменила другая программа. Ваши правки на месте.",
-                );
-                self.say(format!("«{}» {said}", name_of(&path)), window, cx);
-            } else {
-                self.reload_editor(editor, None, window, cx);
-            }
-        }
+        let (editor, id) = (editor.clone(), tab.id);
+        tab.saving = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Not while somebody else has written into the file: that is for the person to decide.
+                let tab = this.tabs.iter().find(|t| t.id == id).filter(|t| t.strip.is_none());
+                let (path, stamp) = (editor.read(cx).file.path.clone(), editor.read(cx).file.stamp);
+                if let Some(path) = path.filter(|_| tab.is_some() && editor.read(cx).is_changed())
+                    && Stamp::of(&path).ok() == stamp
+                {
+                    this.write(editor, path, None, window, cx);
+                }
+            });
+        }));
     }
+
+    /// Notices files that were changed by others. One that has no changes here is simply read again. The disk is
+    /// asked on another thread: it may be far away.
+    pub fn look_at_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let files: Vec<(usize, PathBuf, Stamp)> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| {
+                let Page::Text(editor) = &tab.page else { return None };
+                let file = &editor.read(cx).file;
+                Some((tab.id, file.path.clone()?, file.stamp?))
+            })
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let work = async move {
+                let now = |path: &Path| match Stamp::of(path) {
+                    Ok(stamp) => Some(Some(stamp)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+                    // A disk that does not answer says nothing about the file.
+                    Err(_) => None,
+                };
+                let news = files.into_iter().filter_map(|(id, path, old)| {
+                    let now = now(&path)?;
+                    (now != Some(old)).then_some((id, path, old, now))
+                });
+                news.collect::<Vec<_>>()
+            };
+            for (id, path, old, now) in cx.background_spawn(work).await {
+                let _ = this.update_in(cx, |this, window, cx| this.changed_outside(id, path, old, now, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn changed_outside(
+        &mut self,
+        id: usize,
+        path: PathBuf,
+        old: Stamp,
+        now: Option<Stamp>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = self.tabs.iter().find(|t| t.id == id).and_then(|t| match &t.page {
+            Page::Text(editor) => Some(editor.clone()),
+            _ => None,
+        });
+        // It may have been saved or renamed here while the disk was asked.
+        let Some(editor) = editor.filter(|e| {
+            let file = &e.read(cx).file;
+            file.path.as_ref() == Some(&path) && file.stamp == Some(old)
+        }) else {
+            return;
+        };
+        if self.asked.get(&path) == Some(&now) {
+            return;
+        }
+        self.asked.insert(path, now);
+        let strip = if now.is_none() {
+            editor.update(cx, |editor, cx| editor.lost_file(cx));
+            Strip {
+                text: t(
+                    "This file is no longer on the disk. The text is still here.",
+                    "Этого файла больше нет на диске. Текст остался здесь.",
+                )
+                .into(),
+                answer: Some((
+                    t("Save again", "Сохранить снова"),
+                    Rc::new(|this, window, cx| this.save(false, None, window, cx)),
+                )),
+            }
+        } else if editor.read(cx).is_changed() {
+            Strip {
+                text: t(
+                    "Another program has changed this file. Your changes are still here.",
+                    "Другая программа изменила этот файл. Ваши правки на месте.",
+                )
+                .into(),
+                answer: Some((t("Take theirs", "Взять с диска"), Rc::new(|this, window, cx| this.reload(window, cx)))),
+            }
+        } else {
+            return self.reload_editor(editor, None, window, cx);
+        };
+        self.put_strip(id, Some(strip), cx);
+    }
+}
+
+fn picture_page(path: PathBuf, cx: &mut Context<Workspace>) -> Entity<PictureView> {
+    cx.new(|cx| PictureView::new(picture::Source::File(path), false, cx))
 }
 
 /// Whether two paths are one file: Windows does not mind capital letters.
@@ -434,7 +664,7 @@ fn saved_page(
     let editor = match (opened, saved.path.clone()) {
         (Some(Opened::Text(text)), path) => cx.new(|cx| Editor::new(path, text, cx)),
         (Some(Opened::Bytes { .. }), Some(path)) if FileKind::of(&path) == FileKind::Image => {
-            return Some(Page::Picture(path, cx.focus_handle()));
+            return Some(Page::Picture(picture_page(path, cx)));
         }
         (Some(Opened::Bytes { .. }), Some(path)) => return Some(Page::Bytes(cx.new(|cx| HexView::new(path, cx)))),
         // The file is gone; what was written is not.
@@ -458,6 +688,9 @@ fn saved_page(
             editor.take_draft(draft, cx);
         }
         editor.restore(saved.caret, saved.line, cx);
+        if saved.reading {
+            editor.set_reading(true, cx);
+        }
     });
     Some(Page::Text(editor))
 }

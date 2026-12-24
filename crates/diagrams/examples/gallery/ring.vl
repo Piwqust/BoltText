@@ -1,0 +1,6 @@
+{
+  "title": "Браузеры",
+  "data": {"values": [{"b": "Chrome", "s": 64}, {"b": "Safari", "s": 19}, {"b": "Edge", "s": 5}, {"b": "Firefox", "s": 3}, {"b": "Остальные", "s": 9}]},
+  "mark": {"type": "arc", "innerRadius": 60},
+  "encoding": {"theta": {"field": "s", "type": "quantitative"}, "color": {"field": "b", "type": "nominal", "sort": null}}
+}

@@ -1,0 +1,12 @@
+requirementDiagram
+    requirement скорость {
+    id: 1
+    text: "Программа открывает любой текстовый файл быстрее, чем человек успевает моргнуть"
+    risk: high
+    verifymethod: test
+    }
+    element test_entity {
+    type: simulation
+    docref: reqs/speed
+    }
+    test_entity - satisfies -> скорость

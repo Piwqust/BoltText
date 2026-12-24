@@ -1,0 +1,7 @@
+{
+  "data": {"values": [
+    {"date": "2012-01-03", "t": 5}, {"date": "2012-01-15", "t": 6}, {"date": "2012-02-10", "t": 8}, {"date": "2012-03-11", "t": 12}, {"date": "2012-04-20", "t": 15}, {"date": "2012-05-02", "t": 20}, {"date": "2012-05-22", "t": 24}
+  ]},
+  "mark": {"type": "area", "line": true, "point": true},
+  "encoding": {"x": {"timeUnit": "month", "field": "date"}, "y": {"aggregate": "mean", "field": "t"}}
+}

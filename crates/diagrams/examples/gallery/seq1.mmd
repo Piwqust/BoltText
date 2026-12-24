@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    actor U as Пользователь
+    participant A as Алиса
+    participant J as John
+    U->>A: Открыть файл
+    A->>+J: Hello John, how are you?
+    loop Каждую минуту
+        J->>J: Проверка здоровья
+    end
+    Note right of J: Rational thoughts<br/>prevail...
+    alt всё хорошо
+        J-->>A: Great!
+    else плохо
+        J--xA: Очень длинное сообщение об ошибке при чтении
+    end
+    J-->>-A: Jolly good!
+    Note over U,J: Общая заметка на троих
+    par Alice to Bob
+        A-)U: async
+    and Alice to John
+        A->>J: hi
+    end

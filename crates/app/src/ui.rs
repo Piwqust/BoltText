@@ -4,12 +4,8 @@ use std::borrow::Cow;
 
 use folio_core::kinds::FileKind;
 use gpui_kit::{
-    Action, AssetSource, IntoElement, Result, SharedString, Styled as _,
+    AssetSource, IntoElement, Result, SharedString, Styled as _,
     assets::{Assets as Common, IconName, icon_assets},
-    component::{
-        Icon, Sizable as _,
-        button::{Button, ButtonVariants as _},
-    },
     svg,
 };
 
@@ -199,6 +195,12 @@ impl AssetSource for Assets {
     }
 }
 
+/// The icon of the program.
+pub fn logo() -> std::sync::Arc<gpui_kit::Image> {
+    let png = include_bytes!(concat!(env!("OUT_DIR"), "/logo.png"));
+    std::sync::Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.to_vec()))
+}
+
 pub fn icon(name: IconName, size: f32) -> gpui_kit::Svg {
     svg().path(name.path()).size(u(size)).flex_none()
 }
@@ -212,16 +214,6 @@ pub fn file_icon(kind: FileKind) -> IconName {
         FileKind::Image => IconName::FileImage,
         FileKind::Other => IconName::Binary,
     }
-}
-
-/// A quiet button with a picture, its name and its key in the tooltip.
-pub fn tool(id: &'static str, name: IconName, tooltip: &'static str, action: &dyn Action) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .icon(Icon::empty().path(name.path()))
-        .tooltip_with_action(tooltip, action, None)
-        .accessibility_label(tooltip)
 }
 
 /// The name of a language as the person reads it.

@@ -1,0 +1,14 @@
+{
+  "title": "Stock prices",
+  "data": {"values": [
+    {"d": "2023-01-01", "s": "AAPL", "p": 130}, {"d": "2023-03-01", "s": "AAPL", "p": 145}, {"d": "2023-06-01", "s": "AAPL", "p": 180}, {"d": "2023-09-01", "s": "AAPL", "p": 170}, {"d": "2023-12-01", "s": "AAPL", "p": 190},
+    {"d": "2023-01-01", "s": "GOOG", "p": 90}, {"d": "2023-03-01", "s": "GOOG", "p": 92}, {"d": "2023-06-01", "s": "GOOG", "p": 123}, {"d": "2023-09-01", "s": "GOOG", "p": 135}, {"d": "2023-12-01", "s": "GOOG", "p": 132}
+  ]},
+  "mark": {"type": "line", "point": true, "interpolate": "monotone"},
+  "encoding": {
+    "x": {"field": "d", "type": "temporal", "title": "Date"},
+    "y": {"field": "p", "type": "quantitative", "axis": {"format": "$,.0f"}, "title": "Price"},
+    "color": {"field": "s", "type": "nominal"},
+    "tooltip": [{"field": "p"}]
+  }
+}

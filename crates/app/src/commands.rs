@@ -203,6 +203,7 @@ commands! {
     "theme.choose" Palette Window [] w::PickTheme, "Choose a theme…", "Выбрать тему…";
     "theme.switch" SunMoon Window [] w::ToggleAppearance, "Light or dark", "Светлая или тёмная";
 
+    "view.menu" Menu Window ["f10"] w::ShowMenu, "Menu", "Меню";
     "view.commands" Command Window ["f1" "ctrl-shift-p"] w::ShowCommands, "All commands", "Все команды";
     "view.reading" BookOpen Window ["ctrl-alt-r"] w::ToggleReading, "Reading mode", "Режим чтения";
     "view.source" CodeXml Window ["ctrl-e"] w::ToggleLive, "Source code", "Исходник";
@@ -227,6 +228,10 @@ commands! {
 
     "tabs.next" ArrowRight Window ["ctrl-pagedown" "ctrl-tab"] w::NextTab, "Next tab", "Следующая вкладка";
     "tabs.previous" ArrowLeft Window ["ctrl-pageup" "ctrl-shift-tab"] w::PreviousTab, "Previous tab", "Предыдущая вкладка";
+    "tabs.keep" Pin Window [] w::KeepTab, "Keep this tab", "Оставить эту вкладку";
+    "tabs.close-saved" X Window [] w::CloseSavedTabs, "Close saved tabs", "Закрыть сохранённые вкладки";
+    "tabs.close-all" X Window [] w::CloseAllTabs, "Close all tabs", "Закрыть все вкладки";
+    "tabs.to-window" AppWindow Window [] w::TabToNewWindow, "Move tab to a new window", "Перенести вкладку в новое окно";
     "tabs.reopen" Undo Window ["ctrl-alt-t"] w::ReopenTab, "Open the closed tab again", "Вернуть закрытую вкладку";
     "tabs.1" Hash Window ["ctrl-1"] w::Tab1, "Tab 1", "Вкладка 1";
     "tabs.2" Hash Window ["ctrl-2"] w::Tab2, "Tab 2", "Вкладка 2";

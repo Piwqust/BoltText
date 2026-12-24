@@ -1921,9 +1921,11 @@ dependencies = [
  "async-channel",
  "folio-core",
  "folio-diagrams",
+ "folio-spell",
  "gpui-kit",
  "image",
  "katex-native",
+ "png",
  "raw-window-handle",
  "regex",
  "resvg",
@@ -1962,6 +1964,11 @@ dependencies = [
 [[package]]
 name = "folio-diagrams"
 version = "0.1.0"
+dependencies = [
+ "mermaid-svg",
+ "resvg",
+ "serde_json",
+]
 
 [[package]]
 name = "folio-spell"
@@ -3198,8 +3205,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
 dependencies = [
  "anyhow",
  "etagere 0.2.15",
@@ -4420,6 +4425,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "mermaid-svg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "385c3195b4fe882d9f2f383060c9b1cb46511dfc5e2762dc617f132f2bb13543"
+dependencies = [
+ "thiserror 2.0.24",
 ]
 
 [[package]]

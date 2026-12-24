@@ -1,0 +1,36 @@
+@startuml
+title Вход в систему
+actor "Пользователь" as U #LightBlue
+box "Сервер" #LightGray
+participant "Web" as W
+control "Auth" as A
+database DB
+end box
+queue Jobs
+autonumber
+U -> W ++ : Открыть страницу
+W -> A ++ : Проверить **пароль**
+A ->> DB : select
+DB -->> A : строка
+note right of DB
+  Запрос идёт
+  по индексу
+end note
+alt пароль верный
+  A --> W : ok
+else пароль неверный
+  A --> W : отказ
+  W -x U : 401
+end
+deactivate A
+== Потом ==
+W -> W : убрать мусор
+... через 5 минут ...
+W ->o Jobs : задача
+ref over U, W : Смотри диаграмму «Оплата»
+return страница
+[-> U : звонок
+create Logger
+W -> Logger : начать
+destroy Logger
+@enduml

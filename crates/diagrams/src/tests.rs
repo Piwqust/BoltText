@@ -1,0 +1,257 @@
+//! Over all kinds at once: the sources of the gallery, whole, half-typed and spoilt.
+
+use std::{
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+    sync::Arc,
+    time::Instant,
+};
+
+use resvg::usvg;
+
+use crate::{Drawing, Kind, Mistake, Style, draw, paint_one};
+
+pub fn light() -> Style {
+    Style {
+        dark: false,
+        paper: [0xFD, 0xFC, 0xFA],
+        panel: [0xF6, 0xF3, 0xEE],
+        ink: [0x2A, 0x28, 0x25],
+        soft: [0x6E, 0x69, 0x62],
+        line: [0xE6, 0xE1, 0xD9],
+        accent: [0xBC, 0x52, 0x29],
+        font: "Inter".into(),
+        font_size: 14.0,
+    }
+}
+
+fn gallery() -> Vec<(String, Kind, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/gallery");
+    let mut all: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|file| {
+            let path = file.unwrap().path();
+            let kind = match path.extension().and_then(|end| end.to_str()) {
+                Some("mmd") => Kind::Mermaid,
+                Some("flow") => Kind::Flowchart,
+                Some("seq") => Kind::Sequence,
+                Some("puml") => Kind::PlantUml,
+                _ => Kind::VegaLite,
+            };
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, kind, fs::read_to_string(&path).unwrap().replace("\r\n", "\n"))
+        })
+        .collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(all.len() > 40);
+    all
+}
+
+/// Without the net under it, so that a panic is seen, but with the same room to go deep.
+fn bare(work: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().stack_size(256 << 20).spawn(work).unwrap().join().unwrap();
+}
+
+fn try_one(name: &str, kind: Kind, source: &str) -> Result<Drawing, Mistake> {
+    let start = Instant::now();
+    let drawn = paint_one(kind, source, &light());
+    assert!(start.elapsed().as_secs_f32() < 3.0, "{name} took {:?}:\n{source}", start.elapsed());
+    if let Ok(drawing) = &drawn {
+        for bad in ["NaN", "inf\"", "foreignObject", "<style", "<script", "<image", "href", "\u{200B}"] {
+            assert!(!drawing.svg.contains(bad), "{name}: {bad} in the drawing of\n{source}");
+        }
+        assert!(drawing.width >= 1.0 && drawing.height >= 1.0);
+    }
+    if let Err(mistake) = &drawn {
+        let last = source.lines().count();
+        assert!(mistake.line.is_none_or(|line| line < last.max(1)), "{name}: {mistake:?} of {last} lines");
+        assert!(!mistake.text.is_empty());
+    }
+    drawn
+}
+
+#[test]
+fn everything_is_drawn_and_can_be_read() {
+    let mut options = usvg::Options::default();
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/assets/fonts");
+    Arc::make_mut(&mut options.fontdb).load_fonts_dir(&fonts);
+    for (name, kind, source) in gallery() {
+        for size in [14.0, 18.0] {
+            let style = Style { font_size: size, dark: size > 14.0, ..light() };
+            let drawing = draw(kind, &source, &style).unwrap_or_else(|mistake| panic!("{name}: {mistake:?}"));
+            let tree = usvg::Tree::from_str(&drawing.svg, &options).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!((tree.size().width(), tree.size().height()), (drawing.width, drawing.height), "{name}");
+            if fonts.exists() {
+                inside(&name, tree.root(), &drawing);
+            }
+        }
+    }
+}
+
+/// No text may go over the edge.
+fn inside(name: &str, group: &usvg::Group, drawing: &Drawing) {
+    for one in group.children() {
+        match one {
+            usvg::Node::Group(group) => inside(name, group, drawing),
+            usvg::Node::Text(text) => {
+                let place = text.abs_bounding_box();
+                let fits = place.left() >= -1.0
+                    && place.top() >= -1.0
+                    && place.right() <= drawing.width + 1.0
+                    && place.bottom() <= drawing.height + 1.0;
+                let words: String = text.chunks().iter().map(|chunk| chunk.text()).collect();
+                assert!(fits, "{name}: \"{words}\" at {place:?} of {}x{}", drawing.width, drawing.height);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn half_typed_sources_do_no_harm() {
+    bare(|| {
+        for (name, kind, source) in gallery() {
+            for (at, _) in source.char_indices() {
+                _ = try_one(&name, kind, &source[..at]);
+            }
+        }
+    });
+}
+
+#[test]
+fn spoilt_sources_do_no_harm() {
+    bare(|| {
+        let mut seed = 7 + rounds() as u64;
+        let mut next = move |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below.max(1)
+        };
+        let mut bad: Vec<String> = Vec::new();
+        const BITS: [&str; 24] = [
+            "\"", "(", ")", "[", "]", "{", "}", "-->", ":", ";", "\n", " ", "<", ">", "|", "end\n", "#", "-", "0",
+            "1e309", "Ж", "日本", "🙂", "\t",
+        ];
+        for (name, kind, source) in gallery() {
+            let letters: Vec<char> = source.chars().collect();
+            for _ in 0..rounds() {
+                let mut spoilt = letters.clone();
+                for _ in 0..1 + next(4) {
+                    let (from, long) = (next(spoilt.len()), next(12));
+                    let to = (from + long).min(spoilt.len());
+                    match next(3) {
+                        0 => drop(spoilt.drain(from..to)),
+                        1 => {
+                            let part = spoilt[from..to].to_vec();
+                            let at = next(spoilt.len());
+                            spoilt.splice(at..at, part);
+                        }
+                        _ => drop(spoilt.splice(from..from, BITS[next(BITS.len())].chars())),
+                    }
+                }
+                let spoilt = spoilt.into_iter().collect::<String>();
+                let done = catch_unwind(AssertUnwindSafe(|| _ = try_one(&name, kind, &spoilt)));
+                if done.is_err() {
+                    bad.push(format!("{name}:\n{spoilt}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} of them, the first is {}", bad.len(), bad[0]);
+    });
+}
+
+/// `DIAGRAM_ROUNDS=5000` looks longer for trouble.
+fn rounds() -> usize {
+    std::env::var("DIAGRAM_ROUNDS").ok().and_then(|rounds| rounds.parse().ok()).unwrap_or(60)
+}
+
+#[test]
+fn nothing_is_too_deep_or_too_long() {
+    let many = |text: &str, count: usize| text.repeat(count);
+    let cases = [
+        (Kind::Mermaid, format!("sequenceDiagram\n{}", many("loop a\n", 5000))),
+        (Kind::Mermaid, format!("sequenceDiagram\n{}A->>B: x\n{}", many("alt a\n", 3000), many("end\n", 3000))),
+        (Kind::Mermaid, format!("flowchart TD\n{}", many("subgraph a\n", 4000))),
+        (Kind::Mermaid, format!("flowchart TD\n{}", many("A[", 20_000))),
+        (Kind::Mermaid, format!("stateDiagram-v2\n{}", many("state a {\n", 4000))),
+        (Kind::Mermaid, (0..300).map(|n| format!("{}x\n", many(" ", n))).fold("mindmap\n".into(), |a, b| a + &b)),
+        (
+            Kind::Mermaid,
+            (0..900).map(|n| format!("a{n} --> a{}\n", n * 7 % 90)).fold("graph LR\n".into(), |a, b| a + &b),
+        ),
+        (Kind::Mermaid, format!("zenuml\n{}", many("a.b() {\n", 5000))),
+        (Kind::Mermaid, format!("block-beta\n{}", many("block:a\n", 5000))),
+        (Kind::VegaLite, many("[", 100_000)),
+        (Kind::VegaLite, many("{\"layer\":[", 1000)),
+        (Kind::PlantUml, format!("start\n{}", many("if (a) then (b)\n", 5000))),
+        (Kind::PlantUml, format!("start\n{}", many("if (a) then (b)\nelseif (c) then (d)\n", 1500))),
+        (Kind::PlantUml, format!("start\n{}", many("fork\n", 5000))),
+        (Kind::PlantUml, format!("class A\n{}", many("package x {\n", 5000))),
+        (Kind::PlantUml, format!("[A] --> [B]\n{}", many("node x {\n", 5000))),
+        (Kind::PlantUml, format!("@startmindmap\n{}", (1..200).map(|n| many("*", n) + " a\n").collect::<String>())),
+        (Kind::Sequence, many("A->B: x\n", 5000)),
+        (Kind::Flowchart, format!("a=>start: x\n{}", many("a->a\n", 5000))),
+    ];
+    for (kind, source) in cases {
+        let start = Instant::now();
+        let drawn = draw(kind, &source, &light());
+        let head: String = source.chars().take(30).collect();
+        assert!(start.elapsed().as_secs() < 7, "{kind:?} {head}");
+        if let Err(mistake) = drawn {
+            assert_ne!(mistake.text, "this diagram cannot be drawn", "{kind:?} {head}");
+        }
+    }
+}
+
+#[test]
+fn wrong_sources_say_why() {
+    for (kind, source, line) in [
+        (Kind::Mermaid, "", None),
+        (Kind::Mermaid, "  \n ", None),
+        (Kind::Mermaid, "flowchart", None),
+        (Kind::Mermaid, "\nfoo\n A-->B", Some(1)),
+        (Kind::Mermaid, "pie\n\"a\" : x", Some(1)),
+        (Kind::Mermaid, "---\ntitle: x\n---\npie\n\"a\" : x", Some(4)),
+        (Kind::Mermaid, "%%{init: {}}%%\n%%{init: {\n}}%%\npie\n\"a\" : x", Some(4)),
+        (Kind::Flowchart, "", None),
+        (Kind::Flowchart, "st=>nothing: x", Some(0)),
+        (Kind::Sequence, "A->B: x\n???", Some(1)),
+        (Kind::PlantUml, "@startuml\n@enduml", None),
+        (Kind::PlantUml, "@startgantt\nx", Some(0)),
+        (Kind::VegaLite, "{\n\"mark\": bar", Some(1)),
+        (Kind::VegaLite, "{}", None),
+        (Kind::VegaLite, "[]", None),
+        (Kind::VegaLite, "{\"mark\":\"bar\",\"data\":{\"url\":\"https://example.com/x.json\"}}", None),
+    ] {
+        let mistake = draw(kind, source, &light()).expect_err(source);
+        assert_eq!(mistake.line, line, "{source:?}: {}", mistake.text);
+        println!("{kind:?}: {}", mistake.text);
+    }
+}
+
+#[test]
+fn odd_styles_do_no_harm() {
+    for (font, size) in [("\"Fancy\" & <Co>", 14.0), ("", 0.0), ("JetBrains Mono", f32::NAN), ("x", 1e9)] {
+        let style = Style { font: font.into(), font_size: size, ..light() };
+        let drawing = draw(Kind::Mermaid, "graph TD\nA-->B", &style).unwrap();
+        usvg::Tree::from_str(&drawing.svg, &usvg::Options::default()).unwrap();
+    }
+}
+
+#[test]
+fn what_somebody_writes_stays_text() {
+    let source = "sequenceDiagram\nA->>B: <script>alert(1)</script> & \"x\"\nNote over A: <img src=x onerror=y>";
+    let drawing = draw(Kind::Mermaid, source, &light()).unwrap();
+    assert!(!drawing.svg.contains("<script") && !drawing.svg.contains("<img"));
+    let source = "graph TD\nA[\"<a href='http://x'>l</a>\"]\nclick A \"http://y\"\nstyle A fill:url(http://z)";
+    let drawing = draw(Kind::Mermaid, source, &light()).unwrap();
+    assert!(!drawing.svg.replace("http://www.w3.org", "").contains("http"));
+}
+
+#[test]
+fn kinds_by_their_words() {
+    assert_eq!(Kind::of(" Mermaid "), Some(Kind::Mermaid));
+    assert_eq!(Kind::of("vega-lite"), Some(Kind::VegaLite));
+    assert_eq!(Kind::of("puml"), Some(Kind::PlantUml));
+    assert_eq!(Kind::of("rust"), None);
+}

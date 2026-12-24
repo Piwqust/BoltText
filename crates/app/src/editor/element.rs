@@ -6,8 +6,8 @@ use folio_core::{buffer::Lines as _, markdown::LineKind};
 use gpui_kit::{
     App, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
     Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollEvent, ShapedLine, Style, TextAlign, Window, fill,
-    point, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollEvent, ShapedLine, Style, TextAlign,
+    UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use super::{
@@ -47,6 +47,7 @@ pub(super) struct Picture {
     selected: Vec<Rect>,
     brackets: Vec<Rect>,
     unfinished: Vec<Rect>,
+    misspelled: Vec<Rect>,
     caret: Option<Rect>,
     hint: Option<(f32, ShapedLine)>,
     veils: Vec<Rect>,
@@ -329,7 +330,7 @@ impl Editor {
     }
 
     /// The strips of a range of the text on the screen.
-    fn strips(
+    pub(super) fn strips(
         &mut self,
         range: &Range<usize>,
         with_ends: bool,
@@ -407,6 +408,7 @@ impl Editor {
             let strips = self.strips(&marked, false, height, window, cx);
             picture.unfinished = strips.into_iter().map(|r| Rect { y: r.y + r.h - 4.0, h: 1.5, ..r }).collect();
         }
+        picture.misspelled = self.mistakes(height, window, cx);
         if !self.found.is_empty()
             && let (Some(first), Some(last)) = (self.frame.lines.first(), self.frame.lines.last())
         {
@@ -675,6 +677,11 @@ impl Picture {
             }
             for (y, block) in &self.rows {
                 self.paint_block(block, *y, origin, look, window, cx);
+            }
+            for word in &self.misspelled {
+                let wave = UnderlineStyle { color: Some(look.red), thickness: px(1.0), wavy: true };
+                let place = within(&Rect { y: word.y + word.h - 6.0, h: 1.0, ..*word });
+                window.paint_underline(place.origin, place.size.width, &wave);
             }
             for strip in &self.unfinished {
                 window.paint_quad(fill(within(strip), look.ink.opacity(0.6)));

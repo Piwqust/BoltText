@@ -51,6 +51,11 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     println!("opened after {} ms", start.elapsed().as_millis());
                     rest = 350;
                 }
+                // Somebody else writes into a file.
+                "outside" => {
+                    let (path, text) = line["outside ".len()..].split_once(" | ").expect("a path | a text");
+                    std::fs::write(path, text).expect("a file");
+                }
                 "do" => {
                     let _ = window.update(cx, |_, window, cx| match cx.build_action(words[1], None) {
                         Ok(action) => window.dispatch_action(action, cx),
@@ -59,7 +64,8 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     rest = 250;
                 }
                 "theme" => cx.update(|cx| {
-                    let (name, dark) = (words[1].to_string(), has("dark"));
+                    let name = line["theme ".len()..].trim_end_matches(" dark").to_string();
+                    let dark = has("dark");
                     settings::adjust(cx, |s| {
                         s.appearance = if dark { settings::Appearance::Dark } else { settings::Appearance::Light };
                         *(if dark { &mut s.dark_theme } else { &mut s.light_theme }) = name;
@@ -79,6 +85,11 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                             "wrap" => s.wrap = on,
                             "sidebar" => s.sidebar = on,
                             "zoom" => s.interface_zoom = value.parse().expect("a number"),
+                            "toc" => s.toc = on,
+                            "toc_right" => s.toc_right = on,
+                            "russian" => s.language = Some(if on { "ru" } else { "en" }.into()),
+                            "spelling" => s.spelling = on,
+                            "stay_ready" => s.stay_ready = on,
                             other => println!("what is “{other}”?"),
                         }
                     });

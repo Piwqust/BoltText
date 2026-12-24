@@ -1,16 +1,16 @@
 //! The few things asked of Windows directly.
 
-use std::{ffi::c_void, mem, path::Path, ptr};
+use std::{ffi::c_void, mem, os::windows::ffi::OsStrExt as _, path::Path, ptr};
 
 use gpui_kit::Window;
 use raw_window_handle::RawWindowHandle;
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, GetLastError, HWND, INVALID_HANDLE_VALUE,
-        RECT,
+        CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, FILETIME, GENERIC_WRITE, GetLastError, HWND,
+        INVALID_HANDLE_VALUE, RECT, SYSTEMTIME,
     },
     Graphics::{
-        Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
             DeleteObject, GdiFlush, GetDC, ReleaseDC, SelectObject,
@@ -22,17 +22,27 @@ use windows_sys::Win32::{
         },
         Xps::PrintWindow,
     },
-    System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+    System::{
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+        },
+        Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW},
+        SystemInformation::GetSystemTimePreciseAsFileTime,
+        Threading::{GetCurrentProcess, GetProcessTimes, SetProcessWorkingSetSize},
+        Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
     },
     UI::{
         HiDpi::GetDpiForWindow,
+        Shell::{
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHARD_PATHW, SHAddToRecentDocs,
+            SHFILEOPSTRUCTW, SHFileOperationW,
+        },
         WindowsAndMessaging::{
-            AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, IsIconic, LWA_ALPHA, SW_RESTORE,
-            SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TRANSPARENT,
+            AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST,
+            IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+            SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
         },
     },
 };
@@ -43,13 +53,6 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// Milliseconds since Windows began to start this program.
 pub fn age() -> f64 {
-    use windows_sys::Win32::{
-        Foundation::FILETIME,
-        System::{
-            SystemInformation::GetSystemTimePreciseAsFileTime,
-            Threading::{GetCurrentProcess, GetProcessTimes},
-        },
-    };
     let number = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
     unsafe {
         let (mut born, mut now, mut other): (FILETIME, FILETIME, [FILETIME; 3]) = mem::zeroed();
@@ -77,6 +80,93 @@ pub fn bring_up(hwnd: isize) {
         let hwnd = hwnd as HWND;
         ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
         SetForegroundWindow(hwnd);
+    }
+}
+
+pub fn hide(hwnd: isize) {
+    unsafe { ShowWindow(hwnd as HWND, SW_HIDE) };
+}
+
+/// As if somebody had pressed the cross.
+pub fn ask_to_close(hwnd: isize) {
+    unsafe { PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0) };
+}
+
+/// A covered window is there and is drawn, but cannot be seen.
+pub fn cover(hwnd: isize, on: bool) {
+    let on = on as i32;
+    unsafe { DwmSetWindowAttribute(hwnd as HWND, DWMWA_CLOAK as u32, ptr::from_ref(&on).cast(), 4) };
+}
+
+/// Gives back the memory that is not needed while nobody works here. It comes again by itself.
+pub fn trim() {
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+pub fn keep_on_top(hwnd: isize, on: bool) {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(hwnd as HWND, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+}
+
+/// Moves files and folders into the recycle bin.
+pub fn recycle(hwnd: isize, paths: &[std::path::PathBuf]) -> bool {
+    let mut list: Vec<u16> = Vec::new();
+    for path in paths {
+        list.extend(path.as_os_str().encode_wide().chain(Some(0)));
+    }
+    list.push(0);
+    unsafe {
+        let mut order: SHFILEOPSTRUCTW = mem::zeroed();
+        order.hwnd = hwnd as HWND;
+        order.wFunc = FO_DELETE;
+        order.pFrom = list.as_ptr();
+        order.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
+        SHFileOperationW(&mut order) == 0 && order.fAnyOperationsAborted == 0
+    }
+}
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Whether Folio gets ready by itself when the person signs in, so that the first file opens at once too.
+pub fn starts_with_windows() -> bool {
+    unsafe {
+        let (key, name) = (wide(RUN), wide("Folio"));
+        let none = ptr::null_mut();
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, none, none.cast(), ptr::null_mut())
+            == 0
+    }
+}
+
+pub fn start_with_windows(on: bool) -> bool {
+    let (key, name) = (wide(RUN), wide("Folio"));
+    unsafe {
+        if !on {
+            return RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) == 0;
+        }
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let command = wide(&format!("\"{}\" --ready", exe.display()));
+        let bytes = (command.len() * 2) as u32;
+        RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, command.as_ptr().cast(), bytes) == 0
+    }
+}
+
+/// Windows lists files opened lately when one clicks the button in the taskbar with the right mouse button.
+pub fn add_to_jump_list(path: &Path) {
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe { SHAddToRecentDocs(SHARD_PATHW as u32, path.as_ptr().cast()) };
+}
+
+/// A moment as the clock on the wall shows it: year, month, day, hour, minute.
+pub fn wall_time(time: std::time::SystemTime) -> Option<[u16; 5]> {
+    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    // Windows counts tenths of a microsecond from 1601.
+    let ticks = since.as_nanos() as u64 / 100 + 116_444_736_000_000_000;
+    unsafe {
+        let there = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        let (mut utc, mut here): (SYSTEMTIME, SYSTEMTIME) = mem::zeroed();
+        let done = FileTimeToSystemTime(&there, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(ptr::null(), &utc, &mut here) != 0;
+        done.then_some([here.wYear, here.wMonth, here.wDay, here.wHour, here.wMinute])
     }
 }
 
@@ -140,13 +230,18 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
 // One window for all files. The first Folio listens on a pipe; those started later tell it what to open and
 // leave.
 
-pub fn pipe_name() -> String {
+/// Everybody at this computer has a Folio of his own, and so has every folder of settings.
+pub fn pipe_name(folder: Option<&Path>) -> String {
+    use std::hash::{Hash as _, Hasher as _};
     let user: String = std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).collect();
-    format!(r"\\.\pipe\folio-{user}")
+    let Some(folder) = folder else { return format!(r"\\.\pipe\folio-{user}") };
+    let mut hash = std::hash::DefaultHasher::new();
+    folder.to_string_lossy().to_lowercase().hash(&mut hash);
+    format!(r"\\.\pipe\folio-{user}-{:x}", hash.finish())
 }
 
-/// Hands the files over to the Folio that is running. False: there is none.
-pub fn hand_over(pipe: &str, files: &[std::path::PathBuf]) -> bool {
+/// Tells the Folio that is running what to do. False: there is none.
+pub fn hand_over(pipe: &str, text: &str) -> bool {
     let name = wide(pipe);
     unsafe {
         let pipe = loop {
@@ -163,8 +258,7 @@ pub fn hand_over(pipe: &str, files: &[std::path::PathBuf]) -> bool {
         if GetNamedPipeServerProcessId(pipe, &mut process) != 0 {
             AllowSetForegroundWindow(process);
         }
-        let text = files.iter().map(|f| f.to_string_lossy()).collect::<Vec<_>>().join("\n");
-        let bytes = if text.is_empty() { b"\n".to_vec() } else { text.into_bytes() };
+        let bytes = if text.is_empty() { b"\n" } else { text.as_bytes() };
         let mut written = 0;
         let done = WriteFile(pipe, bytes.as_ptr(), bytes.len() as u32, &mut written, ptr::null_mut()) != 0;
         CloseHandle(pipe);
@@ -173,7 +267,7 @@ pub fn hand_over(pipe: &str, files: &[std::path::PathBuf]) -> bool {
 }
 
 /// Listens for others on a thread of its own.
-pub fn listen(pipe: &str, tell: impl Fn(Vec<std::path::PathBuf>) + Send + 'static) {
+pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
     let name = wide(pipe);
     std::thread::spawn(move || unsafe {
         let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
@@ -203,33 +297,39 @@ pub fn listen(pipe: &str, tell: impl Fn(Vec<std::path::PathBuf>) + Send + 'stati
                 all.extend_from_slice(&part[..read as usize]);
             }
             DisconnectNamedPipe(pipe);
-            tell(String::from_utf8_lossy(&all).lines().filter(|l| !l.is_empty()).map(Into::into).collect());
+            tell(String::from_utf8_lossy(&all).into_owned());
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{path::PathBuf, sync::mpsc, time::Duration};
+    use std::{sync::mpsc, time::Duration};
 
     use super::*;
 
     #[test]
     fn a_second_folio_hands_its_files_to_the_first() {
         let pipe = format!(r"\\.\pipe\folio-test-{}", std::process::id());
-        let files = vec![PathBuf::from(r"C:\тексты\письмо маме.txt"), PathBuf::from("b.md")];
-        assert!(!hand_over(&pipe, &files), "nobody is there yet");
+        let files = "C:\\тексты\\письмо маме.txt\nb.md";
+        assert!(!hand_over(&pipe, files), "nobody is there yet");
         let (tell, hear) = mpsc::channel();
         listen(&pipe, move |files| tell.send(files).unwrap());
         for round in 0..3 {
             let sent = (0..100).any(|_| {
                 std::thread::sleep(Duration::from_millis(5));
-                hand_over(&pipe, &files)
+                hand_over(&pipe, files)
             });
             assert!(sent, "round {round}");
             assert_eq!(hear.recv_timeout(Duration::from_secs(5)).unwrap(), files);
         }
-        assert!(hand_over(&pipe, &[]), "without files it only comes to the front");
-        assert!(hear.recv_timeout(Duration::from_secs(5)).unwrap().is_empty());
+        assert!(hand_over(&pipe, ""), "without files it only comes to the front");
+        assert!(hear.recv_timeout(Duration::from_secs(5)).unwrap().trim().is_empty());
+    }
+
+    #[test]
+    fn time_is_told_as_on_the_wall() {
+        let [year, month, day, hour, minute] = wall_time(std::time::SystemTime::now()).unwrap();
+        assert!(year >= 2026 && (1..=12).contains(&month) && (1..=31).contains(&day) && hour < 24 && minute < 60);
     }
 }

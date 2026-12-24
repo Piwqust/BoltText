@@ -18,12 +18,13 @@ mod look_tests;
 mod markup;
 mod math;
 mod sketch;
+pub mod spelling;
 
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     sync::{
         Arc,
@@ -62,7 +63,7 @@ use self::{
     sketch::{Sketches, SvgFile, SvgFiles},
 };
 use crate::{
-    settings::Settings,
+    settings::{LastLine, Settings},
     theme::{Look, look},
 };
 
@@ -195,6 +196,10 @@ pub struct Editor {
     folds: Folds,
     /// How far the lines of code that are not broken are moved to the left, by the first line of the block.
     pushed: HashMap<usize, f32>,
+    /// How large the SVG pictures of the text were asked for.
+    svg_scale: f32,
+    /// Nothing can be written, and a click opens links.
+    pub reading: bool,
 
     setting: Option<Setting>,
     /// Layouts made before this number changed are of no use.
@@ -238,6 +243,7 @@ pub struct Editor {
 
     stats: Stats,
     counting: Option<Task<()>>,
+    spelling: Option<spelling::Spelling>,
     /// What one step of indent is in this file.
     indent: String,
 }
@@ -280,6 +286,8 @@ impl Editor {
             sketches: Sketches::default(),
             folds: Folds::default(),
             pushed: HashMap::new(),
+            svg_scale: 1.0,
+            reading: false,
             setting: None,
             epoch: 0,
             layouts: HashMap::new(),
@@ -310,6 +318,7 @@ impl Editor {
             find_error: None,
             stats: Stats::default(),
             counting: None,
+            spelling: None,
             indent,
         };
         this.parse(cx);
@@ -317,19 +326,29 @@ impl Editor {
         this
     }
 
+    /// A new page, written as the settings want it.
     pub fn empty(cx: &mut Context<Self>) -> Self {
-        let opened = OpenedText {
-            rope: Rope::new(),
-            charset: Charset::UTF8,
-            ending: LineEnding::native(),
-            stamp: Stamp::of(Path::new("."))
-                .unwrap_or_else(|_| Stamp::of(&std::env::temp_dir()).expect("the temporary folder exists")),
-            readonly: false,
-            damaged: false,
-        };
-        let mut this = Self::new(None, opened, cx);
-        // A new page is for writing: Markdown until its name says something else.
+        let settings = cx.global::<Settings>();
+        let charset = Charset::offered().find(|c| c.name() == settings.new_charset);
+        let ending = settings.new_ending.as_deref().and_then(LineEnding::by_name);
+        let mut this = Self::with_text(OpenedText::of(""), cx);
+        this.file.charset = charset.unwrap_or(Charset::UTF8);
+        this.file.ending = ending.unwrap_or_else(LineEnding::native);
+        this
+    }
+
+    /// Markdown that belongs to no file yet.
+    pub fn with_text(text: OpenedText, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(None, text, cx);
         this.set_language(Language::by_word("markdown"), cx);
+        this
+    }
+
+    /// A page for a file that is not there yet.
+    pub fn empty_at(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::empty(cx);
+        this.set_language(Language::of_file(Some(&path), ""), cx);
+        this.file.path = Some(path);
         this
     }
 
@@ -422,6 +441,9 @@ impl Editor {
     }
 
     fn may_write(&self, cx: &mut Context<Self>) -> bool {
+        if self.reading {
+            return false;
+        }
         if self.file.readonly {
             let said = crate::i18n::t("This file may only be read.", "Этот файл открыт только для чтения.");
             cx.emit(EditorEvent::Say(said.into()));
@@ -557,6 +579,43 @@ impl Editor {
         }
         cx.emit(EditorEvent::Moved);
         cx.notify();
+    }
+
+    /// Its file is gone from the disk: what is here is all there is.
+    pub fn lost_file(&mut self, cx: &mut Context<Self>) {
+        self.file.stamp = None;
+        self.buffer.mark_unsaved();
+        cx.emit(EditorEvent::Edited);
+        cx.notify();
+    }
+
+    /// The file has another name or place now.
+    pub fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let language = Language::of_file(Some(&path), &self.rope().line_text(0));
+        self.file.path = Some(path);
+        if language != self.language {
+            self.set_language(language, cx);
+        }
+        // Pictures beside the text are looked for in its folder.
+        self.epoch += 1;
+        cx.notify();
+    }
+
+    /// Before saving: the line breaks at the end of the text as the settings want them.
+    pub fn end_with(&mut self, rule: LastLine, cx: &mut Context<Self>) {
+        let rope = self.rope();
+        let len = rope.len();
+        let from = (0..len).rev().take_while(|at| rope.byte(*at) == b'\n').last().unwrap_or(len);
+        let wanted = match rule {
+            LastLine::Keep => return,
+            LastLine::One if from > 0 => "\n",
+            _ => "",
+        };
+        if len - from != wanted.len() {
+            let clip = |at: usize| at.min(from + wanted.len());
+            let after = Selection { anchor: clip(self.selection.anchor), head: clip(self.selection.head) };
+            self.replace(from..len, wanted, after, Doing::Other, cx);
+        }
     }
 
     /// The file was changed by somebody else: its text comes in as one step that can be taken back.
@@ -781,7 +840,7 @@ impl Editor {
             return 0;
         }
         let mut hash = DefaultHasher::new();
-        if self.touch.start <= range.end && range.start <= self.touch.end {
+        if self.is_touched(range) {
             self.touch.hash(&mut hash);
         }
         self.is_block_touched(line).hash(&mut hash);
@@ -799,7 +858,15 @@ impl Editor {
         block.and_then(|b| self.pushed.get(&b.start)).copied().unwrap_or(0.0)
     }
 
+    /// The marks in this part of the text are shown. Who only reads never sees them.
+    fn is_touched(&self, range: &Range<usize>) -> bool {
+        !self.reading && self.touch.start <= range.end && range.start <= self.touch.end
+    }
+
     fn is_block_touched(&self, line: usize) -> bool {
+        if self.reading {
+            return false;
+        }
         let Some(doc) = &self.doc else { return false };
         let caret = self.rope().line_of(self.touch.start);
         !matches!(doc.line(line).kind, LineKind::Table { .. })
@@ -850,7 +917,7 @@ impl Editor {
             return (env.code(&text, self.highlighter.spans(line), width), true);
         };
         let info = doc.line(line);
-        let touched = self.touch.start <= range.end && range.start <= self.touch.end;
+        let touched = self.is_touched(&range);
         let part = self.part(line, &doc, &env, window, cx);
         let (mut closed, mut under, mut note, mut whole) = (None, None, None, None);
         match part {
@@ -1018,7 +1085,8 @@ impl Editor {
         };
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
             let zoom = self.setting.as_ref().map_or(1.0, |s| s.ty.zoom);
-            let file = SvgFile::new(path, window.scale_factor() * zoom);
+            self.svg_scale = window.scale_factor() * zoom;
+            let file = SvgFile::new(path, self.svg_scale);
             let opened = if self.drawing {
                 window.use_asset::<SvgFiles>(&file, cx)
             } else {
@@ -1573,6 +1641,24 @@ impl Editor {
     pub fn stop_finding(&mut self, cx: &mut Context<Self>) {
         self.query.text.clear();
         self.find_again(false, cx);
+    }
+
+    pub fn set_reading(&mut self, reading: bool, cx: &mut Context<Self>) {
+        self.reading = reading;
+        self.epoch += 1;
+        cx.emit(EditorEvent::Moved);
+        cx.notify();
+    }
+
+    /// Pictures are read from the disk again.
+    pub fn reload_pictures(&mut self, cx: &mut Context<Self>) {
+        let addresses = self.doc.iter().flat_map(|doc| doc.urls.iter());
+        for path in addresses.filter_map(|address| self.local(address)) {
+            cx.remove_asset::<SvgFiles>(&SvgFile::new(path.clone(), self.svg_scale));
+            cx.remove_asset::<ImgResourceLoader>(&Resource::Path(path.into()));
+        }
+        self.epoch += 1;
+        cx.notify();
     }
 
     pub fn set_live(&mut self, live: bool, cx: &mut Context<Self>) {

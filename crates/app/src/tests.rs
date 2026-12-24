@@ -2,12 +2,10 @@
 
 use std::path::Path;
 
-use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size,
-    test::TestWindowExt as _,
-};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _};
 
 use crate::{
+    desk::{self, Order},
     editor::{self, Editor},
     settings::{Session, Settings},
     theme,
@@ -25,24 +23,19 @@ pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppCo
     // Files are read and written on other threads.
     cx.executor().allow_parking();
     let folder = data.to_path_buf();
-    let opening = cx.update(|cx| {
+    cx.update(|cx| {
         cx.set_global(Settings::load(&folder));
         theme::init(cx);
         theme::apply(cx);
         editor::keys::bind(cx);
         workspace::bind(cx);
         crate::commands::bind(crate::commands::Keys::default(), cx);
-        let bounds = Bounds::new(Default::default(), size(px(1000.0), px(700.0)));
-        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            let session = Session::load(&folder);
-            cx.new(|cx| Workspace::new(folder.clone(), session, window, cx))
-        })
+        cx.set_global(desk::Desk::new(folder, false));
     });
-    let (window, workspace) = opening.await.expect("a window");
+    let order = Order { files: files.iter().map(|f| Request::new(f.to_path_buf())).collect(), ..Order::default() };
+    let mut later = cx.to_async();
+    let (window, workspace, _) = desk::begin(order, &mut later).await.expect("a window");
     let mut desk = Desk { window, workspace, cx };
-    let requests = files.iter().map(|f| Request::new(f.to_path_buf())).collect();
-    desk.with(|workspace, window, cx| workspace.restore(requests, window, cx));
     desk.settle();
     desk
 }
@@ -230,7 +223,7 @@ async fn drafts_are_written_while_one_types(cx: &mut TestAppContext) {
     assert_eq!(drafts(&mut desk), ["раз"]);
     desk.write(" два");
     assert_eq!(drafts(&mut desk), ["раз два"], "only the last one stays");
-    assert_eq!(Session::load(dir.path()).files.len(), 1);
+    assert_eq!(Session::load(dir.path()).windows[0].files.len(), 1);
     desk.press("ctrl-a").press("backspace");
     assert!(drafts(&mut desk).is_empty(), "nothing is written, nothing is kept");
 }
@@ -246,14 +239,14 @@ async fn a_window_closed_at_once_forgets_nothing(cx: &mut TestAppContext) {
     let before = std::fs::read_dir(data.join("drafts")).unwrap().count();
     // Before anything has been read again.
     let mut session = Session::load(&data);
-    assert_eq!((before, session.files.len()), (2, 2));
+    assert_eq!((before, session.windows[0].files.len()), (2, 2));
     desk.with(|workspace, window, cx| {
-        workspace.forget_everything(std::mem::take(&mut session), cx);
+        workspace.let_go(session.windows.remove(0), cx);
         workspace.restore(Vec::new(), window, cx);
         workspace.finish(cx);
     });
     assert_eq!(std::fs::read_dir(data.join("drafts")).unwrap().count(), 2);
-    assert_eq!(Session::load(&data).files.len(), 2);
+    assert_eq!(Session::load(&data).windows[0].files.len(), 2);
 }
 
 #[gpui_kit::test]
@@ -295,6 +288,16 @@ async fn a_file_changed_by_others_is_read_again(cx: &mut TestAppContext) {
     desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
     desk.settle();
     assert_eq!(desk.text(), "ноль\nраз\nдва\nмоё|");
+    assert!(desk.with(|workspace, _, _| workspace.has_strip()), "but it is said");
+    // One that is gone is kept here as if it had never been saved.
+    std::fs::remove_file(&file).unwrap();
+    desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+    desk.settle();
+    assert!(desk.edit(|editor, _| editor.is_changed()));
+    desk.press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "ноль\nраз\nдва\nмоё");
 }
 
 #[gpui_kit::test]
@@ -492,4 +495,107 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         assert_eq!(desk.text(), "|");
     }
     editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[gpui_kit::test]
+async fn the_folder_is_a_tree_of_files(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("папка");
+    std::fs::create_dir_all(root.join("внутри")).unwrap();
+    std::fs::write(root.join("а.md"), "# А").unwrap();
+    std::fs::write(root.join("внутри/б.txt"), "б").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&root], cx).await;
+    // An open file goes with it when its folder gets another name.
+    desk.with(|workspace, window, cx| {
+        workspace.open(vec![Request::new(root.join("внутри/б.txt"))], window, cx);
+    });
+    desk.settle();
+    desk.write("аб");
+    let (from, to) = (root.join("внутри"), root.join("глубже"));
+    desk.with(|workspace, window, cx| workspace.move_on_disk(&from, &to, window, cx));
+    desk.settle();
+    desk.press("ctrl-s");
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(to.join("б.txt")).unwrap(), "абб");
+    assert!(!from.exists());
+}
+
+#[gpui_kit::test]
+async fn files_only_looked_at_take_one_tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<_> = ["1.txt", "2.txt", "3.txt"].iter().map(|n| dir.path().join(n)).collect();
+    files.iter().for_each(|f| std::fs::write(f, "текст").unwrap());
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    let look = |desk: &mut Desk, at: usize| {
+        let request = Request { preview: true, ..Request::new(files[at].clone()) };
+        desk.with(|workspace, window, cx| workspace.open(vec![request], window, cx));
+        desk.settle();
+        desk.with(|workspace, _, _| workspace.tab_count())
+    };
+    assert_eq!((look(&mut desk, 0), look(&mut desk, 1)), (1, 1));
+    // One that was written in stays.
+    desk.write("мой ");
+    assert_eq!((look(&mut desk, 2), look(&mut desk, 0)), (2, 2));
+}
+
+#[gpui_kit::test]
+async fn a_text_saves_itself_when_told_to(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "было").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.auto_save = true));
+    desk.write("ста");
+    desk.cx.executor().advance_clock(std::time::Duration::from_secs(6));
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "стабыло");
+}
+
+#[gpui_kit::test]
+async fn a_file_that_is_not_there_is_a_new_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("новый.md");
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    let request = Request { create: true, ..Request::new(file.clone()) };
+    desk.with(|workspace, window, cx| workspace.open(vec![request], window, cx));
+    desk.settle();
+    assert!(!file.exists());
+    desk.write("# Да").press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Да");
+}
+
+#[gpui_kit::test]
+async fn what_a_closed_window_had_unsaved_moves_to_another(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    desk.new_page("").write("первое окно");
+    let mut later = desk.cx.to_async();
+    let second = desk::open_window(Default::default(), Vec::new(), true, &mut later).await.expect("a second window");
+    let first = std::mem::replace(&mut desk.window, second.0);
+    let workspace = std::mem::replace(&mut desk.workspace, second.1);
+    desk.new_page("").write("второе окно");
+    desk.cx
+        .update_window(second.0, |_, window, cx| assert!(desk::closing(window.window_handle(), window, cx)))
+        .unwrap();
+    (desk.window, desk.workspace) = (first, workspace);
+    desk.settle();
+    assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), 2);
+    assert_eq!(desk.text(), "второе окно|");
+}
+
+#[gpui_kit::test]
+async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    use crate::settings::LastLine::{Keep, None, One};
+    for (before, rule, after) in
+        [("а\n\n\n", One, "а\n"), ("а", One, "а\n"), ("а\n\n", None, "а"), ("а\n\n", Keep, "а\n\n"), ("", One, "")]
+    {
+        desk.new_page(before);
+        desk.edit(|editor, cx| editor.end_with(rule, cx));
+        assert_eq!(desk.text().replace('|', ""), after, "{before:?} {rule:?}");
+    }
 }
