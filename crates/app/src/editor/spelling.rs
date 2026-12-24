@@ -193,7 +193,7 @@ mod tests {
     fn only_words_to_be_read_are_checked() {
         let text = "- **Слово** и `код`, [ссылка](https://a.b/ошыбка) https://c.d\n";
         let rope = Rope::from_str(text);
-        let doc = markdown::parse(&rope);
+        let doc = markdown::parse(text);
         let line = rope.line_text(0);
         let prose = prose(&line, 0, &doc.line(0), doc.inlines(0));
         assert_eq!(prose.len(), line.len());

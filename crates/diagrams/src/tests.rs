@@ -122,7 +122,7 @@ fn half_typed_sources_do_no_harm() {
 #[test]
 fn spoilt_sources_do_no_harm() {
     bare(|| {
-        let mut seed = 7u64;
+        let mut seed = 7 + rounds() as u64;
         let mut next = move |below: usize| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) as usize % below.max(1)

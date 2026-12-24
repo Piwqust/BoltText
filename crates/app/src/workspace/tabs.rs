@@ -34,6 +34,11 @@ impl Render for Dragged {
 
 impl Workspace {
     #[cfg(test)]
+    pub fn has_strip(&self) -> bool {
+        self.active_tab().is_some_and(|t| t.strip.is_some())
+    }
+
+    #[cfg(test)]
     pub fn tab_count(&self) -> usize {
         self.tabs.len()
     }

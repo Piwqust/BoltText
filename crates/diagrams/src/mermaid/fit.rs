@@ -4,13 +4,16 @@
 
 use std::collections::HashMap;
 
-use mermaid_svg::ast::{BlockItem, ClickAction, Diagram, GitEvent, MindmapNode, Style};
+use mermaid_svg::ast::{
+    BlockItem, ClickAction, Diagram, GanttDiagram, GitEvent, MindmapNode, Style, TaskEnd, TaskStart,
+};
 
 use super::{recolour::sure, uml};
 use crate::{
     paint::{on, read},
     svg::Tools,
     text::{Face, lines},
+    vega::time,
 };
 
 /// A letter without width.
@@ -144,6 +147,7 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
             styles(&mut chart.class_defs);
         }
         Diagram::Gantt(chart) => {
+            calm(chart);
             for section in &mut chart.sections {
                 fit.line(&mut section.name, BOX, false);
                 for task in &mut section.tasks {
@@ -187,6 +191,45 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
         }
         Diagram::Treemap(chart) => styles(&mut chart.class_defs),
         _ => {}
+    }
+}
+
+/// The crate goes through a plan day by day and marks each one that is excluded: a year half typed makes that thousands of
+/// years, and a week without a working day never ends.
+fn calm(chart: &mut GanttDiagram) {
+    const LONG: f64 = 20.0 * 366.0;
+    let (mut first, mut last, mut sum) = (f64::MAX, f64::MIN, 0.0);
+    for task in chart.sections.iter_mut().flat_map(|section| &mut section.tasks) {
+        let start = if let TaskStart::Date(date) = &task.start { Some(date) } else { None };
+        let end = if let TaskEnd::Date(date) = &task.end { Some(date) } else { None };
+        for date in [start, end].into_iter().flatten() {
+            // What cannot be read here could be anything there.
+            let day = time::read(date).map_or(0.0, |ms| ms / time::DAY);
+            (first, last) = (first.min(day), last.max(day));
+        }
+        if let TaskEnd::Duration(days) = &mut task.end {
+            *days = if days.is_finite() { days.clamp(0.0, 100.0 * 366.0) } else { 1.0 };
+            sum += *days;
+        }
+    }
+    let days = [("mon", 1), ("tue", 2), ("wed", 4), ("thu", 8), ("fri", 16), ("sat", 32), ("sun", 64)];
+    let mut off = 0;
+    for word in chart.excludes.iter().flat_map(|line| line.split([',', ' '])).map(str::to_lowercase) {
+        off |= days.iter().find(|(day, _)| word.starts_with(day)).map_or(0, |day| day.1);
+        off |= if !word.starts_with("weekend") {
+            0
+        } else if chart.weekend.as_deref() == Some("friday") {
+            48
+        } else {
+            96
+        };
+    }
+    let long = last - first + sum > LONG;
+    if long || off == 127 {
+        chart.excludes.clear();
+    }
+    if long {
+        chart.tick_interval = None;
     }
 }
 

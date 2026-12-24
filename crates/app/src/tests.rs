@@ -288,6 +288,16 @@ async fn a_file_changed_by_others_is_read_again(cx: &mut TestAppContext) {
     desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
     desk.settle();
     assert_eq!(desk.text(), "ноль\nраз\nдва\nмоё|");
+    assert!(desk.with(|workspace, _, _| workspace.has_strip()), "but it is said");
+    // One that is gone is kept here as if it had never been saved.
+    std::fs::remove_file(&file).unwrap();
+    desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+    desk.settle();
+    assert!(desk.edit(|editor, _| editor.is_changed()));
+    desk.press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "ноль\nраз\nдва\nмоё");
 }
 
 #[gpui_kit::test]

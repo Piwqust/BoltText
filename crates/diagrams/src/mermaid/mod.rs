@@ -33,6 +33,9 @@ pub fn draw(source: &str, style: &Style) -> Result<Drawing, Mistake> {
         return Err(Mistake::new("this diagram is too long"));
     }
     let source = &join_quotes(source);
+    if let Some(line) = crossed(source) {
+        return Err(Mistake::at(line, "a bracket is closed before it is opened"));
+    }
     let (diagram, meta) = parse_with_meta(source).map_err(|error| mistake(error, source))?;
     graph(diagram, meta.title.as_deref(), style)
 }
@@ -62,6 +65,21 @@ fn join_quotes(source: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// In a few diagrams the crate falls over a bracket that is closed before it is opened. A panic would be caught, but not in
+/// a build that ends the program with it.
+fn crossed(source: &str) -> Option<usize> {
+    let kind = source.lines().map(str::trim).find(|line| ["architecture", "radar"].iter().any(|word| line.starts_with(word)))?;
+    let radar = kind.starts_with("radar");
+    let wrong = |part: &str| {
+        [('(', ')'), ('[', ']'), ('{', '}')].iter().any(|(open, close)| match (part.find(*open), part.find(*close)) {
+            (Some(open), Some(close)) => close < open,
+            _ => false,
+        })
+    };
+    // Every part of a list is read by itself.
+    source.lines().position(|line| if radar { line.split(',').any(wrong) || wrong(line) } else { wrong(line) })
 }
 
 /// Whether nothing would be seen.

@@ -447,6 +447,7 @@ impl Sidebar {
             Some(
                 div()
                     .h(u(ROW))
+                    .w_full()
                     .pl(inset(depth))
                     .pr(u(12.0))
                     .flex()

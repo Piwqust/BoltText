@@ -86,10 +86,14 @@ impl Workspace {
     fn path_in_title(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let active = window.is_window_active();
+        // It stays in the middle of the window, and off the panel at the left.
+        let settings = cx.global::<Settings>();
+        let panel = if settings.sidebar { settings.sidebar_width + RAIL + 12.0 } else { 0.0 };
+        let beside = panel.max(190.0) * settings.interface_zoom;
         let layer = div()
             .absolute()
             .inset_0()
-            .px(u(190.0))
+            .px(px(beside))
             .flex()
             .items_center()
             .justify_center()
@@ -113,7 +117,7 @@ impl Workspace {
             None => Vec::new(),
         };
         // The room beside the counter and the buttons decides how many of them are shown.
-        let room = f32::from(window.viewport_size().width) / cx.global::<Settings>().interface_zoom - 380.0;
+        let room = (f32::from(window.viewport_size().width) - beside * 2.0) / settings.interface_zoom;
         let name = tab.title(cx);
         let mut width = name.chars().count() as f32 * 7.2 + 20.0;
         let mut shown = Vec::new();

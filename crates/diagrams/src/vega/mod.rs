@@ -7,7 +7,7 @@ mod plot;
 mod read;
 mod scale;
 mod stack;
-mod time;
+pub mod time;
 
 use serde_json::Value;
 
