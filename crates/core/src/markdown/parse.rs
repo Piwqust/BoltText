@@ -151,7 +151,9 @@ impl<'a> Reader<'a> {
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
         if let Some(title) = &mut self.title {
             match &event {
-                Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => title.push_str(&text.replace('\n', " ")),
+                Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => {
+                    title.push_str(&text.replace('\n', " "))
+                }
                 Event::SoftBreak | Event::HardBreak => title.push(' '),
                 _ => {}
             }

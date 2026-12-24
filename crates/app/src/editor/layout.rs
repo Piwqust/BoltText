@@ -503,9 +503,11 @@ impl Env<'_> {
         }
     }
 
-    /// One short piece of text, for labels.
+    /// One short piece of text, for labels. What stands in two lines in the file is in one here, and as long.
     pub fn word(&self, text: &str, style: &Style) -> ShapedLine {
-        self.system.shape_line(SharedString::new(text), px(style.size), &[self.run(text.len(), style)], None)
+        let text = text.replace(['\n', '\r'], " ");
+        let run = self.run(text.len(), style);
+        self.system.shape_line(SharedString::from(text), px(style.size), &[run], None)
     }
 
     pub fn letter_width(&self, style: &Style) -> f32 {
