@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use mermaid_svg::ast::{BlockItem, ClassMember, ClickAction, Diagram, GitEvent, MindmapNode, Style, UmlClass};
+use mermaid_svg::ast::{BlockItem, ClickAction, Diagram, GitEvent, MindmapNode, Style};
 
-use super::recolour::sure;
+use super::{recolour::sure, uml};
 use crate::{
     paint::{on, read},
     svg::Tools,
@@ -29,6 +29,9 @@ struct Fit<'a> {
 impl Fit<'_> {
     /// Breaks a label into lines not wider than `most` and makes room for them.
     fn label(&self, label: &mut String, letter: f32, most: f32) {
+        if label.starts_with(uml::is_plate) {
+            return;
+        }
         // Markdown between backticks and tags that set the text bold are drawn by the crate.
         let marked = label.contains('`') || ["<b>", "<i>", "<strong>", "<em>"].iter().any(|tag| label.contains(tag));
         if marked {
@@ -39,6 +42,18 @@ impl Fit<'_> {
         let broken = self.face.wrap(label, 14.0, false, most);
         let padded: Vec<String> = broken.iter().map(|line| self.padded(line, letter, false)).collect();
         *label = padded.join("<br/>");
+    }
+
+    /// The box of a state is one line high, with room for two, and as wide as all its letters together.
+    fn state(&self, label: &mut String) {
+        let mut all = lines(label).into_iter();
+        let first = all.next().unwrap_or_default();
+        let rest = all.collect::<Vec<_>>().join(" ");
+        *label = if rest.trim().is_empty() {
+            self.padded(&first, BOX, false)
+        } else {
+            format!("{}\n{}", self.padded(&first, BOX, false), self.padded(&rest, BOX, false))
+        };
     }
 
     /// One line that has to stay one.
@@ -84,7 +99,7 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
         }
         Diagram::State(chart) => {
             for state in &mut chart.states {
-                fit.label(&mut state.label, BOX, 230.0);
+                fit.state(&mut state.label);
                 style(&mut state.style);
                 forget(&mut state.click);
             }
@@ -95,20 +110,6 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
             }
             for note in &mut chart.notes {
                 fit.line(&mut note.text, LINE, false);
-            }
-            styles(&mut chart.class_defs);
-        }
-        Diagram::Class(chart) => {
-            for class in &mut chart.classes {
-                class_names(class, &fit);
-            }
-            for link in &mut chart.relations {
-                if let Some(label) = &mut link.label {
-                    fit.label(label, LINE, 200.0);
-                }
-            }
-            for note in &mut chart.notes {
-                fit.label(&mut note.text, LINE, 220.0);
             }
             styles(&mut chart.class_defs);
         }
@@ -183,23 +184,6 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
         Diagram::Treemap(chart) => styles(&mut chart.class_defs),
         _ => {}
     }
-}
-
-fn class_names(class: &mut UmlClass, fit: &Fit) {
-    let mut label = class.label.take().unwrap_or_else(|| class.name.clone());
-    fit.line(&mut label, BOX, true);
-    if label != class.name {
-        class.label = Some(label);
-    }
-    for ClassMember { text, .. } in &mut class.members {
-        // `*` and `$` at the end mean abstract and static.
-        let mark = if text.ends_with(['*', '$']) { text.pop() } else { None };
-        let room = fit.room(text, BOX, false);
-        text.extend(std::iter::repeat_n(ROOM, room));
-        text.extend(mark);
-    }
-    style(&mut class.style);
-    forget(&mut class.click);
 }
 
 fn branch(node: &mut MindmapNode, fit: &Fit) {

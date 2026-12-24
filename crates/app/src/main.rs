@@ -29,6 +29,7 @@ mod editor;
 mod hex;
 mod i18n;
 mod palette;
+mod picture;
 mod preferences;
 mod settings;
 #[cfg(test)]
@@ -107,6 +108,7 @@ fn main() {
 /// Tells how long the way to here took, if somebody wants to know.
 fn tick(what: &str) {
     if std::env::var_os("FOLIO_TIMES").is_some() {
-        println!("{:7.1} ms  {what}", win::age());
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        println!("{:7.1} ms  {what}  [{}]", win::age(), clock.as_millis());
     }
 }

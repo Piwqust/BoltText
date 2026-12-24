@@ -22,7 +22,7 @@ pub struct Speller(Sender<Question>);
 
 impl Speller {
     /// Wakes the speller for these languages ("ru-RU", "en-US"). Several may stand in one text: a word is judged
-    /// by the languages of its letters.
+    /// by the languages of its letters. None at all: the languages the person has in Windows, and English.
     pub fn new(languages: Vec<String>) -> Self {
         let (ask, hear) = channel();
         let _ = std::thread::Builder::new().name("speller".into()).spawn(move || work(languages, hear));
@@ -148,6 +148,7 @@ use of_windows::work;
 #[cfg(windows)]
 mod of_windows {
     use windows::{
+        System::UserProfile::GlobalizationPreferences,
         Win32::{
             Globalization::{ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory},
             System::Com::{
@@ -190,6 +191,30 @@ mod of_windows {
             .unwrap_or_default()
     }
 
+    /// The languages of the person, by the names the dictionaries have.
+    fn preferred(factory: &ISpellCheckerFactory) -> Vec<String> {
+        let have = strings(unsafe { factory.SupportedLanguages() });
+        let mut wanted: Vec<String> = GlobalizationPreferences::Languages()
+            .map(|all| all.into_iter().map(|tag| tag.to_string()).collect())
+            .unwrap_or_default();
+        // English words stand in texts of every language.
+        wanted.push("en-US".into());
+        let mut found = Vec::new();
+        for tag in wanted {
+            let language = tag.split('-').next().unwrap_or(&tag).to_ascii_lowercase();
+            // "ru" is "ru-RU" here, not "ru-MO".
+            let usual = format!("{language}-{}", language.to_ascii_uppercase());
+            let of = |name: &str| have.iter().find(|h| h.eq_ignore_ascii_case(name));
+            let near = || have.iter().find(|h| h.split('-').next() == Some(&*language));
+            if let Some(name) = of(&tag).or_else(|| of(&usual)).or_else(near)
+                && !found.contains(name)
+            {
+                found.push(name.clone());
+            }
+        }
+        found
+    }
+
     struct Checker {
         script: Script,
         com: ISpellChecker,
@@ -198,6 +223,7 @@ mod of_windows {
     pub(super) fn work(languages: Vec<String>, hear: Receiver<Question>) {
         let Ok(factory) = factory() else { return answer_nothing(hear) };
         let make = |languages: Vec<String>| -> Vec<Checker> {
+            let languages = if languages.is_empty() { preferred(&factory) } else { languages };
             let one = |tag: String| {
                 let com = unsafe { factory.CreateSpellChecker(&HSTRING::from(&tag)) }.ok()?;
                 Some(Checker { script: script_of_language(&tag), com })
@@ -333,12 +359,20 @@ mod tests {
         if !want.iter().any(|l| l == "en-US") {
             return;
         }
-        let speller = Speller::new(want.clone());
+        let speller = Speller::new(Vec::new());
+        let (tell, hear) = channel();
+        speller.check("wrld".into(), move |found| tell.send(found).unwrap());
+        assert_eq!(hear.recv().unwrap(), [0..4], "English is always there");
+        speller.speak(want.clone());
         let (tell, hear) = channel();
         let text = "A sentense with wrld and превет, приветт main_loop";
         speller.check(text.into(), move |found| tell.send(found).unwrap());
         let words: Vec<&str> = hear.recv().unwrap().into_iter().map(|r| &text[r]).collect();
         println!("{words:?}");
+        let (tell, hear) = channel();
+        let other = "Сдесь есть ашибка и слово   праверка  , а           не проверяется. Wrng english word too.\n";
+        speller.check(other.into(), move |found| tell.send(found).unwrap());
+        println!("{:?}", hear.recv().unwrap().into_iter().map(|r| &other[r]).collect::<Vec<_>>());
         assert!(words.contains(&"sentense") && words.contains(&"wrld") && !words.contains(&"main_loop"));
         let (tell, hear) = channel();
         speller.suggest("sentense".into(), move |found| tell.send(found).unwrap());

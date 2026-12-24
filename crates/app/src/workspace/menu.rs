@@ -7,6 +7,7 @@ use gpui_kit::{
 use super::{ask::put_theme, *};
 use crate::{
     commands::{self, Entry, Place},
+    editor::spelling::suggestions,
     settings::Appearance,
     ui::place_of,
     win,
@@ -16,6 +17,7 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("Folio"))]);
     find_bar::bind(cx);
     sidebar::bind(cx);
+    picture::bind(cx);
     crate::palette::bind(cx);
 }
 
@@ -219,18 +221,24 @@ fn entries(
 /// What the right button offers in a text.
 pub(super) fn editor_menu(
     menu: PopupMenu,
-    editor: &Entity<Editor>,
+    shown: &Entity<Editor>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let editor = editor.read(cx);
+    let editor = shown.read(cx);
     let (selected, markdown, focus) = (editor.has_selection(), editor.is_markdown(), editor.focus.clone());
     let reading = editor.reading;
     let put = |menu: PopupMenu, id: &str, enabled: bool| match commands::by_id(id) {
         Some(command) => menu.menu_with_disabled(command.title(), command.action(), !enabled),
         None => menu,
     };
-    let menu = menu.action_context(focus.clone());
+    let mistake = editor.mistake_here().filter(|_| !reading);
+    let most = window.viewport_size().height - px(40.0);
+    let menu = menu.action_context(focus.clone()).max_h(most).scrollable(true);
+    let menu = match mistake {
+        Some((range, word)) => spelling_menu(menu, shown, range, word, cx),
+        None => menu,
+    };
     let menu = put(menu, "edit.cut", selected && !reading);
     let menu = put(menu, "edit.copy", selected);
     let menu = put(menu, "edit.paste", !reading);
@@ -298,6 +306,37 @@ pub(super) fn editor_menu(
     };
     let menu = put(menu, "edit.find", true);
     put(menu, "edit.select-all", true)
+}
+
+/// Better words for a mistake, and what to do if it is none.
+fn spelling_menu(
+    menu: PopupMenu,
+    editor: &Entity<Editor>,
+    range: std::ops::Range<usize>,
+    word: String,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let words = suggestions(&word, cx);
+    let menu =
+        if words.is_empty() {
+            menu.item(PopupMenuItem::new(t("No better word found", "Похожих слов нет")).disabled(true))
+        } else {
+            words.into_iter().fold(menu, |menu, better| {
+                let (editor, range) = (editor.clone(), range.clone());
+                menu.item(PopupMenuItem::new(better.clone()).on_click(move |_, _, cx| {
+                    editor.update(cx, |editor, cx| editor.put_word(range.clone(), &better, cx))
+                }))
+            })
+        };
+    let accept = |label: &'static str, for_good: bool| {
+        let (editor, word) = (editor.clone(), word.clone());
+        PopupMenuItem::new(label)
+            .on_click(move |_, _, cx| editor.update(cx, |editor, cx| editor.accept_word(word.clone(), for_good, cx)))
+    };
+    menu.separator()
+        .item(accept(t("Add to the dictionary", "Добавить в словарь"), true))
+        .item(accept(t("Skip this word", "Пропускать это слово"), false))
+        .separator()
 }
 
 /// What the right button offers on a tab.

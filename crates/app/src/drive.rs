@@ -59,7 +59,8 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     rest = 250;
                 }
                 "theme" => cx.update(|cx| {
-                    let (name, dark) = (words[1].to_string(), has("dark"));
+                    let name = line["theme ".len()..].trim_end_matches(" dark").to_string();
+                    let dark = has("dark");
                     settings::adjust(cx, |s| {
                         s.appearance = if dark { settings::Appearance::Dark } else { settings::Appearance::Light };
                         *(if dark { &mut s.dark_theme } else { &mut s.light_theme }) = name;
@@ -80,6 +81,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                             "sidebar" => s.sidebar = on,
                             "zoom" => s.interface_zoom = value.parse().expect("a number"),
                             "toc" => s.toc = on,
+                            "spelling" => s.spelling = on,
                             "stay_ready" => s.stay_ready = on,
                             other => println!("what is “{other}”?"),
                         }

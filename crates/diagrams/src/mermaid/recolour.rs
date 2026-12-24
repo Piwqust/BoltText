@@ -1,11 +1,10 @@
 //! The finished SVG of the crate, gone through element by element: colours it has of its own become the page's, lines
-//! get thinner, arrows smaller, links and invisible letters go, and the numbers at the ends of class relations move out
-//! of the boxes.
+//! get thinner, arrows smaller, links and invisible letters go, and what is only drawn here takes its place.
 
-use super::fit::ROOM;
+use super::{figure, fit::ROOM, uml::Uml};
 use crate::{
     paint::{Paint, Rgb, hex, mix, on, read},
-    svg::{Tools, num},
+    svg::{Canvas, Tools, num},
 };
 
 /// Colours somebody chose himself, and those already right, are handed to the crate with this at their end: that way they
@@ -66,15 +65,17 @@ impl<'a> Tag<'a> {
     }
 }
 
-pub fn recolour(body: &str, tools: &Tools) -> String {
+pub fn recolour(body: &str, uml: Option<&Uml>, tools: &Tools) -> String {
     let paint = &tools.paint;
     let mut out = String::with_capacity(body.len() + body.len() / 8);
     let mut rest = body;
     let mut ground = paint.paper;
     let mut marker = false;
-    // The line that was drawn last, for the numbers at its ends.
-    let mut wire: Option<String> = None;
-    let mut late = String::new();
+    // Where the last rectangle stands in what is written, and in the picture.
+    let mut rect: Option<(usize, (f32, f32, f32, f32))> = None;
+    let mut late = Canvas::default();
+    // The baseline inside of a text of several lines.
+    let mut base = 0.0;
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
         let Some(end) = rest[at..].find('>') else { break };
@@ -137,65 +138,48 @@ pub fn recolour(body: &str, tools: &Tools) -> String {
             if let Some(fill) = tag.get("fill").and_then(read) {
                 ground = fill;
             }
-            if tag.name == "path" {
-                wire = tag.get("d").filter(|_| tag.get("fill") == Some("none")).map(str::to_string);
-            } else if tag.name != "text" {
-                wire = None;
-            }
         }
-        if tag.name == "text"
-            && tag.get("font-size") == Some("11")
-            && let Some(d) = &wire
-            && let Some(end) = rest.find("</text>")
-        {
-            let text = &rest[..end];
-            let wide = tools.face.width(text, 11.0, false);
-            if let Some((x, y, middle)) = beside(d, &tag, wide) {
-                tag.set("x", num(x));
-                tag.set("y", num(y));
-                tag.set("text-anchor", if middle { "middle" } else { "start" }.into());
-                tag.write(&mut late);
-                late.push_str(text);
-                late.push_str("</text>");
+        if let Some(uml) = uml {
+            if tag.name == "path"
+                && let (Some(d), Some(colour)) = (tag.get("d"), tag.get("stroke"))
+                && let Some(drawn) = uml.wire(colour, d, &mut late, tools)
+            {
+                out.push_str(&drawn);
+                continue;
+            }
+            if tag.name == "text"
+                && let Some(end) = rest.find("</text>")
+                && let Some((start, place)) = rect
+                && let Some(drawn) = uml.plate(&rest[..end], place, tools)
+            {
+                out.truncate(start);
+                out.push_str(&drawn);
                 rest = &rest[end + "</text>".len()..];
                 continue;
             }
+        }
+        if tag.name == "rect" {
+            let of = |key: &str| tag.number(key).unwrap_or(0.0);
+            rect = Some((out.len(), (of("x"), of("y"), of("width"), of("height"))));
+        }
+        match tag.name {
+            "text" => base = tag.number("y").unwrap_or(0.0),
+            "tspan" => {
+                base += tag.number("dy").unwrap_or(0.0);
+                let end = rest.find('<').unwrap_or(0);
+                if figure::draw(&mut late, &rest[..end], tag.number("x").unwrap_or(0.0), base, tools) {
+                    rest = &rest[end..];
+                }
+            }
+            _ => {}
         }
         tag.write(&mut out);
     }
     out.push_str(rest);
     // On top of the boxes.
-    out.push_str(&late);
+    out.push_str(&late.body);
     out.retain(|letter| letter != ROOM);
     out
-}
-
-/// The place for the number at the end of a line `d` that `text` stands at: a little way along the line and next to it.
-/// Tells whether it is the middle of the text that goes there.
-fn beside(d: &str, text: &Tag, wide: f32) -> Option<(f32, f32, bool)> {
-    let (x, y) = (text.number("x")?, text.number("y")?);
-    let numbers: Vec<f32> = d
-        .split(|letter: char| letter.is_ascii_alphabetic() || letter == ' ' || letter == ',')
-        .filter(|part| !part.is_empty())
-        .map(|part| part.parse().unwrap_or(0.0))
-        .collect();
-    let points: Vec<(f32, f32)> = numbers.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect();
-    let (&first, &last) = (points.first()?, points.last()?);
-    let far = |point: (f32, f32)| (point.0 - x).hypot(point.1 - y);
-    let away = |end: (f32, f32), next: Option<&(f32, f32)>| next.map(|next| (end, (next.0 - end.0, next.1 - end.1)));
-    let apart = |end: (f32, f32)| move |point: &&(f32, f32)| (point.0 - end.0).hypot(point.1 - end.1) > 0.5;
-    let (end, (dx, dy)) = if far(first) <= far(last) {
-        away(first, points.iter().find(apart(first)))?
-    } else {
-        away(last, points.iter().rev().find(apart(last)))?
-    };
-    let long = dx.hypot(dy);
-    let (dx, dy) = (dx / long, dy / long);
-    if dy.abs() < 0.5 {
-        return Some((end.0 + dx * (wide / 2.0 + 10.0), end.1 + dy * 20.0 - 7.0, true));
-    }
-    // To the right of the line, and further away the more it leans that way.
-    Some((end.0 + dx * 18.0 + 9.0, end.1 + dy * 18.0 + 4.0, false))
 }
 
 /// What stands for one of the crate's own colours.
@@ -259,14 +243,14 @@ mod tests {
         let tools = Tools::new(&light());
         let svg = "<a href=\"http://x\"><rect x=\"1\" fill=\"#FFF5AD\" onclick=\"boo()\"/></a><text fill=\"#112233ff\">a</text>";
         let note = hex(tools.paint.note);
-        assert_eq!(recolour(svg, &tools), format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>"));
+        assert_eq!(recolour(svg, None, &tools), format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>"));
     }
 
     #[test]
     fn half_an_element_does_no_harm() {
         let tools = Tools::new(&light());
         for svg in ["<", "<a", "<filter id=\"x\">", "<text font-size=\"11\"", "<path d=\"M", "</", ">"] {
-            recolour(svg, &tools);
+            recolour(svg, None, &tools);
         }
     }
 }

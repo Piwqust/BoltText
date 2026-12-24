@@ -11,6 +11,7 @@ pub mod keys;
 mod layout;
 mod live;
 mod markup;
+pub mod spelling;
 
 use std::{
     collections::HashMap,
@@ -210,6 +211,7 @@ pub struct Editor {
 
     stats: Stats,
     counting: Option<Task<()>>,
+    spelling: Option<spelling::Spelling>,
     /// What one step of indent is in this file.
     indent: String,
 }
@@ -273,6 +275,7 @@ impl Editor {
             find_error: None,
             stats: Stats::default(),
             counting: None,
+            spelling: None,
             indent,
         };
         this.parse(cx);

@@ -67,7 +67,8 @@ impl Head {
     }
 }
 
-fn figure(canvas: &mut Canvas, look: Look, x: f32, y: f32, shape: Shape) {
+/// Thirty-four points high, its top at `y`.
+pub fn figure(canvas: &mut Canvas, look: Look, x: f32, y: f32, shape: Shape) {
     let line = Shape { fill: None, ..shape };
     let path = |canvas: &mut Canvas, d: String| canvas.path(&d, line);
     match look {

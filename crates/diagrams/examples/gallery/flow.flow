@@ -1,0 +1,17 @@
+st=>start: Начало|past:>http://www.google.com[blank]
+e=>end: Конец
+op1=>operation: Моя операция
+op2=>operation: Stuff|current
+sub1=>subroutine: Подпрограмма
+cond=>condition: Да или нет?
+c2=>condition: Good idea
+io=>inputoutput: выбрать что-то...
+para=>parallel: параллельно
+
+st->op1(right)->cond
+cond(yes, right)->c2
+cond(no)->sub1(left)->op1
+c2(yes)->io->para
+para(path1, bottom)->e
+para(path2, right)->op2(right)->e
+c2(no)->op2->e

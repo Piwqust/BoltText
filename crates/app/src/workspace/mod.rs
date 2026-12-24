@@ -38,7 +38,7 @@ use folio_core::{
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, Window, actions,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -64,6 +64,7 @@ use crate::{
     hex::HexView,
     i18n::{self, t},
     palette::{Choice, Mode, Palette, PaletteEvent, What},
+    picture::{self, PictureView},
     settings::{self, OpenFile, Settings, WindowState},
     theme::{self, look, u},
     ui::name_of,
@@ -175,7 +176,7 @@ actions!(
 pub enum Page {
     Text(Entity<Editor>),
     Bytes(Entity<HexView>),
-    Picture(PathBuf, FocusHandle),
+    Picture(Entity<PictureView>),
 }
 
 pub struct Tab {
@@ -198,7 +199,7 @@ impl Tab {
         match &self.page {
             Page::Text(editor) => editor.read(cx).file.path.clone(),
             Page::Bytes(view) => Some(view.read(cx).path.clone()),
-            Page::Picture(path, _) => Some(path.clone()),
+            Page::Picture(view) => view.read(cx).path().cloned(),
         }
     }
 
@@ -232,7 +233,7 @@ impl Tab {
         match &self.page {
             Page::Text(editor) => editor.read(cx).focus.clone(),
             Page::Bytes(view) => view.read(cx).focus.clone(),
-            Page::Picture(_, focus) => focus.clone(),
+            Page::Picture(view) => view.read(cx).focus.clone(),
         }
     }
 }
@@ -473,20 +474,7 @@ impl Workspace {
                     .into_any_element()
             }
             Some(Page::Bytes(view)) => view.clone().into_any_element(),
-            Some(Page::Picture(path, focus)) => div()
-                .size_full()
-                .track_focus(focus)
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(u(32.0))
-                .child(
-                    img(Arc::<Path>::from(path.as_path()))
-                        .max_w_full()
-                        .max_h_full()
-                        .object_fit(gpui_kit::ObjectFit::ScaleDown),
-                )
-                .into_any_element(),
+            Some(Page::Picture(view)) => view.clone().into_any_element(),
             None if !self.pending.is_empty() || self.opening.is_some() => div().into_any_element(),
             None => self.welcome(cx).into_any_element(),
         }

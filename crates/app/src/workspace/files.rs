@@ -30,7 +30,7 @@ impl Workspace {
                 }
                 if FileKind::of(&path) == FileKind::Image && !request.as_text {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        let page = Page::Picture(path.clone(), cx.focus_handle());
+                        let page = Page::Picture(picture_page(path.clone(), cx));
                         this.add(page, request.preview, window, cx);
                     });
                     continue;
@@ -290,7 +290,10 @@ impl Workspace {
                     view.path = new;
                     cx.notify();
                 }),
-                Page::Picture(path, _) => *path = new,
+                Page::Picture(view) => view.update(cx, |view, cx| {
+                    view.source = picture::Source::File(new);
+                    cx.notify();
+                }),
             }
         }
         desk::forget(Some(from), cx);
@@ -623,6 +626,10 @@ impl Workspace {
     }
 }
 
+fn picture_page(path: PathBuf, cx: &mut Context<Workspace>) -> Entity<PictureView> {
+    cx.new(|cx| PictureView::new(picture::Source::File(path), false, cx))
+}
+
 /// Whether two paths are one file: Windows does not mind capital letters.
 fn same(a: &Path, b: &Path) -> bool {
     a == b || (cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
@@ -650,7 +657,7 @@ fn saved_page(
     let editor = match (opened, saved.path.clone()) {
         (Some(Opened::Text(text)), path) => cx.new(|cx| Editor::new(path, text, cx)),
         (Some(Opened::Bytes { .. }), Some(path)) if FileKind::of(&path) == FileKind::Image => {
-            return Some(Page::Picture(path, cx.focus_handle()));
+            return Some(Page::Picture(picture_page(path, cx)));
         }
         (Some(Opened::Bytes { .. }), Some(path)) => return Some(Page::Bytes(cx.new(|cx| HexView::new(path, cx)))),
         // The file is gone; what was written is not.

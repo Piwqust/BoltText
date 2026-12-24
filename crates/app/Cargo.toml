@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 folio-core.workspace = true
+folio-spell.workspace = true
 ropey.workspace = true
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 anyhow = "1"
@@ -23,6 +24,7 @@ unicode-segmentation = "1"
 raw-window-handle = "0.6"
 async-channel = "2"
 regex = "1"
+png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 windows-link = "0.2"

@@ -74,7 +74,7 @@ pub fn chart(chart: &XyChartDiagram) -> Value {
         encoding[x] = across.clone();
         encoding[y] = along.clone();
         if bar && bars > 1 && range.is_none() {
-            encoding["xOffset"] = json!({ "field": "s" });
+            encoding["xOffset"] = json!({ "field": "s", "sort": null });
         }
         json!({ "mark": mark, "encoding": encoding, "data": { "values": values } })
     };

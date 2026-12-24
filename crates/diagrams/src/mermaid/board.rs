@@ -109,7 +109,7 @@ pub fn timeline(chart: &TimelineDiagram, tools: &Tools) -> Result<Drawing, Mista
     let end = x - GAP + 14.0;
     let mut whole = Canvas::default();
     whole.line(left, axis, end - 6.0, axis, Shape::line(paint.wire).width(1.3));
-    crate::sequence::arrow(&mut whole, end, axis, paint.wire);
+    crate::sequence::arrow_side(&mut whole, end, axis, 1.0, paint.wire);
     whole.add(canvas);
     Ok(whole.finish(width, bottom + PAD, &tools.style))
 }

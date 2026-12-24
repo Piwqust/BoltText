@@ -3,10 +3,12 @@
 //! timelines, journeys, boards, charts) the drawing is made here.
 
 mod board;
+pub mod figure;
 mod fit;
 mod recolour;
 mod sequence;
 pub mod turn;
+mod uml;
 
 use mermaid_svg::{
     ParseError, Theme,
@@ -71,19 +73,26 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
         Diagram::Requirement(chart) => diagram = Diagram::Class(turn::classes(chart, &tools)),
         _ => {}
     }
+    let mut uml = None;
+    if let Diagram::Class(chart) = &diagram {
+        if chart.classes.is_empty() {
+            return Err(Mistake::empty());
+        }
+        let (chart, own) = uml::turn(chart, title, &tools);
+        (diagram, uml) = (Diagram::Flowchart(chart), Some(own));
+    }
     fit::fit(&mut diagram, &tools);
     let svg = render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|error| Mistake::new(&error.to_string()))?;
     let titled = matches!(
         diagram,
-        Diagram::Class(_)
-            | Diagram::State(_)
+        Diagram::State(_)
             | Diagram::Er(_)
             | Diagram::Mindmap(_)
             | Diagram::Sankey(_)
             | Diagram::Block(_)
             | Diagram::Architecture(_)
     );
-    finish(&svg, title.filter(|_| titled), &tools)
+    finish(&svg, title.filter(|_| titled), uml.as_ref(), &tools)
 }
 
 fn pie(chart: &PieDiagram, tools: &Tools) -> Result<Drawing, Mistake> {
@@ -149,7 +158,7 @@ fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
 }
 
 /// Takes the drawing out of the finished SVG, cleans it and puts it into one of ours.
-fn finish(svg: &str, title: Option<&str>, tools: &Tools) -> Result<Drawing, Mistake> {
+fn finish(svg: &str, title: Option<&str>, uml: Option<&uml::Uml>, tools: &Tools) -> Result<Drawing, Mistake> {
     let whole = || -> Option<(f32, f32, &str)> {
         let head = svg.get(..svg.find('>')?)?;
         let size = head.split("viewBox=\"").nth(1)?.split('"').next()?;
@@ -160,7 +169,7 @@ fn finish(svg: &str, title: Option<&str>, tools: &Tools) -> Result<Drawing, Mist
     let Some((width, height, body)) = whole() else {
         return Err(Mistake::new("this diagram cannot be drawn"));
     };
-    let body = recolour::recolour(body, tools);
+    let body = recolour::recolour(body, uml, tools);
     let title = title.map(|title| lines(title).join(" ")).filter(|title| !title.is_empty());
     let Some(title) = title else {
         return Ok(wrap(&body, width, height, &tools.style));

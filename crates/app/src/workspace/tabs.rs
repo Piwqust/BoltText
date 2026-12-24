@@ -41,7 +41,9 @@ impl Workspace {
     pub(super) fn listen_to(&self, page: &Page, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
         match page {
             Page::Text(editor) => Some(cx.subscribe_in(editor, window, Self::editor_said)),
-            _ => None,
+            // The line under it tells its size, which is known when it has been read.
+            Page::Picture(view) => Some(cx.observe(view, |_, _, cx| cx.notify())),
+            Page::Bytes(_) => None,
         }
     }
 

@@ -111,6 +111,10 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, window, cx| this.open_as_text(window, cx))),
                 )
             }
+            Some(Page::Picture(view)) => {
+                let size = view.read(cx).size().map(|(w, h)| format!("{w:.0} × {h:.0}"));
+                bar.child(word(size.unwrap_or_default()))
+            }
             _ => bar,
         }
     }

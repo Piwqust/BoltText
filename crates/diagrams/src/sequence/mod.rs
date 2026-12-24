@@ -4,6 +4,8 @@
 mod heads;
 pub mod js;
 
+pub use heads::figure;
+
 use crate::{
     Drawing, Style,
     paint::{Rgb, mix},
@@ -120,19 +122,14 @@ pub struct Chart {
     pub groups: Vec<Group>,
 }
 
-impl Chart {
-    /// The person of this name, who comes in here if nobody knows him yet.
-    pub fn person(&mut self, name: &str) -> usize {
-        self.people.iter().position(|person| person.name == name).unwrap_or_else(|| {
-            self.people.push(Person { name: name.to_string(), look: Look::Box });
-            self.people.len() - 1
-        })
-    }
+/// The end of an arrow to the right, or to the left when `way` is minus one, for others who need one.
+pub fn arrow_side(canvas: &mut Canvas, x: f32, y: f32, way: f32, colour: Rgb) {
+    heads::arrow(canvas, Head::Arrow, x, y, way, colour);
 }
 
-/// The end of an arrow to the right, for others who need one.
-pub fn arrow(canvas: &mut Canvas, x: f32, y: f32, colour: Rgb) {
-    heads::arrow(canvas, Head::Arrow, x, y, 1.0, colour);
+pub fn arrow_down(canvas: &mut Canvas, x: f32, y: f32, colour: Rgb) {
+    let d = format!("M{} {}L{} {}H{}Z", num(x), num(y), num(x - 3.8), num(y - 8.0), num(x + 3.8));
+    canvas.path(&d, Shape::fill(colour));
 }
 
 const PAD: f32 = 12.0;
@@ -590,6 +587,8 @@ impl<'a> Pen<'a> {
         if self.dead[who].is_some() {
             return;
         }
+        // Somebody may go as soon as he has come.
+        let y = self.born[who].map_or(y, |born| y.max(born + 14.0));
         while let Some(from) = self.bars[who].pop() {
             self.done_bars.push((self.bars[who].len(), who, from, y));
         }
