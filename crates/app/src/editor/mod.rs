@@ -33,7 +33,7 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     sync::{
         Arc,
@@ -50,7 +50,7 @@ use gpui_kit::{
 use letterpin_core::{
     Buffer, Change, Charset, LineEnding, Selection,
     buffer::{Doing, Lines as _},
-    file::{OpenedText, Stamp},
+    file::{OpenedText, Stamp, is_far},
     markdown::{self, Doc, InlineKind, LineKind, MetaForm, Part, Syntax},
     search::{MOST_FOUND, Query},
     stats::Stats,
@@ -733,6 +733,15 @@ impl Editor {
         self.buffer.version()
     }
 
+    /// Whether Undo would do something. Where one only reads it does nothing.
+    pub fn can_undo(&self) -> bool {
+        !self.reading && !self.file.readonly && self.buffer.has_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.reading && !self.file.readonly && self.buffer.has_redo()
+    }
+
     /// The text of `version` was saved, maybe under another name.
     pub fn saved(&mut self, path: PathBuf, stamp: Stamp, version: u64, cx: &mut Context<Self>) {
         let renamed = self.file.path.as_ref() != Some(&path);
@@ -843,7 +852,7 @@ impl Editor {
         let old = (self.file.charset, self.file.ending);
         self.file.charset = charset.unwrap_or(old.0);
         self.file.ending = ending.unwrap_or(old.1);
-        self.alike = self.alike.and(Some(self.file.ending));
+        self.alike = self.alike.and(ending).or(self.alike);
         if old != (self.file.charset, self.file.ending) {
             self.buffer.mark_unsaved();
             cx.emit(EditorEvent::Moved);
@@ -1334,13 +1343,9 @@ impl Editor {
         }
     }
 
-    /// The file of a picture. One on another computer is not asked for, unless the text itself lies there: whoever sent
-    /// the text would learn who opens it, and Windows would show that computer its password in cipher.
+    /// The file of a picture. One on another computer is not asked for.
     fn picture_file(&self, address: &str) -> Option<PathBuf> {
-        let path = self.local(address)?;
-        let there = computer_of(&path);
-        let own = self.file.path.as_deref().and_then(computer_of);
-        (there.is_none() || there == own).then_some(path)
+        self.local(address).filter(|path| !is_far(path, self.file.path.as_deref()))
     }
 
     /// The file an address in the text means.
@@ -2020,21 +2025,6 @@ fn indent_of(rope: &Rope, tab: usize) -> String {
     }
 }
 
-/// The other computer a path leads to, as `\\computer\folder` does, or a device. Nothing for a path on this one.
-fn computer_of(path: &Path) -> Option<String> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
-    let rest = match text.strip_prefix(r"\\?\") {
-        // Only a long way to write a path with a letter of a disk.
-        Some(long) if long.as_bytes().get(1) == Some(&b':') => return None,
-        Some(long) => long.strip_prefix(r"unc\").unwrap_or("?"),
-        None => text.strip_prefix(r"\\")?,
-    };
-    Some(rest.split('\\').next().unwrap_or_default().to_string())
-}
-
 fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -2105,19 +2095,6 @@ mod tests {
         assert_eq!(of("a\n\tb\n\t\tc\n"), "\t");
         assert_eq!(of("a\n    b\n        c\n"), "    ");
         assert_eq!(of("plain"), "    ");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn other_computers_are_told_by_the_path() {
-        let of = |path: &str| computer_of(Path::new(path));
-        assert_eq!(of(r"\\Nas\docs\a.png").as_deref(), Some("nas"));
-        assert_eq!(of("//nas/docs/a.png").as_deref(), Some("nas"));
-        assert_eq!(of(r"/\nas/docs").as_deref(), Some("nas"));
-        assert_eq!(of(r"\\?\UNC\nas\docs").as_deref(), Some("nas"));
-        assert_eq!(of(r"\\?\GLOBALROOT\Device\Mup\nas\docs").as_deref(), Some("?"));
-        assert_eq!(of(r"\\.\pipe\a").as_deref(), Some("."));
-        assert_eq!((of(r"C:\a.png"), of(r"\\?\C:\a.png"), of("a.png"), of("/a.png")), (None, None, None, None));
     }
 
     #[test]

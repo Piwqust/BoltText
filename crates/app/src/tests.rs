@@ -919,6 +919,22 @@ async fn line_ends_of_several_kinds_become_alike(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_menu_knows_what_can_be_taken_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let can = |desk: &mut Desk| desk.edit(|editor, _| (editor.can_undo(), editor.can_redo()));
+    desk.with(|workspace, window, cx| workspace.new_page(window, cx));
+    desk.settle();
+    assert_eq!(can(&mut desk), (false, false));
+    desk.write("а");
+    assert_eq!(can(&mut desk), (true, false));
+    desk.press("ctrl-z");
+    assert_eq!(can(&mut desk), (false, true));
+    desk.press("ctrl-y ctrl-alt-r");
+    assert_eq!(can(&mut desk), (false, false), "while one only reads");
+}
+
+#[gpui_kit::test]
 async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
