@@ -1,0 +1,9 @@
+graph LR
+    A[Hard edge] -->|Link text| B(Round edge)
+    B --> C{Decision}
+    C -->|One| D[Result one]
+    C -->|Two| E[Result two]
+    E --> A
+    style D fill:#f9f,stroke:#333
+    classDef big font-size:18px
+    F[Строка первая<br/>строка вторая<br/>и ещё третья строка подлиннее] --> C

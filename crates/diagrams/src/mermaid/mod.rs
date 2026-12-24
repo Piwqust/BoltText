@@ -1,0 +1,174 @@
+//! Mermaid. The crate `mermaid-svg` reads all of it and lays out what consists of boxes and arrows; its labels are fitted
+//! before, its colours come from the page. Where it cuts long texts or lets them run into each other (sequences, pies,
+//! timelines, journeys, boards, charts) the drawing is made here.
+
+mod board;
+mod fit;
+mod recolour;
+mod sequence;
+pub mod turn;
+
+use mermaid_svg::{
+    ParseError, Theme,
+    ast::{Diagram, PieDiagram},
+    parse_with_meta, render_diagram_with,
+};
+
+use crate::{
+    Drawing, Mistake, Style,
+    paint::{hex, mix},
+    pie,
+    svg::{Tools, Type, num, wrap},
+    text::lines,
+    vega,
+};
+
+/// As much as Mermaid itself takes.
+const MOST: usize = 50_000;
+
+pub fn draw(source: &str, style: &Style) -> Result<Drawing, Mistake> {
+    if source.len() > MOST * 2 {
+        return Err(Mistake::new("this diagram is too long"));
+    }
+    let (diagram, meta) = parse_with_meta(source).map_err(|error| mistake(error, source))?;
+    graph(diagram, meta.title.as_deref(), style)
+}
+
+fn mistake(error: ParseError, source: &str) -> Mistake {
+    match error {
+        ParseError::Syntax { message, line, .. } => {
+            let last = source.lines().count().saturating_sub(1);
+            Mistake { text: message, line: Some(line.saturating_sub(1).min(last)) }
+        }
+        ParseError::UnknownDiagramType(word) => {
+            let word: String = word.chars().take(40).collect();
+            let line = source.lines().position(|line| line.trim_start().starts_with(&word));
+            Mistake { text: format!("there is no Mermaid diagram called {word}"), line }
+        }
+        ParseError::Empty => Mistake::empty(),
+        other => Mistake::new(&other.to_string()),
+    }
+}
+
+/// Draws what has been read. The other languages come here too, with a tree of their own making.
+pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result<Drawing, Mistake> {
+    let tools = Tools::new(style);
+    match &diagram {
+        Diagram::Sequence(chart) if !chart.zenuml => {
+            let chart = sequence::chart(chart);
+            if chart.people.is_empty() {
+                return Err(Mistake::empty());
+            }
+            return Ok(crate::sequence::draw(&chart, style));
+        }
+        Diagram::Pie(chart) => return pie(chart, &tools),
+        Diagram::XyChart(chart) => return vega::chart(&turn::chart(chart), false, style),
+        Diagram::Timeline(chart) if !matches!(chart.direction.as_deref(), Some("TB" | "TD" | "BT")) => {
+            return board::timeline(chart, &tools);
+        }
+        Diagram::Journey(chart) => return board::journey(chart, &tools),
+        Diagram::Kanban(chart) => return board::kanban(chart, &tools),
+        Diagram::Requirement(chart) => diagram = Diagram::Class(turn::classes(chart, &tools)),
+        _ => {}
+    }
+    fit::fit(&mut diagram, &tools);
+    let svg = render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|error| Mistake::new(&error.to_string()))?;
+    let titled = matches!(
+        diagram,
+        Diagram::Class(_)
+            | Diagram::State(_)
+            | Diagram::Er(_)
+            | Diagram::Mindmap(_)
+            | Diagram::Sankey(_)
+            | Diagram::Block(_)
+            | Diagram::Architecture(_)
+    );
+    finish(&svg, title.filter(|_| titled), &tools)
+}
+
+fn pie(chart: &PieDiagram, tools: &Tools) -> Result<Drawing, Mistake> {
+    let parts: Vec<pie::Part> = chart
+        .entries
+        .iter()
+        .map(|entry| {
+            let name = lines(&entry.label).join(" ");
+            let name = if chart.show_data { format!("{name} [{}]", num(entry.value as f32)) } else { name };
+            pie::Part { name, value: entry.value, colour: None }
+        })
+        .collect();
+    let hole = chart.donut_hole.unwrap_or(0.0) as f32;
+    pie::draw(chart.title.as_deref().unwrap_or_default(), &parts, hole, tools)
+}
+
+fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
+    let paint = &tools.paint;
+    let own = |colour| hex(colour).into();
+    // A radar draws lines with them and thins the ground itself.
+    let full = matches!(diagram, Diagram::Radar(_));
+    let wash = |at| recolour::sure(if full { paint.hue(at) } else { paint.wash(at) }).into();
+    let washes: Vec<_> = (0..12).map(wash).collect();
+    let hues: Vec<_> = (0..12).map(|at| own(paint.hue(at))).collect();
+    let quarter = |share| own(mix(paint.panel, paint.paper, share));
+    Theme {
+        fg: own(paint.ink),
+        fg_muted: own(paint.soft),
+        bg: own(paint.paper),
+        actor_fill: own(paint.panel),
+        actor_stroke: own(paint.edge),
+        actor_text_color: Some(own(paint.ink)),
+        lifeline: own(paint.edge),
+        arrow_stroke: own(paint.wire),
+        signal_text_color: Some(own(paint.ink)),
+        note_fill: own(paint.note),
+        note_stroke: own(paint.note_edge),
+        activation_fill: own(paint.panel),
+        activation_stroke: own(paint.edge),
+        frame_label_fill: own(paint.panel),
+        title_color: Some(own(paint.ink)),
+        flow_node_fill: own(paint.panel),
+        flow_node_stroke: own(paint.edge),
+        flow_edge_stroke: own(paint.wire),
+        flow_label_bg: own(paint.paper),
+        flow_cluster_fill: own(paint.group),
+        flow_cluster_stroke: own(paint.grid),
+        cscale_palette: washes.into(),
+        pie_palette: hues.clone().into(),
+        git_palette: hues.clone().into(),
+        xychart_palette: hues.into(),
+        pie_stroke: Some(own(paint.paper)),
+        pie_opacity: None,
+        today_line_color: Some(own(paint.accent)),
+        commit_label_color: Some(own(paint.soft)),
+        tag_label_color: Some(own(paint.ink)),
+        quadrant_fills: [None, None, None, None],
+        quadrant_default_fills: [quarter(1.0), quarter(0.6), quarter(0.3), quarter(0.6)],
+        font_family: tools.style.font.clone().into(),
+        font_size: crate::svg::BASE as f64,
+        responsive: false,
+    }
+}
+
+/// Takes the drawing out of the finished SVG, cleans it and puts it into one of ours.
+fn finish(svg: &str, title: Option<&str>, tools: &Tools) -> Result<Drawing, Mistake> {
+    let whole = || -> Option<(f32, f32, &str)> {
+        let head = svg.get(..svg.find('>')?)?;
+        let size = head.split("viewBox=\"").nth(1)?.split('"').next()?;
+        let mut size = size.split(' ').skip(2).map(|part| part.parse::<f32>().ok());
+        let body = svg[head.len() + 1..].strip_suffix("</svg>")?;
+        Some((size.next()??, size.next()??, body))
+    };
+    let Some((width, height, body)) = whole() else {
+        return Err(Mistake::new("this diagram cannot be drawn"));
+    };
+    let body = recolour::recolour(body, tools);
+    let title = title.map(|title| lines(title).join(" ")).filter(|title| !title.is_empty());
+    let Some(title) = title else {
+        return Ok(wrap(&body, width, height, &tools.style));
+    };
+    let wide = tools.face.width(&title, 16.0, true) + 24.0;
+    let mut canvas = crate::svg::Canvas::default();
+    let whole = width.max(wide);
+    canvas.text(whole / 2.0, 26.0, &title, Type::new(16.0, tools.paint.ink).middle().bold());
+    let body = format!("{}<g transform=\"translate({} 30)\">{body}</g>", canvas.body, num((whole - width) / 2.0));
+    Ok(wrap(&body, whole, height + 30.0, &tools.style))
+}

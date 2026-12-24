@@ -1,0 +1,5 @@
+{
+  "data": {"values": [{"a": "one", "v": 5}, {"a": "one", "v": 7}, {"a": "one", "v": 8}, {"a": "two", "v": 2}, {"a": "two", "v": 9}, {"a": "three", "v": 1000}, {"a": "three", "v": 40}]},
+  "mark": "tick",
+  "encoding": {"x": {"field": "v", "type": "quantitative", "scale": {"type": "log"}}, "y": {"field": "a", "sort": "-x"}}
+}

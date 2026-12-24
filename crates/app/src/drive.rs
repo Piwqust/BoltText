@@ -79,6 +79,8 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                             "wrap" => s.wrap = on,
                             "sidebar" => s.sidebar = on,
                             "zoom" => s.interface_zoom = value.parse().expect("a number"),
+                            "toc" => s.toc = on,
+                            "stay_ready" => s.stay_ready = on,
                             other => println!("what is “{other}”?"),
                         }
                     });

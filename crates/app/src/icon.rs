@@ -5,8 +5,7 @@ use tiny_skia::{
     Transform,
 };
 
-/// The icon as RGBA rows, not premultiplied.
-pub fn render(side: u32) -> Vec<u8> {
+pub fn render(side: u32) -> Pixmap {
     let mut map = Pixmap::new(side, side).expect("an icon has a size");
     let scale = Transform::from_scale(side as f32 / 64.0, side as f32 / 64.0);
     let small = side <= 24;
@@ -30,8 +29,8 @@ pub fn render(side: u32) -> Vec<u8> {
     };
     let (path, right, top, fold) = sheet;
     let stops = vec![
-        GradientStop::new(0.0, Color::from_rgba8(0xEE, 0x8A, 0x55, 255)),
-        GradientStop::new(1.0, Color::from_rgba8(0xB8, 0x48, 0x22, 255)),
+        GradientStop::new(0.0, Color::from_rgba8(0x4C, 0xC0, 0x8B, 255)),
+        GradientStop::new(1.0, Color::from_rgba8(0x14, 0x75, 0x47, 255)),
     ];
     paint.shader = LinearGradient::new(
         Point::from_xy(16.0, 4.0),
@@ -50,7 +49,7 @@ pub fn render(side: u32) -> Vec<u8> {
     corner.line_to(right - fold + 4.0, top + fold);
     corner.quad_to(right - fold, top + fold, right - fold, top + fold - 4.0);
     corner.close();
-    paint.set_color_rgba8(0xFF, 0xD9, 0xBF, 255);
+    paint.set_color_rgba8(0xC9, 0xF0, 0xDC, 255);
     map.fill_path(&corner.finish().expect("the corner is a shape"), &paint, FillRule::Winding, scale, None);
 
     // The caret, and the line it has written.
@@ -67,11 +66,5 @@ pub fn render(side: u32) -> Vec<u8> {
         let stroke = Stroke { width: 3.4, line_cap: tiny_skia::LineCap::Round, ..Stroke::default() };
         map.stroke_path(&lines.finish().expect("there are lines"), &paint, &stroke, scale, None);
     }
-    map.pixels()
-        .iter()
-        .flat_map(|p| {
-            let c = p.demultiply();
-            [c.red(), c.green(), c.blue(), c.alpha()]
-        })
-        .collect()
+    map
 }

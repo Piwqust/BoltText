@@ -45,6 +45,20 @@ pub struct OpenedText {
     pub damaged: bool,
 }
 
+impl OpenedText {
+    /// A text that comes from no file.
+    pub fn of(text: &str) -> Self {
+        Self {
+            rope: Rope::from_str(text),
+            charset: Charset::UTF8,
+            ending: LineEnding::native(),
+            stamp: Stamp { modified: None, len: text.len() as u64 },
+            readonly: false,
+            damaged: false,
+        }
+    }
+}
+
 /// Reads a file. `charset`: the person said how it is written; otherwise that is found out.
 pub fn open(path: &Path, charset: Option<Charset>, home: Option<&str>) -> io::Result<Opened> {
     let mut file = File::open(path)?;

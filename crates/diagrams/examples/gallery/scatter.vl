@@ -1,0 +1,15 @@
+{
+  "width": 420, "height": 280,
+  "data": {"values": [
+    {"hp": 130, "mpg": 18, "w": 3504, "o": "USA"}, {"hp": 165, "mpg": 15, "w": 3693, "o": "USA"}, {"hp": 95, "mpg": 24, "w": 2372, "o": "Japan"},
+    {"hp": 88, "mpg": 27, "w": 2130, "o": "Japan"}, {"hp": 46, "mpg": 26, "w": 1835, "o": "Europe"}, {"hp": 113, "mpg": 26, "w": 2234, "o": "Europe"},
+    {"hp": 200, "mpg": 10, "w": 4615, "o": "USA"}, {"hp": 70, "mpg": 31, "w": 1990, "o": "Japan"}, {"hp": 65, "mpg": 38, "w": 1850, "o": "Japan"}, {"hp": 150, "mpg": 16, "w": 3900, "o": "USA"}
+  ]},
+  "mark": "point",
+  "encoding": {
+    "x": {"field": "hp", "type": "quantitative", "title": "Мощность, л. с."},
+    "y": {"field": "mpg", "type": "quantitative", "scale": {"zero": false}, "title": "Miles per gallon"},
+    "color": {"field": "o", "type": "nominal", "title": "Origin"},
+    "size": {"field": "w", "type": "quantitative", "title": "Вес"}
+  }
+}

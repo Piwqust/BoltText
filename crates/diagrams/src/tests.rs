@@ -1,0 +1,15 @@
+use crate::Style;
+
+pub fn light() -> Style {
+    Style {
+        dark: false,
+        paper: [0xFD, 0xFC, 0xFA],
+        panel: [0xF6, 0xF3, 0xEE],
+        ink: [0x2A, 0x28, 0x25],
+        soft: [0x6E, 0x69, 0x62],
+        line: [0xE6, 0xE1, 0xD9],
+        accent: [0xBC, 0x52, 0x29],
+        font: "Inter".into(),
+        font_size: 14.0,
+    }
+}

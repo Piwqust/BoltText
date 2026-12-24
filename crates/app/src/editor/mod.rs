@@ -16,7 +16,7 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     sync::{
         Arc,
@@ -48,7 +48,7 @@ use self::{
     live::Picture,
 };
 use crate::{
-    settings::Settings,
+    settings::{LastLine, Settings},
     theme::{Look, look},
 };
 
@@ -173,6 +173,8 @@ pub struct Editor {
     columns: HashMap<u64, Rc<Vec<f32>>>,
     /// Shows Markdown as finished text rather than as it is written.
     live: bool,
+    /// Nothing can be written, and a click opens links.
+    pub reading: bool,
 
     setting: Option<Setting>,
     /// Layouts made before this number changed are of no use.
@@ -245,6 +247,7 @@ impl Editor {
             blocks: HashMap::new(),
             columns: HashMap::new(),
             live,
+            reading: false,
             setting: None,
             epoch: 0,
             layouts: HashMap::new(),
@@ -277,19 +280,29 @@ impl Editor {
         this
     }
 
+    /// A new page, written as the settings want it.
     pub fn empty(cx: &mut Context<Self>) -> Self {
-        let opened = OpenedText {
-            rope: Rope::new(),
-            charset: Charset::UTF8,
-            ending: LineEnding::native(),
-            stamp: Stamp::of(Path::new("."))
-                .unwrap_or_else(|_| Stamp::of(&std::env::temp_dir()).expect("the temporary folder exists")),
-            readonly: false,
-            damaged: false,
-        };
-        let mut this = Self::new(None, opened, cx);
-        // A new page is for writing: Markdown until its name says something else.
+        let settings = cx.global::<Settings>();
+        let charset = Charset::offered().find(|c| c.name() == settings.new_charset);
+        let ending = settings.new_ending.as_deref().and_then(LineEnding::by_name);
+        let mut this = Self::with_text(OpenedText::of(""), cx);
+        this.file.charset = charset.unwrap_or(Charset::UTF8);
+        this.file.ending = ending.unwrap_or_else(LineEnding::native);
+        this
+    }
+
+    /// Markdown that belongs to no file yet.
+    pub fn with_text(text: OpenedText, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(None, text, cx);
         this.set_language(Language::by_word("markdown"), cx);
+        this
+    }
+
+    /// A page for a file that is not there yet.
+    pub fn empty_at(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::empty(cx);
+        this.set_language(Language::of_file(Some(&path), ""), cx);
+        this.file.path = Some(path);
         this
     }
 
@@ -382,6 +395,9 @@ impl Editor {
     }
 
     fn may_write(&self, cx: &mut Context<Self>) -> bool {
+        if self.reading {
+            return false;
+        }
         if self.file.readonly {
             let said = crate::i18n::t("This file may only be read.", "Этот файл открыт только для чтения.");
             cx.emit(EditorEvent::Say(said.into()));
@@ -512,6 +528,43 @@ impl Editor {
         }
         cx.emit(EditorEvent::Moved);
         cx.notify();
+    }
+
+    /// Its file is gone from the disk: what is here is all there is.
+    pub fn lost_file(&mut self, cx: &mut Context<Self>) {
+        self.file.stamp = None;
+        self.buffer.mark_unsaved();
+        cx.emit(EditorEvent::Edited);
+        cx.notify();
+    }
+
+    /// The file has another name or place now.
+    pub fn set_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let language = Language::of_file(Some(&path), &self.rope().line_text(0));
+        self.file.path = Some(path);
+        if language != self.language {
+            self.set_language(language, cx);
+        }
+        // Pictures beside the text are looked for in its folder.
+        self.epoch += 1;
+        cx.notify();
+    }
+
+    /// Before saving: the line breaks at the end of the text as the settings want them.
+    pub fn end_with(&mut self, rule: LastLine, cx: &mut Context<Self>) {
+        let rope = self.rope();
+        let len = rope.len();
+        let from = (0..len).rev().take_while(|at| rope.byte(*at) == b'\n').last().unwrap_or(len);
+        let wanted = match rule {
+            LastLine::Keep => return,
+            LastLine::One if from > 0 => "\n",
+            _ => "",
+        };
+        if len - from != wanted.len() {
+            let clip = |at: usize| at.min(from + wanted.len());
+            let after = Selection { anchor: clip(self.selection.anchor), head: clip(self.selection.head) };
+            self.replace(from..len, wanted, after, Doing::Other, cx);
+        }
     }
 
     /// The file was changed by somebody else: its text comes in as one step that can be taken back.
@@ -1252,6 +1305,23 @@ impl Editor {
     pub fn stop_finding(&mut self, cx: &mut Context<Self>) {
         self.query.text.clear();
         self.find_again(false, cx);
+    }
+
+    pub fn set_reading(&mut self, reading: bool, cx: &mut Context<Self>) {
+        self.reading = reading;
+        self.epoch += 1;
+        cx.emit(EditorEvent::Moved);
+        cx.notify();
+    }
+
+    /// Pictures are read from the disk again.
+    pub fn reload_pictures(&mut self, cx: &mut Context<Self>) {
+        let addresses = self.doc.iter().flat_map(|doc| doc.urls.iter());
+        for path in addresses.filter_map(|address| self.local(address)) {
+            cx.remove_asset::<ImgResourceLoader>(&Resource::Path(path.into()));
+        }
+        self.epoch += 1;
+        cx.notify();
     }
 
     pub fn set_live(&mut self, live: bool, cx: &mut Context<Self>) {

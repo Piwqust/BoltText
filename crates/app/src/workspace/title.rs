@@ -1,180 +1,300 @@
-//! The bar at the top: tabs, and the buttons of the window. Empty parts of it move the window.
+//! The line at the top: the menu, how much is written, where the file is, and the buttons of the window. It has no
+//! ground of its own; empty parts of it move the window.
 
 use gpui_kit::{
-    MouseButton, ScrollHandle, WindowControlArea,
+    FontWeight, WindowControlArea,
     assets::IconName,
-    component::{Icon, Sizable as _, tooltip::Tooltip},
+    component::{Icon, Sizable as _, switch::Switch},
 };
 
 use super::*;
-use crate::ui::{file_icon, icon, tool};
+use crate::{ui::icon, win};
 
-const HEIGHT: f32 = 42.0;
+/// The counter at the left and the card under it.
+#[derive(Default)]
+pub struct Counts {
+    /// Which number stands in the title.
+    which: usize,
+    card: bool,
+    /// The pointer is over the counter or its card.
+    over: bool,
+    waiting: Option<Task<()>>,
+    /// When the file was made and changed.
+    dates: Option<(PathBuf, [Option<[u16; 5]>; 2])>,
+}
 
-/// A tab on its way to another place.
-#[derive(Clone)]
-struct Dragged(usize, SharedString);
+const MONTHS: [&str; 12] = [
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+];
+const MONTHS_ENGLISH: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look(cx);
-        div()
-            .px(u(12.0))
-            .h(u(30.0))
-            .flex()
-            .items_center()
-            .rounded(u(8.0))
-            .bg(look.raised)
-            .border_1()
-            .border_color(look.line)
-            .text_size(u(13.0))
-            .text_color(look.ink)
-            .child(self.1.clone())
-    }
+fn date([year, month, day, hour, minute]: [u16; 5]) -> String {
+    let month = (month as usize).clamp(1, 12) - 1;
+    format!("{day} {} {year}, {hour}:{minute:02}", t(MONTHS_ENGLISH[month], MONTHS[month]))
 }
 
 impl Workspace {
-    pub(super) fn title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let drag = |id: &'static str| div().id(id).h_full().window_control_area(WindowControlArea::Drag);
-        let scroll = window.use_keyed_state("tabs-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
-        let tabs: Vec<AnyElement> = (0..self.tabs.len()).map(|at| self.tab(at, cx).into_any_element()).collect();
-        let panel = if cx.global::<Settings>().sidebar { IconName::PanelLeftClose } else { IconName::PanelLeft };
-        div()
-            .h(u(HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .child(
-                div().px(u(8.0)).child(
-                    tool("panel", panel, t("Side panel", "Боковая панель"), &ToggleSidebar)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-                ),
-            )
-            .child(
-                div()
-                    .id("tabs")
-                    .flex()
-                    .items_center()
-                    .gap(u(3.0))
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .track_scroll(&scroll)
-                    .children(tabs),
-            )
-            .child(
-                div().pl(u(4.0)).flex_none().child(
-                    tool("new", IconName::Plus, t("New document", "Новый документ"), &New)
-                        .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx))),
-                ),
-            )
-            .child(drag("drag").flex_1().min_w(u(48.0)))
-            .child(self.tools(cx))
-            .child(window_buttons(window, cx))
-    }
-
-    fn tab(&self, at: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
-        let tab = &self.tabs[at];
-        let (id, active, changed, title) = (tab.id, at == self.active, tab.is_changed(cx), tab.title(cx));
-        let path = tab.path(cx);
-        let kind = match (&path, &tab.page) {
-            (Some(path), _) => FileKind::of(path),
-            _ => FileKind::Markdown,
-        };
-        let hint: SharedString = path.map_or_else(|| title.clone(), |p| p.display().to_string().into());
-        let group: SharedString = format!("tab-{id}").into();
-        div()
-            .id(("tab", id))
-            .group(group.clone())
+        let bar = |id: &'static str| div().id(id).absolute().top_0().left_0().right_0().h(u(TITLE));
+        let menu = div()
+            .id("menu-button")
+            .w(u(RAIL))
+            .h_full()
             .flex_none()
-            .h(u(30.0))
-            .max_w(u(220.0))
-            .pl(u(10.0))
-            .pr(u(5.0))
             .flex()
             .items_center()
-            .gap(u(7.0))
-            .rounded(u(8.0))
-            .text_size(u(13.0))
-            .when(active, |tab| tab.bg(look.paper).text_color(look.ink).border_1().border_color(look.line))
-            .when(!active, |tab| {
-                tab.text_color(look.soft)
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black())
-                    .hover(|tab| tab.bg(look.hover))
-            })
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| this.show(at, window, cx)))
-            // The menu is about the tab in front.
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| this.show(at, window, cx)))
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close(at, window, cx)))
-            .on_drag(Dragged(id, title.clone()), |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            .drag_over::<Dragged>({
-                let ground = look.pressed;
-                move |style, _, _, _| style.bg(ground)
-            })
-            .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
-                if let Some(from) = this.tabs.iter().position(|t| t.id == dragged.0) {
-                    let tab = this.tabs.remove(from);
-                    this.tabs.insert(at.min(this.tabs.len()), tab);
-                    this.show(at, window, cx);
-                }
-            }))
-            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-            .child(icon(file_icon(kind), 14.0).text_color(if active { look.accent } else { look.faint }))
-            .child(div().min_w_0().truncate().child(title))
+            .justify_center()
             .child(
                 div()
-                    .id(("close", id))
-                    .size(u(20.0))
-                    .flex_none()
-                    .relative()
+                    .size(u(30.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(u(5.0))
-                    .hover(|close| close.bg(look.pressed))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, window, cx| this.close(at, window, cx)))
-                    // A dot says that something is not saved; under the pointer it turns into the cross.
-                    .when(changed, |close| {
-                        close.child(
-                            div()
-                                .absolute()
-                                .size(u(7.0))
-                                .rounded_full()
-                                .bg(look.accent)
-                                .group_hover(group.clone(), |dot| dot.opacity(0.0)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .when(changed || !active, |cross| {
-                                cross.opacity(0.0).group_hover(group, |cross| cross.opacity(1.0))
-                            })
-                            .child(icon(IconName::X, 13.0).text_color(look.soft)),
-                    ),
+                    .rounded(u(7.0))
+                    .hover(|button| button.bg(look.hover))
+                    .when(self.menu.is_some(), |button| button.bg(look.pressed))
+                    .child(icon(IconName::Menu, 17.0).text_color(look.soft)),
             )
-            .context_menu(menu::tab_menu)
+            .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)));
+        bar("title")
+            .child(bar("drag").window_control_area(WindowControlArea::Drag))
+            .child(self.path_in_title(window, cx))
+            .child(
+                bar("title-tools")
+                    .flex()
+                    .items_center()
+                    .child(menu)
+                    .children(self.counter(cx))
+                    .child(div().flex_1())
+                    .child(window_buttons(window, cx)),
+            )
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex_none()
+    /// The folders the file is in and its name, in the middle of the window.
+    fn path_in_title(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let look = look(cx).clone();
+        let active = window.is_window_active();
+        let layer = div()
+            .absolute()
+            .inset_0()
+            .px(u(190.0))
             .flex()
             .items_center()
-            .gap(u(2.0))
-            .pr(u(6.0))
-            .child(
-                tool("find", IconName::Search, t("Find", "Найти"), &Find)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_find(false, window, cx))),
+            .justify_center()
+            .text_size(u(13.0))
+            .text_color(if active { look.ink } else { look.soft });
+        let Some(tab) = self.active_tab() else {
+            return layer.child(div().text_color(look.soft).child(if self.is_opening() { "" } else { "Folio" }));
+        };
+        // Three folders are enough to know the place.
+        let folders: Vec<SharedString> = match tab.path(cx) {
+            Some(path) => {
+                let all: Vec<_> = path.parent().into_iter().flat_map(Path::components).collect();
+                let names = all.iter().filter_map(|c| match c {
+                    std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned().into()),
+                    std::path::Component::Prefix(disk) => Some(disk.as_os_str().to_string_lossy().into_owned().into()),
+                    _ => None,
+                });
+                let names: Vec<SharedString> = names.collect();
+                names[names.len().saturating_sub(3)..].to_vec()
+            }
+            None => Vec::new(),
+        };
+        // The room beside the counter and the buttons decides how many of them are shown.
+        let room = f32::from(window.viewport_size().width) / cx.global::<Settings>().interface_zoom - 380.0;
+        let name = tab.title(cx);
+        let mut width = name.chars().count() as f32 * 7.2 + 20.0;
+        let mut shown = Vec::new();
+        for folder in folders.into_iter().rev() {
+            width += folder.chars().count() as f32 * 7.2 + 18.0;
+            if width > room {
+                break;
+            }
+            shown.insert(0, folder);
+        }
+        layer.child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .size(u(7.0))
+                        .flex_none()
+                        .mr(u(8.0))
+                        .rounded_full()
+                        // Its place is always kept, so that the title does not jump.
+                        .when(tab.is_changed(cx), |dot| dot.bg(look.accent)),
+                )
+                .children(shown.into_iter().flat_map(|folder| {
+                    [
+                        div().flex_none().text_color(look.soft).child(folder).into_any_element(),
+                        icon(IconName::ChevronRight, 12.0).mx(u(3.0)).text_color(look.faint).into_any_element(),
+                    ]
+                }))
+                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name))
+                .child(div().w(u(15.0)).flex_none()),
+        )
+    }
+
+    /// The numbers a click goes through, each with its name.
+    fn numbers(&self, cx: &App) -> Option<Vec<(&'static str, String)>> {
+        let editor = self.editor()?.read(cx);
+        let stats = editor.stats();
+        let all = editor.rope().len_lines(ropey::LineType::LF);
+        let lines = if editor.has_selection() { stats.lines } else { all };
+        Some(vec![
+            (t("Words", "Слова"), i18n::count(stats.words, ["word", "words"], ["слово", "слова", "слов"])),
+            (
+                t("Characters", "Знаки"),
+                i18n::count(stats.letters, ["character", "characters"], ["знак", "знака", "знаков"]),
+            ),
+            (t("Lines", "Строки"), i18n::count(lines, ["line", "lines"], ["строка", "строки", "строк"])),
+        ])
+    }
+
+    fn counter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let look = look(cx).clone();
+        let numbers = self.numbers(cx)?;
+        let selected = self.editor().is_some_and(|e| e.read(cx).has_selection());
+        let number = numbers[self.counts.which % numbers.len()].1.clone();
+        Some(
+            div()
+                .relative()
+                .child(
+                    div()
+                        .id("counter")
+                        .h(u(24.0))
+                        .px(u(8.0))
+                        .flex()
+                        .items_center()
+                        .rounded(u(6.0))
+                        .text_size(u(12.5))
+                        .text_color(if selected { look.accent } else { look.soft })
+                        .hover(|counter| counter.bg(look.hover).text_color(look.ink))
+                        .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_counter(*over, cx)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.counts.which += 1;
+                            cx.notify();
+                        }))
+                        .child(number),
+                )
+                .when(self.counts.card, |counter| {
+                    counter.child(
+                        gpui_kit::deferred(
+                            div()
+                                .absolute()
+                                .top(u(26.0))
+                                .left_0()
+                                .child(menu::appear("counts", self.card(numbers, cx))),
+                        )
+                        .with_priority(1),
+                    )
+                }),
+        )
+    }
+
+    fn over_counter(&mut self, over: bool, cx: &mut Context<Self>) {
+        self.counts.over = over;
+        let path = self.active_path(cx);
+        if over && self.counts.dates.as_ref().map(|d| &d.0) != path.as_ref() {
+            self.counts.dates = None;
+        }
+        let wait = Duration::from_millis(if self.counts.card { 180 } else { 420 });
+        self.counts.waiting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let file = path.clone();
+            let dates = cx.background_spawn(async move {
+                let meta = std::fs::metadata(file.filter(|_| over)?).ok()?;
+                Some([meta.created().ok(), meta.modified().ok()].map(|time| time.and_then(win::wall_time)))
+            });
+            let dates = dates.await;
+            let _ = this.update(cx, |this, cx| {
+                this.counts.card = this.counts.over;
+                if let (Some(path), Some(dates)) = (path, dates) {
+                    this.counts.dates = Some((path, dates));
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn card(&self, numbers: Vec<(&'static str, String)>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx).clone();
+        let row = |name: &'static str, value: String| {
+            div()
+                .h(u(28.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(u(12.0))
+                .child(div().flex_none().text_color(look.soft).child(name))
+                .child(div().min_w_0().truncate().child(value))
+        };
+        let line = || div().my(u(6.0)).h(px(1.0)).bg(look.line);
+        let editor = self.editor().map(|e| e.read(cx));
+        let selected = editor.is_some_and(|e| e.has_selection());
+        let minutes = editor.filter(|e| e.is_markdown() && !e.has_selection()).map(|e| e.stats().minutes());
+        let bare = |text: String| text.rsplit_once(' ').map_or(text.clone(), |(number, _)| number.to_string());
+        let reading = self.active_tab().is_some_and(|t| t.is_reading(cx));
+        let dates = self.counts.dates.as_ref().map(|d| d.1).filter(|_| self.active_path(cx).is_some());
+        div()
+            .id("counts-card")
+            .occlude()
+            .w(u(264.0))
+            .px(u(14.0))
+            .py(u(10.0))
+            .rounded(u(10.0))
+            .bg(look.raised)
+            .border_1()
+            .border_color(look.line)
+            .shadow(look.shadow())
+            .text_size(u(13.0))
+            .text_color(look.ink)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_counter(*over, cx)))
+            .child(div().pb(u(4.0)).text_size(u(12.0)).text_color(look.soft).child(if selected {
+                t("In the selection", "В выделенном")
+            } else {
+                t("In the text", "В тексте")
+            }))
+            .children(numbers.into_iter().map(|(name, value)| row(name, bare(value))))
+            .children(
+                minutes.map(|minutes| row(t("To read", "Читать"), format!("{} {}", minutes.max(1), t("min", "мин")))),
             )
+            .children(dates.into_iter().flat_map(|[created, modified]| {
+                let mut rows = vec![line().into_any_element()];
+                let named = [(t("Created", "Создан"), created), (t("Changed", "Изменён"), modified)];
+                rows.extend(
+                    named.into_iter().filter_map(|(name, time)| Some(row(name, date(time?)).into_any_element())),
+                );
+                rows
+            }))
+            .child(line())
             .child(
-                tool("theme", IconName::Palette, t("Theme", "Тема"), &PickTheme)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(Mode::Themes, window, cx))),
-            )
-            .child(
-                tool("commands", IconName::Command, t("All commands", "Все команды"), &ShowCommands)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(Mode::Commands, window, cx))),
+                div()
+                    .h(u(30.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_color(look.soft).child(t("Reading mode", "Режим чтения")))
+                    .child(
+                        Switch::new("reading")
+                            .checked(reading)
+                            .small()
+                            .on_click(cx.listener(|this, _: &bool, _, cx| this.toggle_reading(cx))),
+                    ),
             )
     }
 }
@@ -201,7 +321,7 @@ fn window_buttons(window: &Window, cx: &App) -> impl IntoElement + use<> {
             .window_control_area(area)
             .child(Icon::empty().path(name.path()).small())
     };
-    div().flex().h_full().flex_none().when(cfg!(windows), |all| {
+    div().flex().h_full().flex_none().when(cfg!(windows) && !window.is_fullscreen(), |all| {
         all.child(button("minimize", IconName::WindowMinimize, WindowControlArea::Min))
             .child(button("maximize", middle, WindowControlArea::Max))
             .child(button("close-window", IconName::WindowClose, WindowControlArea::Close))

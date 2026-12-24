@@ -2,7 +2,7 @@
 
 use std::{
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
@@ -13,6 +13,7 @@ use ropey::Rope;
 use crate::{
     buffer::Lines as _,
     encoding::{Charset, LineEnding},
+    folder::Excluded,
 };
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -116,9 +117,40 @@ pub struct Hit {
     pub marked: Range<usize>,
 }
 
-/// Looks through the text files of a folder, leaving out what `.gitignore` leaves out.
-pub fn in_folder(
-    folder: &Path,
+/// Where to look: all files of some folders, or fewer.
+#[derive(Clone, Debug, Default)]
+pub struct Where {
+    pub folders: Vec<PathBuf>,
+    /// Files whose names begin with a dot too.
+    pub hidden: bool,
+    /// What `.gitignore` leaves out too.
+    pub ignored: bool,
+    /// Left out besides, written as in `.gitignore`.
+    pub excluded: Vec<String>,
+}
+
+impl Where {
+    fn walk(&self) -> Option<WalkBuilder> {
+        let (first, more) = self.folders.split_first()?;
+        let mut walk = WalkBuilder::new(first);
+        for folder in more {
+            walk.add(folder);
+        }
+        walk.hidden(!self.hidden);
+        walk.ignore(!self.ignored).git_ignore(!self.ignored).git_exclude(!self.ignored).git_global(!self.ignored);
+        let excluded: Vec<_> = self.folders.iter().map(|f| (f.clone(), Excluded::new(f, &self.excluded))).collect();
+        walk.filter_entry(move |entry| {
+            let folder = entry.file_type().is_some_and(|t| t.is_dir());
+            let inside = excluded.iter().filter(|(root, _)| entry.path() != root && entry.path().starts_with(root));
+            entry.file_name() != ".git" && !inside.into_iter().any(|(_, excluded)| excluded.hides(entry.path(), folder))
+        });
+        Some(walk)
+    }
+}
+
+/// Looks through the text files of folders.
+pub fn in_folders(
+    place: &Where,
     query: &Query,
     most: usize,
     stop: &AtomicBool,
@@ -129,7 +161,8 @@ pub fn in_folder(
     }
     let regex = query.compile()?;
     let count = AtomicUsize::new(0);
-    WalkBuilder::new(folder).max_filesize(Some(16 << 20)).build_parallel().run(|| {
+    let Some(mut walk) = place.walk() else { return Ok(()) };
+    walk.max_filesize(Some(16 << 20)).build_parallel().run(|| {
         Box::new(|entry| {
             if stop.load(Ordering::Relaxed) || count.load(Ordering::Relaxed) >= most {
                 return WalkState::Quit;
@@ -178,9 +211,9 @@ fn hit(line: usize, text: &str, at: Range<usize>) -> Hit {
     Hit { line, at, shown, marked }
 }
 
-/// The files of a folder for the quick list, as `.gitignore` leaves them.
-pub fn files(folder: &Path, most: usize) -> Vec<PathBuf> {
-    let walk = WalkBuilder::new(folder).build();
+/// The files of folders for the quick list.
+pub fn files(place: &Where, most: usize) -> Vec<PathBuf> {
+    let Some(walk) = place.walk().map(|walk| walk.build()) else { return Vec::new() };
     walk.flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file())).map(|e| e.into_path()).take(most).collect()
 }
 
@@ -257,10 +290,31 @@ mod tests {
         std::fs::write(dir.path().join("b.bin"), [0, 1, 2, 0, 0, 0, 5, 200]).unwrap();
         let found = std::sync::Mutex::new(Vec::new());
         let query = Query { text: "нужное".into(), ..Query::default() };
-        in_folder(dir.path(), &query, 100, &AtomicBool::new(false), |hits| found.lock().unwrap().push(hits)).unwrap();
+        let place = Where { folders: vec![dir.path().to_path_buf()], ..Where::default() };
+        in_folders(&place, &query, 100, &AtomicBool::new(false), |hits| found.lock().unwrap().push(hits)).unwrap();
         let found = found.into_inner().unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].hits[0].line, &found[0].hits[0].shown[found[0].hits[0].marked.clone()]), (1, "Нужное"));
+    }
+
+    #[test]
+    fn what_is_left_out_is_not_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.md", ".hidden.md", "build/b.md", "notes/c.md"] {
+            std::fs::create_dir_all(dir.path().join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let names = |hidden, excluded: &[&str]| {
+            let excluded = excluded.iter().map(|e| e.to_string()).collect();
+            let place = Where { folders: vec![dir.path().to_path_buf()], hidden, excluded, ..Where::default() };
+            let mut names: Vec<String> =
+                files(&place, 10).iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names.join(" ")
+        };
+        assert_eq!(names(false, &[]), "a.md b.md c.md");
+        assert_eq!(names(true, &["build"]), ".hidden.md a.md c.md");
+        assert_eq!(names(false, &["*.md"]), "");
     }
 
     #[test]

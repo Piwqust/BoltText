@@ -44,6 +44,7 @@ pub enum What {
     Theme(&'static str, bool),
     Language(Language),
     Charset(Charset),
+    LastLine(crate::settings::LastLine),
     Font { code: bool, name: SharedString },
 }
 
@@ -56,6 +57,7 @@ impl Clone for What {
             Self::Theme(name, dark) => Self::Theme(name, *dark),
             Self::Language(language) => Self::Language(*language),
             Self::Charset(charset) => Self::Charset(*charset),
+            Self::LastLine(rule) => Self::LastLine(*rule),
             Self::Font { code, name } => Self::Font { code: *code, name: name.clone() },
         }
     }
@@ -91,6 +93,8 @@ impl Choice {
 pub enum Mode {
     Commands,
     Files,
+    Recent,
+    LastLine,
     Headings,
     Line,
     Themes,
@@ -129,6 +133,8 @@ impl Palette {
                 "Find a file. > for commands, # for headings, : for a line",
                 "Найти файл. > команды, # заголовки, : строка",
             ),
+            Mode::Recent => t("Files and folders opened lately", "Недавние файлы и папки"),
+            Mode::LastLine => t("How should the file end?", "Чем заканчивать файл?"),
             Mode::Headings => t("Go to a heading", "Перейти к заголовку"),
             Mode::Line => t("Number of the line", "Номер строки"),
             Mode::Themes => t("Choose a theme", "Выбрать тему"),
