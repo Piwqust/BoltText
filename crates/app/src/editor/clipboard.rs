@@ -147,6 +147,9 @@ fn taken() -> Option<String> {
     crate::win::clipboard::html()
 }
 
+#[cfg(test)]
+use fake::{put, taken};
+
 /// Tests have a clipboard of their own, and this is where its HTML lies.
 #[cfg(test)]
 pub mod fake {
@@ -167,6 +170,3 @@ pub mod fake {
         HTML.with_borrow(Clone::clone)
     }
 }
-
-#[cfg(test)]
-use fake::{put, taken};

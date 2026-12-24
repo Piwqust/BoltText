@@ -146,10 +146,10 @@ mod tests {
     #[test]
     fn a_broken_header_is_no_harm() {
         let read = |text: &str| unpack(text.as_bytes());
-        assert_eq!(
-            read("Version:1.0\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:65\r\nEndFragment:68\r\n<b>").as_deref(),
-            None.or(Some("<b>"))
-        );
+        // Only the marked part is counted.
+        let head = "Version:1.0\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:0077\r\nEndFragment:0080\r\n";
+        assert_eq!(head.len(), 77);
+        assert_eq!(read(&format!("{head}<b>")).as_deref(), Some("<b>"));
         assert_eq!(read("<i>x").as_deref(), Some("<i>x"));
         assert_eq!(read("StartHTML:9999\r\nEndHTML:5\r\n"), None);
         assert_eq!(read(""), None);
@@ -166,13 +166,15 @@ mod tests {
             let ours = GetProcessWindowStation();
             let station = CreateWindowStationW(ptr::null(), 0, ALL, ptr::null());
             assert!(!station.is_null() && SetProcessWindowStation(station) != 0);
-            let empty = html();
-            let done = put("**Привет**\nмир", "<p><b>Привет</b></p>");
+            // It outlives this test, so what lies there may be from the last time.
+            let page = format!("<p><b>Привет</b> {:?}</p>", std::time::Instant::now());
+            let before = html();
+            let done = put("**Привет**\nмир", &page);
             let back = html();
             SetProcessWindowStation(ours);
             CloseWindowStation(station);
-            assert_eq!(empty, None);
-            assert!(done && back.unwrap().contains("<p><b>Привет</b></p>"));
+            assert!(before.is_none_or(|b| !b.contains(&page)));
+            assert!(done && back.unwrap().contains(&page));
         }
     }
 }

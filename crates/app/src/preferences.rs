@@ -640,7 +640,10 @@ impl Preferences {
                 .cursor_pointer()
                 .focus_visible(|row| row.border_color(look.accent))
                 .when(now, |row| row.bg(look.pressed).text_color(look.ink))
-                .when(!now, |row| row.text_color(look.soft).hover(|row| row.bg(look.hover).text_color(look.ink)))
+                .when(!now, |row| row.text_color(look.soft))
+                // The chosen one has a look for the pointer too: without one GPUI would believe for ever that the
+                // pointer is still over it.
+                .hover(|row| row.bg(if now { look.pressed } else { look.hover }).text_color(look.ink))
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
                 .child(icon(page.icon(), 15.0).text_color(if now { look.accent } else { look.soft }))
                 .child(div().min_w_0().truncate().child(page.title()))

@@ -167,9 +167,10 @@ pub fn segments(
                     if n == now {
                         part.bg(look.paper).text_color(look.ink).border_color(look.line)
                     } else {
-                        part.text_color(look.soft).hover(|part| part.text_color(look.ink))
+                        part.text_color(look.soft)
                     }
                 })
+                .hover(|part| part.text_color(look.ink))
                 .focus_visible(move |s| s.border_color(ring))
                 .on_click(move |_, window, cx| choose(n, window, cx))
                 .child(option)
@@ -205,14 +206,9 @@ type Heard<V, T> = Rc<dyn Fn(&mut V, T, &mut Window, &mut Context<V>)>;
 
 /// The fields a view writes into. Each is made when it is first shown and follows its value as long as nobody is
 /// writing in it.
+#[derive(Default)]
 pub struct Fields {
     all: HashMap<SharedString, (Entity<InputState>, Subscription)>,
-}
-
-impl Default for Fields {
-    fn default() -> Self {
-        Self { all: HashMap::new() }
-    }
 }
 
 /// The bounds of a number, its step and what it is counted in.
@@ -350,7 +346,8 @@ impl Fields {
                 .items_center()
                 .justify_center()
                 .text_color(if stuck { look.faint } else { look.soft })
-                .when(!stuck, |button| button.cursor_pointer().hover(|b| b.bg(look.hover).text_color(look.ink)))
+                .when(!stuck, |button| button.cursor_pointer())
+                .hover(|b| if stuck { b } else { b.bg(look.hover).text_color(look.ink) })
                 .when(up, |button| button.rounded_r(u(6.0)))
                 .when(!up, |button| button.rounded_l(u(6.0)))
                 .on_click(cx.listener(move |view, _, window, cx| {

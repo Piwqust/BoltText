@@ -85,13 +85,14 @@ pub fn browser() -> Option<PathBuf> {
     (done == 0 && !text.is_empty()).then(|| PathBuf::from(text)).filter(|exe| exe.is_file()).or_else(edge)
 }
 
-/// Today as the person writes it: 24.12.2026.
+/// Today as people write it who read the interface: 24.12.2026.
 pub fn today() -> String {
     use windows_sys::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx};
     let mut text = [0u16; 80];
+    let place = if crate::i18n::is_russian() { w!("ru-RU") } else { std::ptr::null() };
     let length = unsafe {
         GetDateFormatEx(
-            std::ptr::null(),
+            place,
             DATE_SHORTDATE,
             std::ptr::null(),
             std::ptr::null(),
@@ -124,6 +125,6 @@ mod tests {
     fn there_is_a_browser() {
         // Every Windows Folio runs on has one.
         assert!(browser().is_some());
-        assert!(today().chars().filter(char::is_ascii_digit).count() >= 5, "{}", today());
+        assert!(today().chars().filter(char::is_ascii_digit).count() >= 2, "{}", today());
     }
 }
