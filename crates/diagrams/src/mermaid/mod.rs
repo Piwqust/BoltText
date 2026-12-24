@@ -32,15 +32,65 @@ pub fn draw(source: &str, style: &Style) -> Result<Drawing, Mistake> {
     if source.len() > MOST * 2 {
         return Err(Mistake::new("this diagram is too long"));
     }
+    let source = &join_quotes(source);
     let (diagram, meta) = parse_with_meta(source).map_err(|error| mistake(error, source))?;
     graph(diagram, meta.title.as_deref(), style)
+}
+
+/// A text in quotes may go over several lines, but the crate reads line by line: such lines become one. The lines after
+/// them keep their numbers.
+fn join_quotes(source: &str) -> String {
+    const WORDS: [&str; 8] =
+        ["flowchart", "graph", "mindmap", "block", "block-beta", "classDiagram", "stateDiagram", "stateDiagram-v2"];
+    let mut lines = source.lines();
+    if !source.split_whitespace().any(|word| WORDS.contains(&word)) {
+        return source.to_string();
+    }
+    let mut out = String::with_capacity(source.len() + 16);
+    let open = |line: &str| line.matches('"').count() % 2 == 1 && !line.trim_start().starts_with("%%");
+    while let Some(line) = lines.next() {
+        out.push_str(line);
+        if open(line)
+            && let Some(more) = lines.clone().take(20).position(open)
+        {
+            for next in lines.by_ref().take(more + 1) {
+                out.push_str("<br/>");
+                out.push_str(next.trim());
+            }
+            out.extend(std::iter::repeat_n('\n', more + 1));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Whether nothing would be seen.
+fn is_empty(diagram: &Diagram) -> bool {
+    match diagram {
+        Diagram::Flowchart(chart) => chart.nodes.is_empty(),
+        Diagram::State(chart) => chart.states.is_empty(),
+        Diagram::Class(chart) => chart.classes.is_empty(),
+        Diagram::Er(chart) => chart.entities.is_empty(),
+        Diagram::Gantt(chart) => chart.sections.iter().all(|section| section.tasks.is_empty()),
+        Diagram::Mindmap(chart) => chart.root.is_none(),
+        Diagram::GitGraph(chart) => chart.events.is_empty(),
+        Diagram::Requirement(chart) => chart.requirements.is_empty() && chart.elements.is_empty(),
+        Diagram::Sankey(chart) => chart.links.is_empty(),
+        Diagram::Radar(chart) => chart.axes.is_empty(),
+        Diagram::Packet(chart) => chart.fields.is_empty(),
+        Diagram::C4(chart) => chart.elements.is_empty(),
+        Diagram::Block(chart) => chart.items.is_empty(),
+        Diagram::Architecture(chart) => chart.services.is_empty(),
+        Diagram::Treemap(chart) => chart.root.is_empty(),
+        Diagram::XyChart(chart) => chart.series.iter().all(|series| series.values.is_empty()),
+        _ => false,
+    }
 }
 
 fn mistake(error: ParseError, source: &str) -> Mistake {
     match error {
         ParseError::Syntax { message, line, .. } => {
-            let last = source.lines().count().saturating_sub(1);
-            Mistake { text: message, line: Some(line.saturating_sub(1).min(last)) }
+            Mistake { text: message, line: Some(line_of(source, line.saturating_sub(1))) }
         }
         ParseError::UnknownDiagramType(word) => {
             let word: String = word.chars().take(40).collect();
@@ -52,8 +102,37 @@ fn mistake(error: ParseError, source: &str) -> Mistake {
     }
 }
 
+/// The crate takes settings and titles out before it counts lines; this finds the line in the whole source.
+fn line_of(source: &str, counted: usize) -> usize {
+    let mut until = "";
+    let kept = source.lines().enumerate().filter(|(at, line)| {
+        let line = line.trim();
+        if !until.is_empty() {
+            if line.ends_with(until) {
+                until = "";
+            }
+            return false;
+        }
+        let ends = match line {
+            "---" if *at == 0 => "---",
+            line if line.starts_with("%%{") => "}%%",
+            line if line.starts_with("accDescr") && line.contains('{') => "}",
+            _ => return !line.starts_with("accTitle:") && !line.starts_with("accDescr:"),
+        };
+        if *at == 0 && line == "---" || !line.ends_with(ends) {
+            until = ends;
+        }
+        false
+    });
+    let last = source.lines().count().saturating_sub(1);
+    kept.map(|(at, _)| at).nth(counted).unwrap_or(last)
+}
+
 /// Draws what has been read. The other languages come here too, with a tree of their own making.
 pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result<Drawing, Mistake> {
+    if is_empty(&diagram) {
+        return Err(Mistake::empty());
+    }
     let tools = Tools::new(style);
     match &diagram {
         Diagram::Sequence(chart) if !chart.zenuml => {
@@ -75,9 +154,6 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
     }
     let mut uml = None;
     if let Diagram::Class(chart) = &diagram {
-        if chart.classes.is_empty() {
-            return Err(Mistake::empty());
-        }
         let (chart, own) = uml::turn(chart, title, &tools);
         (diagram, uml) = (Diagram::Flowchart(chart), Some(own));
     }
@@ -92,7 +168,8 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
             | Diagram::Block(_)
             | Diagram::Architecture(_)
     );
-    finish(&svg, title.filter(|_| titled), uml.as_ref(), &tools)
+    let rim = matches!(diagram, Diagram::GitGraph(_) | Diagram::Sequence(_) | Diagram::Architecture(_));
+    finish(&svg, title.filter(|_| titled), uml.as_ref(), rim, &tools)
 }
 
 fn pie(chart: &PieDiagram, tools: &Tools) -> Result<Drawing, Mistake> {
@@ -158,7 +235,7 @@ fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
 }
 
 /// Takes the drawing out of the finished SVG, cleans it and puts it into one of ours.
-fn finish(svg: &str, title: Option<&str>, uml: Option<&uml::Uml>, tools: &Tools) -> Result<Drawing, Mistake> {
+fn finish(svg: &str, title: Option<&str>, uml: Option<&uml::Uml>, rim: bool, tools: &Tools) -> Result<Drawing, Mistake> {
     let whole = || -> Option<(f32, f32, &str)> {
         let head = svg.get(..svg.find('>')?)?;
         let size = head.split("viewBox=\"").nth(1)?.split('"').next()?;
@@ -169,7 +246,7 @@ fn finish(svg: &str, title: Option<&str>, uml: Option<&uml::Uml>, tools: &Tools)
     let Some((width, height, body)) = whole() else {
         return Err(Mistake::new("this diagram cannot be drawn"));
     };
-    let body = recolour::recolour(body, uml, tools);
+    let body = recolour::recolour(body, uml, rim, tools);
     let title = title.map(|title| lines(title).join(" ")).filter(|title| !title.is_empty());
     let Some(title) = title else {
         return Ok(wrap(&body, width, height, &tools.style));

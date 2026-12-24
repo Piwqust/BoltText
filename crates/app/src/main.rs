@@ -68,6 +68,7 @@ fn main() {
         let base = std::env::var_os("APPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
         base.join("Folio")
     });
+    desk::read_early(&order);
     let (tell, hear) = async_channel::unbounded::<String>();
     win::listen(&pipe, move |text| drop(tell.try_send(text)));
     std::thread::spawn(folio_core::syntax::warm_up);

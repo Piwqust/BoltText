@@ -219,8 +219,6 @@ impl Block {
                     x += run.left.max(14.0);
                     placed.push(x);
                     x += run.right.max(14.0) + 24.0;
-                    placed.push(0.0);
-                    placed.pop();
                 }
                 let wide = (x - 24.0).max(40.0);
                 let runs = ways.iter().map(|items| Run::new(items, tools));
@@ -232,8 +230,9 @@ impl Block {
             Item::Frame { name, items } => {
                 let run = Run::new(items, tools);
                 let name = crate::text::lines(name).join(" ");
-                let half = (tools.face.width(&name, SMALL, true) + 24.0) / 2.0;
-                let (left, right) = (run.left.max(half) + 14.0, run.right.max(half) + 14.0);
+                // The way goes through the frame, past its name.
+                let left = (run.left + 14.0).max(tools.face.width(&name, SMALL, true) + 18.0);
+                let right = run.right.max(left / 2.0) + 14.0;
                 let (high, open) = (run.high + 56.0, run.open);
                 Self { left, right, high, open, kind: Kind::Frame { name, run: run.into() } }
             }

@@ -8,6 +8,13 @@ use crate::win;
 impl Workspace {
     /// Opens files one after another; the last one is shown.
     pub fn open(&mut self, requests: Vec<Request>, window: &mut Window, cx: &mut Context<Self>) {
+        if let [request] = &requests[..]
+            && let Some(opened) = desk::take_early(&request.path)
+        {
+            // Read while the window was being made: the first picture of it has the text already.
+            self.opened(request.path.clone(), opened, request, window, cx);
+            return crate::tick("the text is there");
+        }
         let home = i18n::home();
         cx.spawn_in(window, async move |this, cx| {
             for request in requests {
@@ -35,12 +42,12 @@ impl Workspace {
                     });
                     continue;
                 }
+                let charset = request.charset.or(request.as_text.then_some(Charset::UTF8));
                 let _ = this.update(cx, |this, cx| {
                     this.opening = Some(name_of(&path));
                     cx.notify();
                 });
-                let (file, charset, home) =
-                    (path.clone(), request.charset.or(request.as_text.then_some(Charset::UTF8)), home.clone());
+                let (file, home) = (path.clone(), home.clone());
                 let opened = cx.background_spawn(async move { file::open(&file, charset, home.as_deref()) }).await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.opening = None;

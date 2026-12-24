@@ -252,6 +252,7 @@ pub fn write(ms: f64, format: &str, russian: bool) -> String {
 
 /// Good places for marks between two moments, about `count` of them, and how to write them.
 pub fn ticks(from: f64, to: f64, count: usize, russian: bool) -> Vec<(f64, String)> {
+    let (from, to) = (from.clamp(-8.64e15, 8.64e15), to.clamp(-8.64e15, 8.64e15));
     let span = to - from;
     if !span.is_finite() || span <= 0.0 {
         return vec![(from, write(from, "%d.%m.%Y", russian))];
@@ -296,7 +297,7 @@ pub fn ticks(from: f64, to: f64, count: usize, russian: bool) -> Vec<(f64, Strin
         }
         return out;
     }
-    let months = [1, 3, 6].into_iter().find(|months| *months as f64 * 30.0 * DAY >= rough);
+    let months = [1, 3, 6].into_iter().find(|months| *months as f64 * 40.0 * DAY >= rough);
     let first = Moment::of(from);
     match months {
         Some(step) => {

@@ -33,6 +33,10 @@ mod unavailable {
             match *self {}
         }
 
+        pub(crate) fn takes_over(&self) -> bool {
+            match *self {}
+        }
+
         pub(crate) fn create_renderer(
             &self,
             _hwnd: HWND,

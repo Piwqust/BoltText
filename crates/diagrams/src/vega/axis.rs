@@ -64,7 +64,7 @@ impl Axis {
         let title = crate::text::lines(&title.join(", ")).join(" ");
         let long = long(spec, channel, &domain, tools);
         let reverse = fields.iter().any(|field| field.reverse);
-        let scale = domain.scale(0.0, long, (channel == Y && !names) != reverse, long);
+        let scale = domain.scale(long, (channel == Y && !names) != reverse);
         let fixed = fields.iter().any(|field| field.domain.is_some());
         let mut axis = Self { channel, domain, long, scale, title, shown, grid, labels: Labels::default(), fixed };
         if shown {
@@ -348,13 +348,11 @@ fn domain(layers: &[Layer], channel: usize, fields: &[&Field]) -> Domain {
 }
 
 impl Domain {
-    fn scale(&self, from: f32, to: f32, turned: bool, _long: f32) -> Scale {
-        let (from, to) = if turned { (to, from) } else { (from, to) };
+    fn scale(&self, long: f32, turned: bool) -> Scale {
+        let (from, to) = if turned { (long, 0.0) } else { (0.0, long) };
         match self {
             Self::Names(names) => Scale::Names { names: names.clone(), from, to },
-            Self::Line { low, high, time, curve } => {
-                Scale::Line { low: *low, high: *high, from, to, time: *time, curve: *curve }
-            }
+            Self::Line { low, high, curve, .. } => Scale::Line { low: *low, high: *high, from, to, curve: *curve },
         }
     }
 }
@@ -362,7 +360,7 @@ impl Domain {
 impl Axis {
     /// To the length it has been given.
     pub fn shrink(&mut self) {
-        self.scale = self.domain.scale(0.0, self.long, false, self.long);
+        self.scale = self.domain.scale(self.long, false);
         self.labels = Labels::default();
         self.shown = false;
         self.grid = false;

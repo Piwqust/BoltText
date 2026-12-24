@@ -49,7 +49,9 @@ pub fn link(line: &str) -> Option<Link<'_>> {
         left -= 1;
     }
     // A letter only belongs to the arrow when it does not belong to a name.
-    if left < first && matches!(bytes[left], b'o' | b'x' | b'0') && left > 0 && !bytes[left - 1].is_ascii_whitespace() && bytes[left - 1] != b'"' {
+    let letter = |at: usize| matches!(bytes[at], b'o' | b'x' | b'0');
+    let apart = |byte: u8| byte.is_ascii_whitespace() || matches!(byte, b'"' | b')' | b']');
+    while left < first && letter(left) && (left == 0 || !apart(bytes[left - 1])) {
         left += 1;
     }
     let mut at = first;
@@ -79,7 +81,8 @@ pub fn link(line: &str) -> Option<Link<'_>> {
     while at < bytes.len() && ENDS.contains(&bytes[at]) && !opens(bytes, at) {
         at += 1;
     }
-    if at > shaft && matches!(bytes[at - 1], b'o' | b'x' | b'0') && bytes.get(at).is_some_and(|next| !next.is_ascii_whitespace() && *next != b'"') {
+    let alone = line[at..].trim().is_empty();
+    while at > shaft && letter(at - 1) && (alone || !apart(bytes[at]) && !matches!(bytes[at], b'(' | b'[' | b':')) {
         at -= 1;
     }
     let (from, from_note) = beside(line[..left].trim(), false);
@@ -112,7 +115,7 @@ fn is_arrow(bytes: &[u8], at: usize) -> bool {
     if bytes[at] == b'=' && !sign(after) {
         return false;
     }
-    sign(after) || end && !matches!(before, Some(b')')) || space(before) && (space(after) || turns(&bytes[at + 1..]))
+    sign(after) || end && !matches!(before, Some(b')')) || space(before) && (space(after) || turns(&bytes[at + 1..]) || after == Some(b'(') && !opens(bytes, at + 1))
 }
 
 /// `left-` and the like after the first dash.

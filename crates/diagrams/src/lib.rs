@@ -89,11 +89,18 @@ pub fn draw(kind: Kind, source: &str, style: &Style) -> Result<Drawing, Mistake>
         return Err(Mistake::empty());
     }
     let (source, style) = (source.replace("\r\n", "\n"), style.clone());
-    guard::run(move || match kind {
-        Kind::Mermaid => mermaid::draw(&source, &style),
-        Kind::Flowchart => flow::draw(&source, &style),
-        Kind::Sequence => sequence::js::draw(&source, &style),
-        Kind::PlantUml => plantuml::draw(&source, &style),
-        Kind::VegaLite => vega::draw(&source, &style),
-    })
+    guard::run(move || paint_one(kind, &source, &style))
+}
+
+fn paint_one(kind: Kind, source: &str, style: &Style) -> Result<Drawing, Mistake> {
+    let drawn = match kind {
+        Kind::Mermaid => mermaid::draw(source, style),
+        Kind::Flowchart => flow::draw(source, style),
+        Kind::Sequence => sequence::js::draw(source, style),
+        Kind::PlantUml => plantuml::draw(source, style),
+        Kind::VegaLite => vega::draw(source, style),
+    };
+    // An end that is missing is missed one line after the last.
+    let last = source.lines().count().saturating_sub(1);
+    drawn.map_err(|mistake| Mistake { line: mistake.line.map(|line| line.min(last)), ..mistake })
 }

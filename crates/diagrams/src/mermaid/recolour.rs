@@ -65,7 +65,8 @@ impl<'a> Tag<'a> {
     }
 }
 
-pub fn recolour(body: &str, uml: Option<&Uml>, tools: &Tools) -> String {
+/// With `rim`, text that lies on lines gets a rim in the colour of the page.
+pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> String {
     let paint = &tools.paint;
     let mut out = String::with_capacity(body.len() + body.len() / 8);
     let mut rest = body;
@@ -118,6 +119,14 @@ pub fn recolour(body: &str, uml: Option<&Uml>, tools: &Tools) -> String {
             _ => {}
         }
         tag.parts.retain(|(key, _)| !matches!(*key, "filter" | "onclick" | "class" | "style" | "cursor"));
+        for (_, value) in &mut tag.parts {
+            // Empty parts of a chart have no place, and a drawing with such a number cannot be read.
+            for odd in ["NaN", "inf"] {
+                if value.contains(odd) {
+                    *value = value.replace(odd, "0");
+                }
+            }
+        }
         let is_text = matches!(tag.name, "text" | "tspan");
         for (key, value) in &mut tag.parts {
             match *key {
@@ -133,6 +142,12 @@ pub fn recolour(body: &str, uml: Option<&Uml>, tools: &Tools) -> String {
                 "stroke-width" if value == "3" || value == "2.5" => *value = "2".into(),
                 _ => {}
             }
+        }
+        if rim && tag.name == "text" && tag.get("fill").and_then(read).is_some_and(|ink| ink == paint.soft || ink == paint.ink) {
+            for (key, value) in [("stroke", hex(paint.paper)), ("stroke-width", "3".into())] {
+                tag.set(key, value);
+            }
+            tag.set("paint-order", "stroke".into());
         }
         if !is_text && !marker {
             if let Some(fill) = tag.get("fill").and_then(read) {
@@ -243,14 +258,14 @@ mod tests {
         let tools = Tools::new(&light());
         let svg = "<a href=\"http://x\"><rect x=\"1\" fill=\"#FFF5AD\" onclick=\"boo()\"/></a><text fill=\"#112233ff\">a</text>";
         let note = hex(tools.paint.note);
-        assert_eq!(recolour(svg, None, &tools), format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>"));
+        assert_eq!(recolour(svg, None, false, &tools), format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>"));
     }
 
     #[test]
     fn half_an_element_does_no_harm() {
         let tools = Tools::new(&light());
         for svg in ["<", "<a", "<filter id=\"x\">", "<text font-size=\"11\"", "<path d=\"M", "</", ">"] {
-            recolour(svg, None, &tools);
+            recolour(svg, None, false, &tools);
         }
     }
 }

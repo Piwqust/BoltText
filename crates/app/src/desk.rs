@@ -4,15 +4,18 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::{Mutex, mpsc},
     time::Duration,
 };
 
+use folio_core::file::{self, Opened};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, point, px, size,
 };
 
 use crate::{
+    i18n,
     settings::{self, Session, Settings, Startup, WindowState},
     theme::{self, look},
     tick, win,
@@ -91,6 +94,31 @@ impl Order {
     }
 }
 
+/// The file Folio was started for, read while the window is still being made.
+static EARLY: Mutex<Option<(PathBuf, mpsc::Receiver<std::io::Result<Opened>>)>> = Mutex::new(None);
+
+pub fn read_early(order: &Order) {
+    // The last one is the one that will be seen.
+    let Some(path) = order.files.last().map(|f| f.path.clone()) else { return };
+    let (tell, hear) = mpsc::channel();
+    let file = path.clone();
+    std::thread::spawn(move || {
+        if file.is_file() {
+            let _ = tell.send(file::open(&file, None, i18n::home().as_deref()));
+        }
+    });
+    *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, hear));
+}
+
+/// What was read ahead, if it is this file. A small one is waited for: then the first picture of the window has the
+/// text in it.
+pub fn take_early(path: &Path) -> Option<std::io::Result<Opened>> {
+    let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, hear) = early.take_if(|(file, _)| file == path)?;
+    let small = std::fs::metadata(path).is_ok_and(|meta| meta.len() < 1 << 20);
+    hear.recv_timeout(Duration::from_millis(if small { 60 } else { 0 })).ok()
+}
+
 pub struct Desk {
     folder: PathBuf,
     pub recent: Vec<PathBuf>,
@@ -155,6 +183,11 @@ pub fn remember(path: &Path, cx: &mut App) {
     recent.retain(|p| p != path);
     recent.insert(0, path.to_path_buf());
     recent.truncate(MOST_RECENT);
+    if !cx.global::<Desk>().offscreen {
+        // For the list Windows shows on the button in the taskbar.
+        let path = path.to_path_buf();
+        cx.background_spawn(async move { win::add_to_jump_list(&path) }).detach();
+    }
 }
 
 pub fn forget(path: Option<&Path>, cx: &mut App) {
@@ -275,10 +308,8 @@ pub async fn open_window(
     };
     tick("window");
     let hwnd = window.update(cx, |_, window, cx| {
-        window.on_next_frame(|window, _| {
-            tick("first frame begins");
-            window.on_next_frame(|_, _| tick("second frame"));
-        });
+        // Asked for from within the frame, it comes when the frame is on its way to the screen.
+        window.on_next_frame(|_, cx| cx.spawn(async |_| tick("first frame shown")).detach());
         let (handle, hwnd) = (window.window_handle(), win::handle(window));
         win::dark_frame(hwnd, look(cx).dark);
         window.observe_global::<theme::Look>(cx, move |_, cx| win::dark_frame(hwnd, look(cx).dark)).detach();

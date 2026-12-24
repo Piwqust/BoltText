@@ -9,7 +9,7 @@ use super::{
 pub enum Scale {
     /// Names, one step each.
     Names { names: Vec<String>, from: f32, to: f32 },
-    Line { low: f64, high: f64, from: f32, to: f32, time: bool, curve: Curve },
+    Line { low: f64, high: f64, from: f32, to: f32, curve: Curve },
 }
 
 impl Scale {

@@ -1,0 +1,11 @@
+architecture-beta
+    group api(cloud)[Облако]
+
+    service db(database)[База данных] in api
+    service disk1(disk)[Диск] in api
+    service server(server)[Server] in api
+    service web(internet)[Web]
+
+    db:L -- R:server
+    disk1:T -- B:server
+    web:R --> L:server

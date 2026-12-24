@@ -80,8 +80,19 @@ pub fn turn(chart: &ClassDiagram, title: Option<&str>, tools: &Tools) -> (Flowch
     out.title = title.filter(|title| !title.trim().is_empty()).map(str::to_string);
     let mut uml = Uml::default();
     let mut ids: HashMap<&str, String> = HashMap::new();
+    // `class A~T~` is called `A` elsewhere, and the crate takes that for another class.
+    let bare = |class: &UmlClass| class.name.split_once('~').map(|part| part.0.to_string());
     for class in chart.classes.iter().take(MOST / 2) {
+        let empty = class.members.is_empty() && class.stereotype.is_none();
+        if empty && chart.classes.iter().any(|other| bare(other).as_deref() == Some(&class.name)) {
+            continue;
+        }
         ids.insert(&class.name, uml.add(&mut out, plate(class, chart, tools), tools));
+    }
+    for class in &chart.classes {
+        if let (Some((name, _)), Some(id)) = (class.name.split_once('~'), ids.get(class.name.as_str()).cloned()) {
+            ids.entry(name).or_insert(id);
+        }
     }
     for (at, space) in chart.namespaces.iter().enumerate() {
         let label = space.label.as_deref().unwrap_or(&space.name);
@@ -144,11 +155,18 @@ fn plate(class: &UmlClass, chart: &ClassDiagram, tools: &Tools) -> Plate {
             _ => "",
         };
         let text = member.text.trim();
-        let (text, mark) = match text.strip_suffix(['*', '$']) {
-            Some(rest) => (rest, text.chars().last()),
-            None => (text, None),
+        let (mut text, mut mark) = match text.strip_suffix(['*', '$']) {
+            Some(rest) => (rest.to_string(), text.chars().last()),
+            None => (text.to_string(), None),
         };
-        let text = generics(&lines(text).join(" "));
+        // The sign may stand before the type too: `open()* bool`.
+        for sign in ['*', '$'] {
+            if let Some(at) = text.find(&format!("){sign} ")) {
+                text.remove(at + 1);
+                mark = Some(sign);
+            }
+        }
+        let text = generics(&lines(&text).join(" "));
         let first = if sign.is_empty() { String::new() } else { format!("{sign} ") };
         for (at, line) in tools.face.wrap(&(first + &text), TEXT, false, 380.0).into_iter().enumerate() {
             let text = if at == 0 { line } else { format!("    {line}") };

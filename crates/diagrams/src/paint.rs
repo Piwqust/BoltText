@@ -128,12 +128,8 @@ fn hue([r, g, b]: Rgb) -> f32 {
 pub fn read(text: &str) -> Option<Rgb> {
     let text = text.trim().to_ascii_lowercase();
     if let Some(digits) = text.strip_prefix('#') {
-        let digit = |at: usize| digits.get(at..at + 1).and_then(|d| u8::from_str_radix(d, 16).ok());
-        return match digits.len() {
-            3 | 4 => Some([digit(0)? * 17, digit(1)? * 17, digit(2)? * 17]),
-            6 | 8 => Some([digit(0)? * 16 + digit(1)?, digit(2)? * 16 + digit(3)?, digit(4)? * 16 + digit(5)?]),
-            _ => name(digits),
-        };
+        // PlantUML writes names with the sign too: `#pink`.
+        return hexadecimal(digits).or_else(|| name(digits));
     }
     if let Some(inside) = text.strip_prefix("rgba(").or_else(|| text.strip_prefix("rgb(")) {
         let mut parts = inside.trim_end_matches(')').split([',', ' ']).filter(|p| !p.is_empty());
@@ -141,6 +137,15 @@ pub fn read(text: &str) -> Option<Rgb> {
         return Some([part()?, part()?, part()?]);
     }
     name(&text)
+}
+
+fn hexadecimal(digits: &str) -> Option<Rgb> {
+    let digits: Vec<u8> = digits.chars().map(|digit| digit.to_digit(16).map(|digit| digit as u8)).collect::<Option<_>>()?;
+    match digits.as_slice() {
+        [r, g, b] | [r, g, b, _] => Some([r * 17, g * 17, b * 17]),
+        [a, b, c, d, e, f] | [a, b, c, d, e, f, _, _] => Some([a * 16 + b, c * 16 + d, e * 16 + f]),
+        _ => None,
+    }
 }
 
 fn name(word: &str) -> Option<Rgb> {
@@ -194,6 +199,7 @@ mod tests {
         assert_eq!(read(" #FF9900 "), Some([255, 153, 0]));
         assert_eq!(read("rgb(1, 2,3)"), Some([1, 2, 3]));
         assert_eq!(read("#LightBlue"), read("skyblue"));
+        assert_eq!(read("#red"), Some([255, 0, 0]));
         assert_eq!(read("#жёлтый"), None);
         assert_eq!(read("url(http://x)"), None);
     }

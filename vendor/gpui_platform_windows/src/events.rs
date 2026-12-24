@@ -1365,6 +1365,16 @@ impl WindowsWindowInner {
         Some(0)
     }
 
+    /// Folio: whether the window has just gone over from the stand-in to the graphics card.
+    #[cfg(feature = "d3d11")]
+    fn hardware_takes_over(&self) -> bool {
+        if !self.state.renderer.borrow().draws_with_stand_in() {
+            return false;
+        }
+        let graphics = self.platform.upgrade().and_then(|p| p.state.graphics.borrow().clone());
+        graphics.is_some_and(|graphics| graphics.take_over(&mut self.state.renderer.borrow_mut()))
+    }
+
     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
         self.state.direct_manipulation.on_pointer_hit_test(wparam);
         self.state.frame_demand.want();
@@ -1402,7 +1412,10 @@ impl WindowsWindowInner {
             }
         }
 
-        let force_render = force_render || self.state.force_render_pending.take();
+        // Folio: once the graphics driver is loaded, the graphics card draws.
+        #[cfg(feature = "d3d11")]
+        let force_render = self.hardware_takes_over() || force_render;
+        let force_render = self.state.force_render_pending.take() || force_render;
         if force_render {
             // Re-enable drawing after a device loss recovery. The forced render
             // will rebuild the scene with fresh atlas textures.

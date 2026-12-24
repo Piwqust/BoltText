@@ -34,7 +34,8 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::GetDpiForWindow,
         Shell::{
-            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW, SHFileOperationW,
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHARD_PATHW, SHAddToRecentDocs,
+            SHFILEOPSTRUCTW, SHFileOperationW,
         },
         WindowsAndMessaging::{
             AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST,
@@ -121,6 +122,12 @@ pub fn recycle(hwnd: isize, paths: &[std::path::PathBuf]) -> bool {
         order.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
         SHFileOperationW(&mut order) == 0 && order.fAnyOperationsAborted == 0
     }
+}
+
+/// Windows lists files opened lately when one clicks the button in the taskbar with the right mouse button.
+pub fn add_to_jump_list(path: &Path) {
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe { SHAddToRecentDocs(SHARD_PATHW as u32, path.as_ptr().cast()) };
 }
 
 /// A moment as the clock on the wall shows it: year, month, day, hour, minute.

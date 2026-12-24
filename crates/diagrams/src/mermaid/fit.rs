@@ -36,7 +36,11 @@ impl Fit<'_> {
         let marked = label.contains('`') || ["<b>", "<i>", "<strong>", "<em>"].iter().any(|tag| label.contains(tag));
         if marked {
             let room = self.room(&lines(label).join(" "), letter, true);
-            label.extend(std::iter::repeat_n(ROOM, room.min(40)));
+            let room: String = std::iter::repeat_n(ROOM, room.min(40)).collect();
+            // Markdown ends with its backtick.
+            let end = label.trim_end();
+            let end = if end.ends_with('`') { end.len() - 1 } else { end.len() };
+            label.insert_str(end, &room);
             return;
         }
         let broken = self.face.wrap(label, 14.0, false, most);
