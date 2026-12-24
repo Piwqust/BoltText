@@ -1,90 +1,111 @@
-# Letterpin
+<div align="center">
 
-Редактор Markdown и любых других текстовых файлов для Windows. Написан на Rust, рисует видеокарта. Главная идея и набор функций взяты у [MarkText](https://github.com/marktext/marktext): Markdown правится сразу в готовом виде. Код написан заново.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="400" alt="Letterpin"></picture>
 
-![Letterpin в светлой теме](docs/light.png)
+**Opens any text file at once, and shows Markdown the way it will look.**<br>
+A native editor for Windows, macOS and Linux, written in Rust.
 
-![Letterpin в тёмной теме](docs/dark.png)
+[Download](https://github.com/Piwqust/Letterpin/releases/latest) · [What's new](CHANGELOG.md) · [По-русски](README.ru.md)
 
-## Что умеет
+</div>
 
-- **Открывает файл сразу.** Letterpin остаётся в памяти после закрытия окна, и следующий файл появляется быстрее, чем за десятую долю секунды.
-- **Открывает любой текст.** Кодировка определяется сама: UTF-8, UTF-16, Windows-1251, DOS 866, KOI8-R и ещё два десятка. При сохранении кодировка, BOM и переводы строк остаются прежними. Файл, который не является текстом, открывается как байты, картинка — как картинка.
-- **Показывает Markdown готовым.** Таблицы, задачи, врезки, сноски, картинки, HTML, код с раскраской, формулы, схемы Mermaid, PlantUML, flowchart, sequence и Vega-Lite. Знаки разметки видны только там, где стоит курсор. `Ctrl+E` показывает исходник.
-- **Помогает писать.** Список блоков по `/`, панель оформления над выделенным, перетаскивание блоков, инструменты таблиц и картинок, проверка правописания.
-- **Экспортирует** в HTML, PDF и на печать, а с установленным Pandoc — ещё в Word, OpenDocument, EPUB и LaTeX. Текст из браузера и Word вставляется как Markdown.
-- **Раскрашивает код** на 180 языках.
-- **Не теряет написанное.** Окно можно закрыть в любой момент: несохранённые правки вернутся при следующем запуске.
-- **Не мешает.** Вокруг текста нет кнопок: значки всплывают у левого края окна, в боковой панели — папка открытого файла.
-- **23 темы**, которые примеряются прямо на вашем тексте, фокус на абзаце, режим печатной машинки, режим чтения, русский и английский интерфейс.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="The window of Letterpin: a Markdown text in its finished look, with the contents beside it."></picture>
 
-## Главные клавиши
+## You see the page, not the marks
 
-| Клавиши | Что делают |
+Markdown is edited in its finished look, as in [MarkText](https://github.com/marktext/marktext), which gave the idea. The marks
+appear only where the cursor is. There is no second pane to compare with.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/marks-dark.webp"><img src="docs/media/marks-light.webp" width="100%" alt="The cursor walks through a sentence. The stars around a bold word appear as it comes near, and go when it has passed."></picture>
+
+Tables, tasks, footnotes, pictures and 180 languages of code are there from the start. So are formulas, and diagrams of Mermaid,
+PlantUML, flowchart, sequence and Vega-Lite: they are drawn by the program itself, without a browser and without the internet.
+
+- `/` in an empty paragraph lists every kind of block.
+- Selected text gets a small bar with its formats.
+- Tables, pictures and links have tools of their own, right beside them.
+- Text pasted from a browser or from Word turns into Markdown.
+- `Ctrl+E` shows the source.
+
+## Any text file
+
+Notes, code, logs, subtitles, settings, a letter from 1996. Letterpin finds out the encoding by itself: UTF-8, UTF-16, the Windows
+and DOS code pages, KOI8-R, Shift JIS, GB18030 and more. **When you save, everything you did not touch stays as it was**: the
+encoding, the byte order mark, every line break. What turns out not to be text is shown byte by byte.
+
+| File | Until you can read it | One frame while scrolling |
+| --- | --- | --- |
+| Log, 638 MB, 5 million lines | 0.95 s | 1.7 ms |
+| JSON, 124 MB on a single line | 0.18 s | 1.5 ms |
+| Markdown, 1 MB, with formulas and diagrams | under 0.05 s | 1.5 ms |
+
+<sub>Letterpin 0.2 on Windows 11 with a Core i9-14900K. How it is measured, and why it is fast: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).</sub>
+
+After its window is closed the program waits in memory with next to nothing, 1.6 MB, so that the next file is on the screen in
+less than a tenth of a second. You can switch that off.
+
+## Nothing gets lost
+
+Close the window whenever you like, without saving and without a question. Next time everything is back: tabs, unsaved changes, the
+place where you stopped. If another program changes a file you are working on, Letterpin asks whose version to keep.
+
+## A window without clutter
+
+Around the text there are no buttons. The icons for files, finding, contents and themes come when the pointer goes to the left edge,
+and every command is one `F1` away.
+
+There are 23 themes, and you choose them beside your own text: point at one and the window tries it on.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/themes-dark.png"><img src="docs/media/themes-light.png" width="100%" alt="The themes stand at the right as small pages. The text beside them wears the one under the pointer."></picture>
+
+## Install
+
+| System | |
 | --- | --- |
-| `Ctrl+Shift+P` или `F1` | все команды, их не нужно запоминать |
-| `F10` | меню |
-| `Ctrl+P` | найти файл в папке |
-| `Ctrl+F`, `Ctrl+R` | найти, заменить |
-| `Ctrl+Shift+F` | найти во всей папке |
-| `Ctrl+E` | готовый вид или исходник |
-| `Ctrl+J`, `Ctrl+K` | боковая панель, оглавление |
-| `Ctrl` и щелчок | открыть ссылку, рассмотреть картинку или схему |
-| `Ctrl+Q` | закрыть Letterpin совсем, без ожидания в памяти |
+| **Windows** 10 (1809) and later | [`letterpin-setup.exe`](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-setup.exe), or the [zip](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-windows-x64.zip) that needs no installing |
+| **macOS** 11 and later, Apple silicon and Intel | [`letterpin-macos-universal.dmg`](https://github.com/Piwqust/Letterpin/releases/latest/download/letterpin-macos-universal.dmg) |
+| **Linux**, x86_64 and arm64, Wayland and X11 | AppImage, `.deb`, `.rpm` or `.tar.gz` from [the latest release](https://github.com/Piwqust/Letterpin/releases/latest) |
 
-Любое сочетание меняется в настройках.
+The first start on each system, making Letterpin the program for your text files, and going back: [docs/INSTALL.md](docs/INSTALL.md).
 
-## Установка и возврат
+From a terminal, `letterpin notes.md` opens a file in the window you have, and `letterpin app.log --line 120` goes to a line.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\install.ps1
+## Keys worth knowing
+
+| | |
+| --- | --- |
+| `F1` | every command, by name |
+| `Ctrl+P` | a file of the folder, by name |
+| `Ctrl+F`, `Ctrl+Shift+F` | find in the text, in all files of the folder |
+| `Ctrl+J`, `Ctrl+K` | files, table of contents |
+| `Ctrl+E` | finished look or source |
+| `Ctrl` + click | open a link, look at a picture or a diagram up close |
+
+On a Mac it is `⌘`. Every key can be changed in the settings.
+
+## What it does not do
+
+- Several cursors at once.
+- Pictures from the internet: they are shown as a frame with the address. Letterpin never goes online.
+- Word, OpenDocument, EPUB and LaTeX need [Pandoc](https://pandoc.org) for export. HTML works without it, and PDF with any browser of
+  the Chrome family.
+- Tables written in HTML are shown as source.
+
+## Building it yourself
+
+```sh
+git clone https://github.com/Piwqust/Letterpin
+cd Letterpin
+cargo run --release -p letterpin
 ```
 
-Скрипт записывает, чем файлы открывались раньше, кладёт Letterpin в `%LOCALAPPDATA%\Programs\Letterpin` и назначает его программой для 150 типов текстовых файлов. Права администратора не нужны. Страницы HTML, таблицы CSV и файлы, которые запускаются (`.bat`, `.cmd`, `.reg`, `.sh`), остаются у своих программ.
+What each system needs for that is in [docs/BUILDING.md](docs/BUILDING.md). Reports and changes are welcome:
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-Если тип уже умеют открывать другие программы, Windows ждёт, чтобы выбор подтвердил человек, и программе этого сделать не даёт. Скрипт назовёт такие типы. Подтвердить можно двумя способами:
+## Thanks
 
-- **Параметры → Приложения → Приложения по умолчанию → Letterpin**, туда же ведёт кнопка в настройках Letterpin;
-- правой кнопкой по файлу: **Открыть с помощью → Выбрать другое приложение → Letterpin → Всегда**.
+To [MarkText](https://github.com/marktext/marktext) for the idea and the set of functions; no code of it is in here. To
+[GPUI](https://www.gpui.rs) from the Zed editor, which draws the window on the graphics card, and to everyone in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-Вернуть всё как было:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Letterpin\restore.ps1" -Remove
-```
-
-То же делает **Параметры → Приложения → Letterpin → Удалить**. Без `-Remove` скрипт вернёт только привязки, а программу оставит. Типы, которые вы подтвердили за Letterpin сами, скрипт освободит и перечислит: прежнюю программу для них Windows тоже даёт выбрать только вам. Настройки и черновики в `%APPDATA%\Letterpin` остаются.
-
-## Сборка
-
-Нужны Rust и Visual Studio Build Tools. Проверено на Rust 1.100.
-
-```powershell
-cargo build --release -p letterpin
-```
-
-Готовая программа — один файл `target/release/letterpin.exe`. Настройки, сеанс и черновики лежат в `%APPDATA%\Letterpin`.
-
-## Проверка
-
-```powershell
-cargo test
-```
-
-Тесты нажимают настоящие клавиши в окне, которое нигде не рисуется. Один из них нажимает случайные; чтобы гонять его дольше, задайте переменную `SEEDS=60`.
-
-Снимки и замеры без окна на экране:
-
-```powershell
-letterpin.exe --offscreen --data C:\папка\для\проверки --do сценарий.txt
-```
-
-Команды сценария описаны в [drive.rs](crates/app/src/drive.rs).
-
-## Чего пока нет
-
-- Нескольких курсоров и версии для macOS и Linux.
-- Картинки из интернета показаны рамкой с адресом: Letterpin ничего не скачивает.
-- `<details>` и таблицы, написанные на HTML, видны исходником.
-
-Устройство и план работ: [docs/PLAN.md](docs/PLAN.md). Что умеет MarkText: [functions.md](docs/marktext/functions.md).
+Letterpin is free under the [MIT License](LICENSE).
