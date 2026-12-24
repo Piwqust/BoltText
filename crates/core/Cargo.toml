@@ -18,6 +18,11 @@ two-face = { version = "0.4", default-features = false, features = ["syntect-oni
 unicode-segmentation = "1"
 ignore = "0.4"
 emojis = "0.9"
+folio-diagrams.workspace = true
+katex-native = "0.1.1"
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61"
