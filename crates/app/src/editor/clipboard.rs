@@ -3,6 +3,7 @@
 use gpui_kit::{App, ClipboardItem, Context};
 use letterpin_core::{
     buffer::Lines as _,
+    encoding::is_no_letter,
     from_html,
     html::{self, Body, Purpose},
     markdown::LineKind,
@@ -15,6 +16,11 @@ use crate::{i18n::t, settings::Settings};
 const OURS: &str = "<!--letterpin-->";
 /// More than this and the plain text will do.
 const LONGEST: usize = 8 << 20;
+
+/// Signs that stand for bytes of this file mean something only in it: other programs get the sign for what is no letter.
+pub(super) fn for_others(text: String) -> String {
+    if text.contains(is_no_letter) { text.replace(is_no_letter, "\u{FFFD}") } else { text }
+}
 
 /// Which marks the person has switched on.
 pub fn marks(settings: &Settings) -> html::Marks {
@@ -43,7 +49,7 @@ pub fn alert_names() -> [String; 5] {
 impl Editor {
     /// What is selected, or the block the caret is in.
     fn chosen_text(&self) -> String {
-        if self.has_selection() { self.selected_text() } else { self.block_text() }
+        for_others(if self.has_selection() { self.selected_text() } else { self.block_text() })
     }
 
     fn as_html(&self, purpose: Purpose, cx: &App) -> String {

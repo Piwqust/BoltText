@@ -24,6 +24,40 @@ impl Editor {
         self.rope().byte_to_utf16_idx(range.start)..self.rope().byte_to_utf16_idx(range.end)
     }
 
+    /// Writes the letters an input method works on. However often it changes them, they are one step to take back.
+    /// False: nothing can be written here.
+    fn compose(
+        &mut self,
+        going_on: bool,
+        range: Range<usize>,
+        text: &str,
+        after: Selection,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (steps, version) = (self.buffer.steps(), self.version());
+        if !going_on {
+            self.composed = steps;
+        }
+        self.replace(range, text, after, Doing::Typing, cx);
+        if going_on && self.buffer.steps() > steps {
+            self.buffer.join();
+        }
+        self.version() != version
+    }
+
+    /// The input method takes its letters away again. It says so too when there are none, and then nothing happens:
+    /// what is selected is not its business.
+    fn give_up(&mut self, cx: &mut Context<Self>) {
+        let Some(range) = self.marked.take() else { return };
+        if self.buffer.steps() > self.composed {
+            // What they were written over comes back with them.
+            self.step_back(true, cx);
+        } else {
+            let after = Selection::caret(range.start);
+            self.compose(true, range, "", after, cx);
+        }
+    }
+
     /// Where a byte of the text is in the window, if its line is on the screen.
     pub(super) fn window_spot(
         &mut self,
@@ -79,14 +113,21 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range.map(|r| self.in_bytes(&r)).or(self.marked.take());
-        match range {
-            Some(range) => {
+        if range.is_none() && text.is_empty() {
+            return self.give_up(cx);
+        }
+        let range = range.map(|r| self.in_bytes(&r));
+        match (range, self.marked.take()) {
+            (Some(range), _) => {
                 let after = Selection::caret(range.start + text.len());
                 self.replace(range, text, after, Doing::Typing, cx);
             }
-            None if self.tool_letter(text, cx) => return,
-            None => self.typed(text, cx),
+            (None, Some(range)) => {
+                let after = Selection::caret(range.start + text.len());
+                self.compose(true, range, text, after, cx);
+            }
+            (None, None) if self.tool_letter(text, cx) => return,
+            (None, None) => self.typed(text, cx),
         }
         self.suggest(cx);
     }
@@ -99,6 +140,10 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if range.is_none() && text.is_empty() {
+            return self.give_up(cx);
+        }
+        let going_on = self.marked.is_some();
         let range = range.map(|r| self.in_bytes(&r)).or(self.marked.clone()).unwrap_or(self.selection.range());
         let start = range.start;
         let place = |utf16: usize| {
@@ -118,8 +163,9 @@ impl EntityInputHandler for Editor {
             Some(selected) => Selection { anchor: place(selected.start), head: place(selected.end) },
             None => Selection::caret(start + text.len()),
         };
-        self.replace(range, text, after, Doing::Typing, cx);
-        self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        if self.compose(going_on, range, text, after, cx) {
+            self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        }
     }
 
     fn bounds_for_range(
@@ -183,7 +229,7 @@ impl Editor {
         }
         let (range, drag) = match event.click_count {
             1 => (at..at, Drag::Letters),
-            2 => (self.rope().word_at(at), Drag::Words),
+            2 => (self.word_of(at), Drag::Words),
             _ => (self.whole_line(at), Drag::Lines),
         };
         self.drag = Some(drag);
@@ -198,14 +244,40 @@ impl Editor {
         if event.modifiers.shift && event.click_count == 1 {
             self.drag_from = self.selection.anchor..self.selection.anchor;
         }
+        self.selection = self.off_line_ends(self.selection);
+        self.meet_row(event.position, window, cx);
         self.wake_caret(cx);
         cx.emit(EditorEvent::Moved);
         cx.notify();
     }
 
+    /// What three clicks select. In a finished text it is the words of a paragraph, a heading, an item or a cell, without
+    /// their marks and without the end of the line: what is written in their place is to remain one.
     fn whole_line(&self, at: usize) -> Range<usize> {
-        let line = self.rope().line_range(self.rope().line_of(at));
-        line.start..(line.end + 1).min(self.rope().len())
+        let number = self.rope().line_of(at);
+        let line = self.rope().line_range(number);
+        let Some(doc) = self.doc.as_ref().filter(|_| self.is_live()) else {
+            return line.start..(line.end + 1).min(self.rope().len());
+        };
+        if let Some(cell) = self.row_places(number).into_iter().find(|cell| at <= cell.end) {
+            return cell;
+        }
+        let end = self.off_line_end(line.end);
+        (line.start + doc.line(number).body as usize).min(end)..end
+    }
+
+    /// The word around a place. `_` belongs to a name like any letter, but not where it is a mark of the word.
+    fn word_of(&self, at: usize) -> Range<usize> {
+        let mut word = self.rope().word_at(at);
+        let Some(doc) = self.doc.as_ref().filter(|_| self.is_live()) else { return word };
+        for inline in doc.inlines(self.rope().line_of(at)) {
+            let inside = inline.inside();
+            let is_marked = matches!(inline.kind, InlineKind::Emphasis | InlineKind::Strong);
+            if is_marked && word.start.max(inside.start) < word.end.min(inside.end) {
+                word = word.start.max(inside.start)..word.end.min(inside.end);
+            }
+        }
+        word
     }
 
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -237,7 +309,7 @@ impl Editor {
         let inside = point(position.x, position.y.clamp(bounds.top() + px(1.0), bounds.bottom() - px(1.0)));
         let at = self.at_point(inside, window, cx);
         let here = match self.drag {
-            Some(Drag::Words) => self.rope().word_at(at),
+            Some(Drag::Words) => self.word_of(at),
             Some(Drag::Lines) => self.whole_line(at),
             _ => at..at,
         };
@@ -248,11 +320,13 @@ impl Editor {
         } else {
             Selection { anchor: from.start, head: here.end.max(from.end) }
         };
+        let selection = self.off_line_ends(selection);
         if selection != self.selection {
             self.selection = selection;
             self.caret_on = true;
             cx.emit(EditorEvent::Moved);
         }
+        self.meet_row(inside, window, cx);
         cx.notify();
     }
 

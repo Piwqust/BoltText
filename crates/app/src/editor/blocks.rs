@@ -92,8 +92,13 @@ impl Editor {
         self.rope().line_range(line).start
     }
 
+    /// Where the text of a line ends, before its line end.
     pub(super) fn end_of(&self, line: usize) -> usize {
-        self.rope().line_range(line).end
+        self.off_line_end(self.rope().line_range(line).end)
+    }
+
+    pub(super) fn text_of(&self, range: Range<usize>) -> String {
+        self.rope().text(range).into_owned()
     }
 
     pub(super) fn text_at(&self, line: usize) -> String {

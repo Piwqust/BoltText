@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use gpui_kit::{AppContext as _, Context, TestAppContext, Window, point, px};
+use gpui_kit::{AppContext as _, Context, EntityInputHandler as _, TestAppContext, Window, point, px};
 use letterpin_core::{Selection, buffer::Lines as _};
 
 use super::{Editor, drawn::Sketch, hover::Press, layout::Thing};
@@ -55,6 +55,44 @@ impl Desk<'_> {
 }
 
 #[gpui_kit::test]
+async fn what_an_input_method_writes_is_one_step(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let think = |desk: &mut Desk, text: &str| {
+        desk.look(|e, window, cx| e.replace_and_mark_text_in_range(None, text, None, window, cx));
+    };
+    let settle_on = |desk: &mut Desk, text: &str| {
+        desk.look(|e, window, cx| e.replace_text_in_range(None, text, window, cx));
+    };
+    desk.new_page("да ");
+    ["n", "ni", "nih", "你"].iter().for_each(|text| think(&mut desk, text));
+    settle_on(&mut desk, "你好");
+    assert_eq!(desk.text(), "да 你好|");
+    desk.press("ctrl-z");
+    assert_eq!(desk.text(), "да |", "no half of a word comes back");
+    // A dead key belongs to the word it stands in.
+    desk.new_page("").write("caf");
+    let steps = desk.look(|e, _, _| e.steps());
+    think(&mut desk, "´");
+    settle_on(&mut desk, "é");
+    assert_eq!((desk.text(), desk.look(|e, _, _| e.steps())), ("café|".into(), steps));
+    // Given up, it leaves what it was written over.
+    desk.new_page("один два").look(|e, _, cx| e.choose(0, "один".len(), cx));
+    think(&mut desk, "n");
+    think(&mut desk, "");
+    assert_eq!(desk.look(|e, _, _| (e.rope().to_string(), e.chosen())), ("один два".into(), 0.."один".len()));
+    // What it says when it has written nothing is no reason to delete what is selected.
+    settle_on(&mut desk, "");
+    think(&mut desk, "");
+    assert_eq!(desk.text().replace('|', ""), "один два");
+    // Where nothing may be written nothing is remembered either.
+    desk.look(|e, _, cx| e.set_reading(true, cx));
+    think(&mut desk, "ni");
+    let marked = desk.look(|e, window, cx| e.marked_text_range(window, cx));
+    assert_eq!((desk.text().replace('|', ""), marked), ("один два".into(), None));
+}
+
+#[gpui_kit::test]
 async fn a_formula_takes_the_place_of_its_lines(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
@@ -89,6 +127,52 @@ async fn marks_and_tags_stand_for_what_they_mean(cx: &mut TestAppContext) {
     desk.new_page("дробь $\\frac{a}{b}$\n\nконец");
     let before = desk.heights(30)[0];
     assert_eq!(desk.heights(14)[0], before);
+}
+
+/// They come back when the file is saved. Until then each of them is one sign.
+#[gpui_kit::test]
+async fn bytes_that_are_no_letters_can_be_seen_and_deleted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("а\u{10FFFF}\u{10F123}б");
+    let shown = desk.look(|editor, window, cx| {
+        let layout = editor.layout(0, window, cx);
+        let rows = layout.blocks.iter().flat_map(|b| &b.rows);
+        let shown: String = rows.flat_map(|r| r.pieces()).map(|(_, _, line)| line.text.to_string()).collect();
+        shown
+    });
+    assert_eq!(shown, "а\u{FFFD}\u{FFFD}б");
+    desk.press("home");
+    for place in [2, 6, 10, 12] {
+        desk.press("right");
+        assert_eq!(desk.edit(|editor, _| editor.caret()), place);
+    }
+    desk.press("ctrl-a ctrl-a ctrl-c");
+    let copied = desk.cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    assert_eq!(copied, "а\u{FFFD}\u{FFFD}б", "other programs do not know our signs");
+    desk.press("ctrl-end left backspace");
+    assert_eq!(desk.text(), "а\u{10FFFF}|б");
+}
+
+#[cfg(windows)]
+#[gpui_kit::test]
+async fn pictures_on_other_computers_are_not_asked_for(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("слово");
+    let file = |desk: &mut Desk, address: &str| desk.look(|editor, _, _| editor.picture_file(address));
+    for far in ["//nas/a/b.png", r"\\nas\a\b.png", "%5C%5Cnas%5Ca%5Cb.png", "%2f%2fnas/a/b.png", r"\\?\UNC\nas\a\b.png"] {
+        assert_eq!(file(&mut desk, far), None, "{far}");
+    }
+    assert!(file(&mut desk, "C:/a/b.png").is_some() && file(&mut desk, "file:///C:/a/b.png").is_some());
+    // The text lies there too: then it is no news to that computer.
+    let there = desk.look(|editor, _, _| {
+        editor.file.path = Some(r"\\NAS\docs\a.md".into());
+        let found = ["//nas/a/b.png", "b.png", "//other/a/b.png"].map(|a| editor.picture_file(a).is_some());
+        editor.file.path = None;
+        found
+    });
+    assert_eq!(there, [true, true, false]);
 }
 
 #[gpui_kit::test]
@@ -179,8 +263,8 @@ async fn what_is_drawn_above_the_window_moves_nothing_in_it(cx: &mut TestAppCont
     desk.new_page(&format!("начало\n\n```mermaid\nflowchart\n{code}```\n\n{rest}"));
     desk.press("ctrl-home");
     // The block is drawn on another thread, and here it comes out as one large picture.
-    desk.look(|editor, _, _| {
-        editor.sketches.answer(Err("нет".into()));
+    desk.look(|editor, _, cx| {
+        editor.sketches.answer(Err("нет".into()), cx.background_executor().now());
         editor.epoch += 1;
     });
     desk.look(|editor, window, cx| {
@@ -199,9 +283,8 @@ async fn what_is_drawn_above_the_window_moves_nothing_in_it(cx: &mut TestAppCont
     let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
     let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(image)]));
     desk.look(|editor, _, cx| {
-        editor
-            .sketches
-            .answer(Ok(Sketch { image, svg: "".into(), paper: [255; 3], width: 400.0, height: 900.0 }.into()));
+        let sketch = Sketch { image, svg: "".into(), paper: [255; 3], width: 400.0, height: 900.0 };
+        editor.sketches.answer(Ok(sketch.into()), cx.background_executor().now());
         editor.epoch += 1;
         cx.notify();
     });
@@ -251,6 +334,136 @@ async fn the_end_key_goes_to_the_end(cx: &mut TestAppContext) {
     let mut desk = open(dir.path(), &[], cx).await;
     desk.new_page("раз **два**\nтри").press("ctrl-home end").write("!");
     assert_eq!(desk.text(), "раз **два**!|\nтри");
+}
+
+#[gpui_kit::test]
+async fn the_end_of_a_broken_row_is_a_place_of_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    // Chinese is broken between any two letters: the end of one row and the beginning of the next are one place.
+    let text = "字".repeat(400);
+    desk.new_page(&text).press("ctrl-home end");
+    let place = |desk: &mut Desk| desk.look(|e, window, cx| (e.caret(), e.caret_spot(window, cx)));
+    let (first, rows) = desk.look(|e, window, cx| {
+        let layout = e.layout(0, window, cx);
+        (layout.spot(0), layout.blocks[0].rows.len())
+    });
+    let (at, spot) = place(&mut desk);
+    assert!(rows > 3 && at > 0 && at < text.len(), "{rows} rows, {at}");
+    assert!(spot.y == first.y && spot.x > first.x + 100.0, "{first:?} {spot:?}");
+    for keys in ["end", "down up", "home end"] {
+        desk.press(keys);
+        assert_eq!(place(&mut desk), (at, spot), "{keys}");
+    }
+    desk.press("home");
+    assert_eq!(place(&mut desk), (0, first));
+    // Behind the end of the row comes the second letter of the next one.
+    desk.press("end right");
+    assert_eq!(place(&mut desk).0, at + "字".len());
+}
+
+/// Hebrew and Arabic: the first letter of a word is its rightmost one.
+#[gpui_kit::test]
+#[ignore = "not laid out yet: a paragraph is one endless row, and the caret stands one letter off"]
+async fn text_from_right_to_left_has_its_places(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "שלום עולם";
+    desk.new_page(text);
+    desk.look(|e, window, cx| {
+        let layout = e.layout(0, window, cx);
+        let (start, end) = (layout.spot(0).x, layout.spot(text.len()).x);
+        assert!(start > end + 20.0, "it begins at the right: {start} {end}");
+        let strips = layout.strips(0..text.len());
+        let wide: f32 = strips.iter().map(|s| s.w).sum();
+        assert!(strips.iter().all(|s| s.w > 0.0) && (wide - (start - end)).abs() < 1.0, "{strips:?}");
+        let found = layout.locate(start - 1.0, 10.0);
+        assert_eq!(found, 0, "a click on the right half of the first letter");
+    });
+    desk.new_page(&"שלום עולם ".repeat(100));
+    let (rows, wide, room) = desk.look(|e, window, cx| {
+        let room = e.setting.as_ref().expect("it was drawn").room;
+        let layout = e.layout(0, window, cx);
+        (layout.blocks[0].rows.len(), layout.blocks[0].width(), room)
+    });
+    assert!(rows > 3 && wide <= room + 1.0, "{rows} rows, {wide} of {room}");
+}
+
+#[gpui_kit::test]
+async fn the_signs_of_a_heading_have_room_in_a_narrow_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "# Раз\n\n###### Два\n\nтри";
+    desk.new_page(text).press("ctrl-home");
+    for margin in [20.0, 30.0, 80.0] {
+        desk.look(|e, window, cx| {
+            e.setting.as_mut().expect("it was drawn").margin = margin;
+            e.epoch += 1;
+            for (line, at) in [(0, 0), (2, text.find("######").unwrap())] {
+                e.selection = Selection::caret(at);
+                e.touch_here();
+                let layout = e.layout(line, window, cx);
+                let (signs, title) = (&layout.blocks[0], &layout.blocks[1]);
+                assert!(signs.x >= 3.0 - margin, "line {line}, margin {margin}: {}", signs.x);
+                assert!(title.x == 0.0 && (signs.x + signs.width()).abs() < 1.0);
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
+async fn a_text_that_is_seen_as_a_whole_is_not_scrolled(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("раз\n\nдва").press("ctrl-home");
+    let turned = |desk: &mut Desk| {
+        desk.look(|e, window, cx| {
+            let before = e.scroll;
+            e.scroll_by(200.0, window, cx);
+            (e.thumb().is_some(), e.scroll != before)
+        })
+    };
+    assert_eq!(turned(&mut desk), (false, false));
+    desk.new_page(&"строка\n\n".repeat(100)).press("ctrl-home");
+    assert_eq!(turned(&mut desk), (true, true));
+}
+
+#[gpui_kit::test]
+async fn code_ends_with_a_narrow_margin(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "```rust\nа\n```\n\nконец";
+    desk.new_page(text);
+    let (closed, open) = (desk.heights(text.len()), desk.heights(text.find('а').unwrap()));
+    assert!(closed[2] > 0.0 && closed[2] < closed[1] * 0.8, "{closed:?}");
+    assert_eq!(closed[..3], open[..3], "nothing jumps when the caret comes in");
+}
+
+#[gpui_kit::test]
+async fn a_page_goes_past_the_caret(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.choose(|s| s.smooth_scrolling = false);
+    desk.new_page(&"строка\n\n".repeat(300)).press("ctrl-home down down down down");
+    let place = |desk: &mut Desk| {
+        desk.look(|e, window, cx| {
+            let line = e.caret_line();
+            let top = e.frame.lines.iter().find(|p| p.number == line).expect("on the screen").y;
+            (top + e.caret_spot(window, cx).y as f64, e.top_line(), line)
+        })
+    };
+    let before = place(&mut desk);
+    desk.press("pagedown");
+    let after = place(&mut desk);
+    assert!((before.0 - after.0).abs() < 1.0 && after.1 > before.1 + 5, "{before:?} {after:?}");
+    desk.press("pageup");
+    assert_eq!(place(&mut desk).2, before.2);
+    // Who only reads has no caret to be led by.
+    desk.look(|e, _, cx| e.set_reading(true, cx));
+    let (caret, top) = desk.look(|e, _, _| (e.caret(), e.top_line()));
+    desk.press("pagedown down");
+    let now = desk.look(|e, _, _| (e.caret(), e.top_line()));
+    assert!(now.0 == caret && now.1 > top + 5, "{top} {now:?}");
 }
 
 /// Sections are folded and opened at random while the text is written. The caret always stands in a line that

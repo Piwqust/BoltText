@@ -49,6 +49,21 @@ pub(super) struct Grid {
     pub stands: Vec<Stand>,
 }
 
+/// Text as it can stand in a cell: a cell has no lines, and a bar would end it.
+pub(super) fn for_cell(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut escaped = false;
+    for letter in text.trim_end_matches('\n').chars() {
+        match letter {
+            '\n' => out.push_str("<br/>"),
+            '|' if !escaped => out.push_str("\\|"),
+            _ => out.push(letter),
+        }
+        escaped = letter == '\\' && !escaped;
+    }
+    out
+}
+
 /// How many letters wide a text is; letters of the far East and emoji take two places.
 fn width(text: &str) -> usize {
     text.chars()
@@ -134,13 +149,14 @@ impl Editor {
         };
         let is_rule = |n: &usize| matches!(doc.line(*n).kind, LineKind::Table { row: Row::Rule, .. });
         let rule = read(lines.clone().find(is_rule)?);
-        let stands: Vec<Stand> = rule.iter().map(|r| Stand::read(r)).collect();
-        let rows = lines.filter(|n| !is_rule(n)).map(|n| {
-            let mut row = read(n);
-            row.resize(stands.len(), String::new());
-            row
-        });
-        Some(Grid { rows: rows.collect(), stands })
+        let mut stands: Vec<Stand> = rule.iter().map(|r| Stand::read(r)).collect();
+        let mut rows: Vec<Vec<String>> = lines.filter(|n| !is_rule(n)).map(read).collect();
+        // What stands in a row behind the last column is not shown, but somebody has written it: the table grows by it.
+        let used = |row: &Vec<String>| row.iter().rposition(|cell| !cell.is_empty()).map_or(0, |last| last + 1);
+        let columns = rows.iter().map(used).max().unwrap_or(0).max(stands.len());
+        stands.resize(columns, Stand::Unset);
+        rows.iter_mut().for_each(|row| row.resize(columns, String::new()));
+        Some(Grid { rows, stands })
     }
 
     /// The row and the column of the caret in the table with these lines.
@@ -234,6 +250,13 @@ mod tests {
     fn columns_stand_under_each_other() {
         let table = grid(&[&["a", "длинно", "x"], &["日本", "", "yy"]], &[Stand::Unset, Stand::Center, Stand::Right]);
         assert_eq!(table.write(), ["| a    | длинно |   x |", "| ---- | :----: | --: |", "| 日本 |        |  yy |"]);
+    }
+
+    #[test]
+    fn text_is_made_fit_for_a_cell() {
+        assert_eq!(for_cell("a | b\nc\n"), "a \\| b<br/>c");
+        assert_eq!(for_cell("a \\| b"), "a \\| b");
+        assert_eq!(for_cell("a \\\\| b"), "a \\\\\\| b");
     }
 
     #[test]

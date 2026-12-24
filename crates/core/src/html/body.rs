@@ -14,6 +14,7 @@ use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Pa
 
 use super::{Body, Marks, Purpose, anchor, clean::clean, code, escape, is_script, math::Math};
 use crate::{
+    file::is_far,
     markdown::{MetaForm, address_end, formulas, front, parse_options},
     syntax::Language,
 };
@@ -852,13 +853,16 @@ fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
     found
 }
 
-/// The file on this computer an address speaks of.
+/// The file on this computer an address speaks of, or on the one where the text lies.
 fn local(address: &str, folder: &Path) -> Option<PathBuf> {
     if address.is_empty() || address.starts_with('#') || address.starts_with("//") {
         return None;
     }
-    if let Some(rest) = address.strip_prefix("file:///") {
-        return Some(PathBuf::from(plain(rest)));
+    // `file:///C:/a.png` on Windows, `file:///home/a.png` elsewhere, where the slash belongs to the path.
+    if let Some(rest) = address.strip_prefix(if cfg!(windows) { "file:///" } else { "file://" })
+        && (cfg!(windows) || rest.starts_with('/'))
+    {
+        return Some(PathBuf::from(plain(rest))).filter(|path| !is_far(path, Some(folder)));
     }
     // One letter before the colon is a drive, more are https, mailto, data.
     if let Some((scheme, _)) = address.split_once(':')
@@ -869,6 +873,10 @@ fn local(address: &str, folder: &Path) -> Option<PathBuf> {
     }
     let path = plain(address);
     let whole = folder.join(&path);
+    // The question whether it exists would go to the other computer already.
+    if is_far(&whole, Some(folder)) {
+        return None;
+    }
     if whole.exists() {
         return Some(whole);
     }
@@ -951,4 +959,31 @@ fn inside(path: &Path) -> Option<String> {
     }
     let bytes = std::fs::read(path).ok()?;
     Some(format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Nothing is asked here that would leave this computer: only which path comes out.
+    #[test]
+    fn files_on_other_computers_are_no_files_of_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |address: &str| local(address, dir.path());
+        for far in [
+            "//nas/a/b.png",
+            r"\\nas\a\b.png",
+            "%5C%5Cnas%5Ca%5Cb.png",
+            "%2F%2Fnas/a/b.png",
+            "file://nas/a/b.png",
+            "file://///nas/a/b.png",
+            "file:///%5C%5Cnas/a/b.png",
+            r"\\?\UNC\nas\a\b.png",
+        ] {
+            assert_eq!(of(far), None, "{far}");
+        }
+        assert_eq!(of("a/b.png?raw=true"), Some(dir.path().join("a/b.png")));
+        assert_eq!(of("file:///C:/a%20b.png"), Some("C:/a b.png".into()));
+        assert_eq!(of("file:////nas/a/b.png"), Some("/nas/a/b.png".into()), "a folder of this disk");
+    }
 }

@@ -53,16 +53,24 @@ impl Editor {
         if prose && !inside { Ground::Prose } else { Ground::Code }
     }
 
-    /// The text of the line on both sides of the selection.
+    /// The text of the line on both sides of the selection, as far as it matters: a line may be as long as a book.
     fn sides(&self) -> (String, String) {
+        const FAR: usize = 4096;
         let range = self.selection.range();
         let (first, last) = (self.rope().line_of(range.start), self.rope().line_of(range.end));
-        let before = self.rope().text(self.start_of(first)..range.start).into_owned();
-        (before, self.rope().text(range.end..self.end_of(last)).into_owned())
+        let from = self.rope().floor_char_boundary(range.start.saturating_sub(FAR)).max(self.start_of(first));
+        let to = self.rope().ceil_char_boundary((range.end + FAR).min(self.rope().len())).min(self.end_of(last));
+        (self.text_of(from..range.start), self.text_of(range.end..to))
     }
 
     /// A letter from the keyboard.
     pub(super) fn typed(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.enter_cell();
+        // A bar would cut the cell in two, unless a backslash stands before it already.
+        let in_cell = text == "|" && !self.row_places(self.caret_line()).is_empty();
+        if in_cell && self.sides().0.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0 {
+            return self.write("\\|", Doing::Typing, cx);
+        }
         let mut letters = text.chars();
         match (letters.next(), letters.next()) {
             (Some(letter), None) if self.pair(letter, cx) => {}

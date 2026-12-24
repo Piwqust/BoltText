@@ -31,6 +31,29 @@ impl Stamp {
     }
 }
 
+/// Whether a file lies on another computer, and not on the one where the text lies that speaks of it. Such a file is not
+/// even asked for: whoever sent the text would learn who opens it, and Windows would show that computer the password of
+/// the person in cipher.
+pub fn is_far(path: &Path, text: Option<&Path>) -> bool {
+    let there = computer_of(path);
+    there.is_some() && there != text.and_then(computer_of)
+}
+
+/// The other computer a path leads to, as `\\computer\folder` does, or a device. Nothing for a path on this one.
+fn computer_of(path: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let rest = match text.strip_prefix(r"\\?\") {
+        // Only a long way to write a path with a letter of a disk.
+        Some(long) if long.as_bytes().get(1) == Some(&b':') => return None,
+        Some(long) => long.strip_prefix(r"unc\").unwrap_or("?"),
+        None => text.strip_prefix(r"\\")?,
+    };
+    Some(rest.split('\\').next().unwrap_or_default().to_string())
+}
+
 pub enum Opened {
     Text(OpenedText),
     /// No text, or too much of it: to be looked at byte by byte.
@@ -568,6 +591,24 @@ mod tests {
         assert_eq!(fs::read_to_string(&note).unwrap(), "a stream of its own");
         let meta = fs::metadata(&path).unwrap();
         assert_eq!((meta.creation_time(), meta.file_attributes() & HIDDEN), (made, HIDDEN));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn other_computers_are_told_by_the_path() {
+        let of = |path: &str| computer_of(Path::new(path));
+        assert_eq!(of(r"\\Nas\docs\a.png").as_deref(), Some("nas"));
+        assert_eq!(of("//nas/docs/a.png").as_deref(), Some("nas"));
+        assert_eq!(of(r"/\nas/docs").as_deref(), Some("nas"));
+        assert_eq!(of(r"\\?\UNC\nas\docs").as_deref(), Some("nas"));
+        assert_eq!(of(r"\\?\GLOBALROOT\Device\Mup\nas\docs").as_deref(), Some("?"));
+        assert_eq!(of(r"\\.\pipe\a").as_deref(), Some("."));
+        assert_eq!((of(r"C:\a.png"), of(r"\\?\C:\a.png"), of("a.png"), of("/a.png")), (None, None, None, None));
+        // From a text on the same computer it is no news to it.
+        let far = |path: &str, text: &str| is_far(Path::new(path), Some(Path::new(text)));
+        assert!(!far(r"\\nas\a.png", r"\\NAS\docs\a.md") && !far(r"C:\a.png", r"\\nas\docs\a.md"));
+        assert!(far(r"\\nas\a.png", r"\\other\a.md") && far(r"\\nas\a.png", r"C:\a.md"));
+        assert!(is_far(Path::new(r"\\nas\a.png"), None));
     }
 
     #[test]

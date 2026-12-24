@@ -101,16 +101,17 @@ impl Env<'_> {
         let mut y = if first { edge } else { 0.0 };
         let mut below = if last { edge } else { 0.0 };
         if panel.fence {
-            let faint = Style { colour: self.look.faint, ..base };
+            let faint = Style { colour: self.look.faint, ..base.sized(if first { 1.0 } else { 0.72 }) };
             if s.block_touched {
                 flow.show(prefix, text, faint);
             } else {
                 flow.hide(prefix..s.text.len());
                 flow.show(s.text.len(), "", faint);
             }
-            // The fences are the room above and below the code.
-            (y, below) = if first { (6.0, 2.0) } else { (2.0, 6.0) };
-            height = (height * 0.84).round();
+            // The fences are the room above and below the code. The last one says nothing: it is a narrow margin, as wide
+            // with the caret in the block as without it.
+            (y, below, height) =
+                if first { (6.0, 2.0, (height * 0.84).round()) } else { (0.0, 3.0, (height * 0.55).round()) };
         } else {
             self.coloured(&mut flow, text, prefix, s.spans, base);
         }
@@ -256,7 +257,7 @@ impl Env<'_> {
         } else {
             let title = Style { weight: 600.0, colour: self.look.soft, ..Style::new(Face::Text, 0.0, self.look.soft) };
             let title = Style { size: (self.ty.text_size * 0.82).round(), ..title };
-            flow.replace(prefix..s.text.len(), t("Contents", "Содержание"), title);
+            flow.replace(prefix..s.text.len(), t("Contents", "Оглавление"), title);
         }
         let rows = Rows { width: None, height: row, hang: false, along: Along::Start };
         let block = self.block(flow, left, 0.0, rows);
@@ -301,8 +302,13 @@ impl Env<'_> {
                 let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
                 if alt.is_empty() { name.to_string() } else { alt.to_string() }
             }
-            Picture::Missing => format!("{}  {address}", t("No such picture:", "Нет такой картинки:")),
-            Picture::Remote => format!("{}  {address}", t("Picture from the internet:", "Картинка из интернета:")),
+            Picture::Missing => format!("{}  {address}", t("Image not found:", "Нет такой картинки:")),
+            Picture::Remote if address.contains("://") || address.starts_with("//") => {
+                format!("{}  {address}", t("Image from the internet:", "Картинка из интернета:"))
+            }
+            Picture::Remote => {
+                format!("{}  {address}", t("Image on another computer:", "Картинка на другом компьютере:"))
+            }
         };
         let side = if alone { self.pad() } else { self.pad() * 0.5 };
         let mut line = self.word(&words, &style);

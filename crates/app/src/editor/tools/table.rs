@@ -271,7 +271,7 @@ impl Editor {
                 "center",
                 IconName::TextAlignCenter,
                 stand == Stand::Center,
-                t("Centre", "По центру"),
+                t("Center", "По центру"),
                 Change::Stand(column, Stand::Center),
             ))
             .child(part(

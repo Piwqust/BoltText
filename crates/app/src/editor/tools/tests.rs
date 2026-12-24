@@ -51,6 +51,15 @@ impl Desk<'_> {
         self.let_go(at, Modifiers::default());
     }
 
+    /// Clicks quickly one after another.
+    fn clicks(&mut self, at: Point<Pixels>, count: usize) {
+        for click_count in 1..=count {
+            let (position, modifiers, button) = (at, Modifiers::default(), MouseButton::Left);
+            self.tell(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+            self.tell(MouseUpEvent { button, position, modifiers, click_count });
+        }
+    }
+
     fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
         self.hold(from);
         self.pull(point(from.x + px(8.0), from.y + px(8.0)), Modifiers::default());
@@ -208,6 +217,52 @@ async fn tables_are_changed_with_the_mouse(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_click_stays_in_its_cell(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for (row, column, after) in [(2, 2, "| 4 | 5 | 6x |"), (2, 1, "| 4 | 5x | 6 |")] {
+        desk.new_page(TABLE);
+        let part = table::Part { line: 0, row: Some(row), column: Some(column) };
+        let cell = desk.ask(|e, window, cx| e.part_box(&part, window, cx)).expect("a cell");
+        desk.click(point(cell.right() - px(14.0), cell.center().y));
+        desk.write("x");
+        assert!(desk.plain().ends_with(after), "{}", desk.plain());
+    }
+}
+
+#[gpui_kit::test]
+async fn what_stands_behind_the_last_column_is_not_lost(cx: &mut TestAppContext) {
+    use crate::editor::tables::{Change, Stand};
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "| а | б |\n| - | - |\n| 1 | 2 | три |";
+    desk.new_page(text);
+    desk.edit(|e, cx| e.change_table(0, Change::Stand(0, Stand::Right), cx));
+    assert_eq!(desk.plain(), "|   а | б   |     |\n| --: | --- | --- |\n|   1 | 2   | три |");
+    assert_eq!(desk.undo(), text);
+}
+
+#[gpui_kit::test]
+async fn two_and_three_clicks_take_no_marks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for (text, word, count, after) in [
+        ("# Раз два\n\nещё", "два", 3, "# x\n\nещё"),
+        ("Раз два\n\nещё", "два", 3, "x\n\nещё"),
+        ("- раз\n- [ ] два\n- три", "два", 3, "- раз\n- [ ] x\n- три"),
+        ("| раз | два |\n|---|---|", "два", 3, "| раз | x |\n|---|---|"),
+        ("_раз_ два", "раз", 2, "_x_ два"),
+        ("раз_два три", "два", 2, "x три"),
+    ] {
+        desk.new_page(text);
+        let at = desk.spot(text.find(word).unwrap() + "д".len());
+        desk.clicks(at, count);
+        desk.write("x");
+        assert_eq!(desk.plain(), after, "{text:?}");
+    }
+}
+
+#[gpui_kit::test]
 async fn selected_text_is_moved_and_copied(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
@@ -227,10 +282,44 @@ async fn selected_text_is_moved_and_copied(cx: &mut TestAppContext) {
     desk.let_go(to, Modifiers::control());
     assert_eq!(desk.plain(), "раз **два** три\n\nконец**два**");
     assert_eq!(desk.undo(), text);
+    // A cell has no lines: they go into it as its own.
+    let table = "раз\nдва\n\n| а |\n|---|";
+    desk.new_page(table);
+    desk.edit(|e, cx| e.choose(0, "раз\nдва".len(), cx));
+    let (first, cell) = (desk.spot(2), desk.spot(table.find("а |").unwrap() + "а".len()));
+    desk.drag(first, cell);
+    assert_eq!(desk.plain(), "\n\n| араз<br/>два |\n|---|");
+    assert_eq!(desk.undo(), table);
     // A click alone puts the caret there.
+    desk.new_page(text);
     choose(&mut desk);
     desk.click(from);
     assert!(desk.edit(|e, _| e.chosen().is_empty()));
+}
+
+#[gpui_kit::test]
+async fn the_text_may_change_under_a_held_button(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "раз два три\n\nещё";
+    // While something is being selected.
+    desk.new_page(text);
+    let (from, to) = (desk.spot(text.len()), desk.spot(0));
+    desk.hold(from);
+    desk.press("ctrl-a ctrl-a").write("я");
+    desk.pull(to, Modifiers::default());
+    desk.let_go(to, Modifiers::default());
+    assert_eq!((desk.plain(), desk.edit(|e, _| e.chosen())), ("я".into(), 0.."я".len()));
+    // While a block is in hand that is not there any more.
+    desk.new_page(text);
+    let handle = desk.handle(2);
+    desk.hold(handle);
+    desk.pull(point(handle.x, handle.y - px(30.0)), Modifiers::default());
+    desk.press("ctrl-a ctrl-a delete");
+    desk.pull(to, Modifiers::default());
+    desk.let_go(to, Modifiers::default());
+    assert_eq!(desk.plain(), "");
+    assert_eq!(desk.undo(), text);
 }
 
 #[gpui_kit::test]
@@ -488,4 +577,173 @@ async fn nothing_floats_over_a_text_that_is_only_read(cx: &mut TestAppContext) {
     let at = desk.ask(|e, _, _| e.box_of(&(0..1))).unwrap();
     desk.hover(point(at.left() + px(40.0), at.center().y));
     assert!(desk.ask(|e, _, _| e.tools.cards.is_empty()));
+}
+
+/// Whatever hands can do, in any order: keys and mouse, tables, folding, sizes and looks, several texts. The window
+/// stays on its feet, and at any moment going back to the beginning and forth again leads to the same text.
+#[gpui_kit::test]
+async fn random_hands_break_nothing(cx: &mut TestAppContext) {
+    use crate::{
+        editor::tables::{Change, Stand},
+        settings::{self, Appearance},
+    };
+    use letterpin_core::markdown::LineKind;
+    const TEXTS: &[&str] =
+        &["x", "слово ", "|", "- ", "1. ", "# ", "**", "_", "(", "```", "é", "\u{1F469}\u{200D}\u{1F4BB}", "$x$", "<br>", "/"];
+    const KEYS: &[&str] = &[
+        "enter",
+        "enter",
+        "shift-enter",
+        "backspace",
+        "backspace",
+        "delete",
+        "ctrl-backspace",
+        "ctrl-delete",
+        "tab",
+        "shift-tab",
+        "left",
+        "right",
+        "up",
+        "down",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "ctrl-left",
+        "ctrl-right",
+        "shift-right",
+        "shift-up",
+        "shift-end",
+        "ctrl-home",
+        "ctrl-end",
+        "ctrl-a",
+        "ctrl-x",
+        "ctrl-v",
+        "ctrl-z",
+        "ctrl-z",
+        "ctrl-y",
+        "ctrl-b",
+        "ctrl-enter",
+        "ctrl-shift-enter",
+        "alt-up",
+        "alt-down",
+        "escape",
+    ];
+    let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d | e |\n\n## Дальше\n\n- [x] дело\n  - ещё\n\n> цитата\n\n```rust\nfn main() {}\n```\n\n![нет](a.png)\n\n$$\nx\n$$\n";
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for seed in 1..=std::env::var("SEEDS").map_or(4, |s| s.parse::<u64>().expect("a number")) {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut dice = |sides: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % sides as u64) as usize
+        };
+        // Every other time as in a large text, which is parsed on another thread.
+        let at_once = if seed % 2 == 0 { 0 } else { 300 * 1024 };
+        crate::editor::PARSED_AT_ONCE.store(at_once, std::sync::atomic::Ordering::Relaxed);
+        desk.new_page(start);
+        let mut history = crate::tests::History(seed, Vec::new());
+        for _ in 0..150 {
+            let bounds = desk.ask(|e, _, _| e.frame.bounds);
+            let mut place = || {
+                let share = |n: usize| n as f32 / 1000.0;
+                point(bounds.left() + bounds.size.width * share(dice(1000)), bounds.top() + bounds.size.height * share(dice(1000)))
+            };
+            let (one, other) = (place(), place());
+            match dice(12) {
+                0..=2 => {
+                    let text = TEXTS[dice(TEXTS.len())];
+                    history.1.push(format!("{text:?}"));
+                    desk.write(text);
+                }
+                3..=6 => {
+                    let key = KEYS[dice(KEYS.len())];
+                    history.1.push(key.into());
+                    desk.press(key);
+                }
+                7 => {
+                    let count = 1 + dice(3);
+                    history.1.push(format!("{count} clicks at {one:?}"));
+                    desk.clicks(one, count);
+                }
+                8 => {
+                    history.1.push(format!("from {one:?} to {other:?}"));
+                    desk.drag(one, other);
+                }
+                9 => {
+                    let (row, column, what, table) = (dice(5), dice(5), dice(7), dice(20));
+                    let change = match what {
+                        0 => Change::Stand(column, Stand::Center),
+                        1 => Change::NewRow(row),
+                        2 => Change::NewColumn(column),
+                        3 => Change::DeleteRow(row),
+                        4 => Change::DeleteColumn(column),
+                        5 => Change::MoveRow(row, column),
+                        _ => Change::MoveColumn(column, row),
+                    };
+                    history.1.push(format!("{change:?} {table}"));
+                    desk.edit(|e, cx| {
+                        let Some(doc) = e.doc().cloned() else { return };
+                        let is_table = |n: &usize| matches!(doc.line(*n).kind, LineKind::Table { .. });
+                        let lines: Vec<usize> = (0..e.rope().line_count()).filter(is_table).collect();
+                        if !lines.is_empty() {
+                            e.change_table(lines[table % lines.len()], change, cx);
+                        }
+                    });
+                }
+                10 => {
+                    let number = dice(4);
+                    history.1.push(format!("fold {number}"));
+                    desk.edit(|e, cx| {
+                        let line = e.doc().and_then(|d| d.headings.get(number).map(|h| h.line));
+                        line.into_iter().for_each(|line| e.toggle_fold(line, cx));
+                    });
+                }
+                _ => {
+                    let what = dice(10);
+                    history.1.push(format!("change {what}"));
+                    match what {
+                        0 => desk.edit(|e, cx| e.set_live(!e.is_live(), cx)),
+                        1 => drop(desk.new_page("другой\n\n| а |\n|---|\n\n# текст")),
+                        2 | 3 => drop(desk.press("ctrl-shift-tab")),
+                        _ => desk.cx.update(|cx| {
+                            settings::change(cx, |s| match what {
+                                4 => s.interface_zoom = if s.interface_zoom > 1.2 { 0.75 } else { 1.5 },
+                                5 => s.right_to_left = !s.right_to_left,
+                                6 => s.wrap_code = !s.wrap_code,
+                                7 => s.code_numbers = !s.code_numbers,
+                                8 => (s.focus, s.typewriter) = (!s.focus, !s.focus),
+                                _ => {
+                                    let dark = s.appearance == Appearance::Dark;
+                                    s.appearance = if dark { Appearance::Light } else { Appearance::Dark };
+                                }
+                            });
+                        }),
+                    }
+                }
+            }
+            let check = dice(3) == 0;
+            desk.ask(|e, _, _| {
+                let (rope, selection) = (e.rope(), e.selection);
+                for at in [selection.anchor, selection.head] {
+                    assert!(at <= rope.len() && rope.is_char_boundary(at), "the caret stands nowhere: {selection:?}");
+                }
+                if let Some(doc) = e.doc.as_ref().filter(|_| e.parsing.is_none()) {
+                    assert_eq!(doc.lines.len(), rope.line_count(), "every line is known");
+                }
+                if !check {
+                    return;
+                }
+                let text = rope.to_string();
+                let steps = e.buffer.steps();
+                (0..steps).for_each(|_| _ = e.buffer.undo());
+                assert_eq!(e.rope().to_string(), "", "everything is taken back");
+                (0..steps).for_each(|_| _ = e.buffer.redo());
+                assert_eq!(e.rope().to_string(), text, "and made again");
+            });
+        }
+    }
+    crate::editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
 }

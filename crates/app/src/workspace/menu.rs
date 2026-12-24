@@ -185,8 +185,8 @@ pub(super) struct Now {
     /// The text may be changed.
     writing: bool,
     selected: bool,
-    /// Something has been written in it.
-    touched: bool,
+    undo: bool,
+    redo: bool,
     /// It is a file, whatever is in it.
     file: bool,
     tabs: usize,
@@ -204,7 +204,8 @@ impl Now {
             markdown: editor.is_markdown(),
             writing: !editor.reading && !editor.file.readonly,
             selected: editor.has_selection(),
-            touched: editor.version() > 0,
+            undo: editor.can_undo(),
+            redo: editor.can_redo(),
             file: editor.file.path.is_some(),
             ..Self::default()
         }
@@ -219,7 +220,8 @@ impl Now {
             Place::Code => self.text && !self.markdown,
         };
         here && match command.id {
-            "edit.undo" | "edit.redo" => self.writing && self.touched,
+            "edit.undo" => self.undo,
+            "edit.redo" => self.redo,
             "edit.cut" => self.writing && self.selected,
             "edit.copy" | "edit.copy-rich" | "edit.copy-html" => self.selected,
             "edit.select-all" | "edit.select-word" | "edit.select-line" => true,

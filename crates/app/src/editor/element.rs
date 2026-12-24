@@ -208,6 +208,7 @@ impl Editor {
         };
         let syntax = syntax_of(settings);
         (self.smooth, self.no_scrollbar) = (settings.smooth_scrolling, settings.hide_scrollbar);
+        self.typewriter = settings.typewriter;
         self.slides = settings.caret_glide && !cx.reduce_motion();
         let (text_width, wrap, line_numbers, focus_mode) =
             (settings.text_width * settings.interface_zoom, settings.wrap, settings.line_numbers, settings.focus);
@@ -217,7 +218,7 @@ impl Editor {
         let maths = cx.default_global::<Maths>().clone();
         let count = self.rope().line_count();
         let (left, room, number_width) = {
-            let env = Env { system: &system, maths: &maths, look: &looks, ty: &ty, width: 0.0 };
+            let env = Env { system: &system, maths: &maths, look: &looks, ty: &ty, width: 0.0, margin: 0.0 };
             if live {
                 let side = (width * 0.07).clamp(20.0, 72.0);
                 let room = (width - side * 2.0).min(text_width).max(120.0).floor();
@@ -235,7 +236,9 @@ impl Editor {
         };
         self.frame.bounds = bounds;
         self.count_soon(cx);
-        self.settle(Setting { ty: ty.clone(), room, wrap, live, look: looks.version, ways }, syntax, cx);
+        // More than the signs need makes no difference.
+        let margin = left.min(80.0 * ty.zoom);
+        self.settle(Setting { ty: ty.clone(), room, margin, wrap, live, look: looks.version, ways }, syntax, cx);
 
         self.hold(window, cx);
         self.advance(height, window, cx);
@@ -275,7 +278,7 @@ impl Editor {
         }
         self.place_caret(&mut picture, window, cx);
         if self.is_blank() {
-            let env = Env { system: &system, maths: &maths, look: &looks, ty: &ty, width: room };
+            let env = Env { system: &system, maths: &maths, look: &looks, ty: &ty, width: room, margin: left };
             let style = TextLook::new(
                 if live { Face::Text } else { Face::Code },
                 if live { ty.text_size } else { ty.code_size },
@@ -437,7 +440,7 @@ impl Editor {
         maths: &Maths,
     ) {
         let system = window.text_system().clone();
-        let env = Env { system: &system, maths, look: looks, ty, width: 0.0 };
+        let env = Env { system: &system, maths, look: looks, ty, width: 0.0, margin: 0.0 };
         let here = self.caret_line();
         if let Some(placed) = self
             .frame
@@ -540,7 +543,7 @@ impl Editor {
             self.caret_seen = None;
             return;
         };
-        let spot = self.spot(line, head - self.rope().line_range(line).start, window, cx);
+        let spot = self.caret_spot(window, cx);
         // As tall as the letters rather than the row.
         let tall = (spot.height * 0.82).round().min(spot.height);
         let to = point(picture.left + spot.x - 1.0, (y + spot.y as f64) as f32 + ((spot.height - tall) / 2.0).round());

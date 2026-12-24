@@ -157,12 +157,11 @@ impl Editor {
         let prefix = doc.line(line).prefix as usize;
         let signs = text[prefix..].len() - text[prefix..].trim_start_matches(['`', '~']).len();
         let from = prefix + signs;
-        let old = text[from..].find([' ', '{']).map_or(text.len(), |at| from + at);
+        let old = text[from..].find([' ', '{', '\r']).map_or(text.len(), |at| from + at);
         let start = self.start_of(line);
-        let caret = self.end_of(line) + word.len() - (old - from);
         // One goes on in the code.
-        let body = if line + 1 < self.rope().line_count() { caret + 1 } else { caret };
-        let after = Selection::caret(body);
+        let body = if line + 1 < self.rope().line_count() { self.start_of(line + 1) } else { self.end_of(line) };
+        let after = Selection::caret(body + word.len() - (old - from));
         self.replace(start + from..start + old, word, after, Doing::Other, cx);
     }
 

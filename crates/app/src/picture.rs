@@ -61,10 +61,8 @@ impl EventEmitter<Closed> for PictureView {}
 #[derive(Clone)]
 pub enum Source {
     File(PathBuf),
-    /// Drawn by Letterpin itself: a diagram, and its width and height in points.
-    Drawn(Arc<RenderImage>, (f32, f32)),
-    /// The same with what it was painted from, so that it can be saved as SVG too.
-    #[allow(dead_code, reason = "`editor::sketch::large` hands over a `Drawn` until it is changed")]
+    /// Drawn by Letterpin itself, its width and height in points, and what it was painted from: it can be saved as SVG
+    /// too.
     Diagram {
         image: Arc<RenderImage>,
         size: (f32, f32),
@@ -142,7 +140,7 @@ impl PictureView {
     pub fn path(&self) -> Option<&PathBuf> {
         match &self.source {
             Source::File(path) => Some(path),
-            Source::Drawn(..) | Source::Diagram { .. } => None,
+            Source::Diagram { .. } => None,
         }
     }
 
@@ -167,7 +165,7 @@ impl PictureView {
                 cx.remove_asset::<ImgResourceLoader>(&resource);
             }
             Source::File(_) => {}
-            Source::Drawn(image, _) | Source::Diagram { image, .. } => cx.drop_image(image.clone(), None),
+            Source::Diagram { image, .. } => cx.drop_image(image.clone(), None),
         }
     }
 
@@ -222,7 +220,7 @@ impl PictureView {
 
     fn image(&mut self, window: &mut Window, cx: &mut App) -> Shown {
         let path = match &self.source {
-            Source::Drawn(image, size) | Source::Diagram { image, size, .. } => {
+            Source::Diagram { image, size, .. } => {
                 self.size = Some(*size);
                 return Shown::Ready(image.clone());
             }
@@ -291,7 +289,7 @@ impl PictureView {
         let content = match (&self.source, form) {
             (Source::File(path), _) => Content::File(path.clone()),
             (Source::Diagram { svg, .. }, Form::Svg) => Content::Svg(svg.clone()),
-            (Source::Diagram { image, .. } | Source::Drawn(image, _), _) => Content::Png(image.clone()),
+            (Source::Diagram { image, .. }, _) => Content::Png(image.clone()),
         };
         let (folder, name) = match &content {
             Content::File(path) => (path.parent().map(Path::to_path_buf), copy_name(path)),
@@ -332,7 +330,6 @@ impl PictureView {
     fn usual_form(&self) -> Form {
         match self.source {
             Source::File(_) => Form::Copy,
-            Source::Drawn(..) => Form::Png,
             Source::Diagram { .. } => Form::Svg,
         }
     }
@@ -360,16 +357,21 @@ impl Asset for Vectors {
     type Output = Option<(Arc<RenderImage>, (f32, f32))>;
 
     fn load((path, step): Self::Source, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        const LARGEST_FILE: u64 = 40 << 20;
-        let read = move || {
-            std::fs::metadata(&path).ok().filter(|file| file.len() < LARGEST_FILE)?;
-            let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, svg_options()).ok()?;
-            let size = (tree.size().width(), tree.size().height());
-            Some((paint(&tree, (1 << step) as f32, None)?, size))
-        };
-        // Groups in groups go a thousand deep before they are refused, and that takes more stack than usual.
-        async move { std::thread::Builder::new().stack_size(64 << 20).spawn(read).ok()?.join().ok()? }
+        async move { read_svg(path, (1 << step) as f32) }
     }
+}
+
+/// An SVG file painted with so many pixels to a point, and its width and height in points.
+pub fn read_svg(path: PathBuf, sharp: f32) -> Option<(Arc<RenderImage>, (f32, f32))> {
+    const LARGEST_FILE: u64 = 40 << 20;
+    let read = move || {
+        std::fs::metadata(&path).ok().filter(|file| file.len() < LARGEST_FILE)?;
+        let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, svg_options()).ok()?;
+        let size = (tree.size().width(), tree.size().height());
+        Some((paint(&tree, sharp, None)?, size))
+    };
+    // Groups in groups go a thousand deep before they are refused, and that takes more stack than usual.
+    std::thread::Builder::new().stack_size(64 << 20).spawn(read).ok()?.join().ok()?
 }
 
 /// The step at which nothing is blurred, or the last one that makes a difference for a picture of this size.
@@ -805,7 +807,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn it_never_leaves_the_window(cx: &mut TestAppContext) {
-        let view = cx.new(|cx| PictureView::new(Source::Drawn(dots(4, 4), (40_000.0, 200.0)), false, cx));
+        let source = Source::Diagram { image: dots(4, 4), size: (40_000.0, 200.0), svg: "".into() };
+        let view = cx.new(|cx| PictureView::new(source, false, cx));
         view.update(cx, |view, cx| {
             (view.size, view.room) = (Some((40_000.0, 200.0)), (800.0, 600.0));
             // Smaller is smaller, for a huge picture too.
