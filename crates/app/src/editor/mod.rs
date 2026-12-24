@@ -1464,7 +1464,8 @@ impl Editor {
             },
             _ => return (None, 0),
         };
-        if language.is_plain() || lines.end > self.rope().line_count() {
+        // An edit may have taken the block away from around the line, until the text has been read anew.
+        if language.is_plain() || !lines.contains(&line) || lines.end > self.rope().line_count() {
             return (None, 0);
         }
         let from = lines.start;
