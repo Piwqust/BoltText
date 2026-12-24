@@ -182,10 +182,12 @@ impl Editor {
 
     /// Puts the caret somewhere. Lines that are not shown at all are passed over.
     fn go(&mut self, to: usize, forward: bool, extend: bool, cx: &mut Context<Self>) {
-        let mut to = to;
+        let (mut to, mut forward) = (to, forward);
         while let Some(line) = Some(self.rope().line_of(to)).filter(|line| self.is_hidden(*line)) {
             let range = self.rope().line_range(line);
-            to = if forward { (range.end + 1).min(self.rope().len()) } else { range.start.saturating_sub(1) };
+            // Behind the last line there is nothing to go on to.
+            forward &= range.end < self.rope().len();
+            to = if forward { range.end + 1 } else { range.start.saturating_sub(1) };
         }
         let anchor = if extend { self.selection.anchor } else { to };
         self.select(Selection { anchor, head: to }, Bring::Near, cx);
@@ -253,6 +255,7 @@ impl Editor {
                     self.locate(next, x, if down { 0.0 } else { layout.height as f64 - 1.0 }, window, cx)
                 }
                 Some(layout) => self.rope().line_range(next).start + layout.edge(x, !down),
+                None if down && self.is_out_of_sight(lines - 1) => head,
                 None if down => self.rope().len(),
                 None => 0,
             };

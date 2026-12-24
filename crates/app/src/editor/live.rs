@@ -9,7 +9,7 @@ use folio_core::{
     markdown::{self, Alert, Align, Doc, Inline, InlineKind, Line, LineKind, MetaForm, Part, Row as TableRow},
     syntax::Span,
 };
-use gpui_kit::{Hsla, RenderImage, Rgba, SharedString};
+use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
 
 use super::{
     blocks::{Closed, Panel, Shown},
@@ -106,6 +106,16 @@ fn alert_colour(env: &Env<'_>, alert: Alert) -> Hsla {
         Alert::Important => env.look.purple,
         Alert::Warning => env.look.yellow,
         Alert::Caution => env.look.red,
+    }
+}
+
+fn alert_icon(alert: Alert) -> IconName {
+    match alert {
+        Alert::Note => IconName::Info,
+        Alert::Tip => IconName::Lightbulb,
+        Alert::Important => IconName::MessageSquareWarning,
+        Alert::Warning => IconName::TriangleAlert,
+        Alert::Caution => IconName::OctagonAlert,
     }
 }
 
@@ -299,13 +309,18 @@ impl Env<'_> {
                 let style = Style { weight: 600.0, colour: alert_colour(self, alert), ..base };
                 let mut flow = Flow::default();
                 self.beginning(s, &mut flow, &mut out, left, base, line_height, 0.0);
+                let side = (em * 0.98).round();
+                let mut x = left;
                 if s.touched {
                     flow.show(prefix, &s.text[prefix..], style);
                 } else {
                     flow.replace(prefix..len, alert_name(alert), style);
+                    let rect = Rect { x, y: ((line_height - side) / 2.0).round(), w: side, h: side };
+                    out.marks.push(Mark::Icon { rect, icon: alert_icon(alert), colour: style.colour });
+                    x += side + (em * 0.42).round();
                 }
                 out.height = line_height;
-                out.blocks.push(self.block(flow, left, 0.0, rows(line_height)));
+                out.blocks.push(self.block(flow, x, 0.0, rows(line_height)));
             }
             LineKind::Table { row, .. } => self.table_row(s, &mut out, left, row, base),
             LineKind::Text => {
@@ -592,6 +607,11 @@ impl Env<'_> {
                     InlineKind::Span { ink, ground } => {
                         if let Some(ink) = ink {
                             style.colour = given(ink);
+                            // It was chosen for another paper: its light is changed so far that it can be read.
+                            if ground.is_none() {
+                                let l = style.colour.l;
+                                style.colour.l = if self.look.dark { l.max(0.6) } else { l.min(0.46) };
+                            }
                         }
                         if let Some(ground) = ground {
                             style.plate = Some(Plate::Marker(given(ground)));
@@ -721,6 +741,11 @@ impl Env<'_> {
         (flow, open)
     }
 
+    /// The room around the text of a cell.
+    fn cell_room(&self) -> (f32, f32) {
+        ((CELL.0 * self.ty.zoom).round(), (CELL.1 * self.ty.zoom).round())
+    }
+
     fn table_row(&self, s: &Source<'_>, out: &mut LineLayout, left: f32, row: TableRow, base: Style) {
         let len = s.text.len();
         let table = match s.line.kind {
@@ -738,6 +763,7 @@ impl Env<'_> {
             ));
             return;
         }
+        let cell = self.cell_room();
         let style =
             if row == TableRow::Head { Style { weight: 600.0, colour: self.look.strong, ..base } } else { base };
         let height = (self.ty.text_line() * 0.94).round();
@@ -745,22 +771,22 @@ impl Env<'_> {
         let count = s.columns.len().min(cells.len());
         let mut x = left;
         let mut from = 0;
-        for (at, cell) in cells.iter().take(count).enumerate() {
-            let end = if at + 1 == count { len } else { cell.end };
-            let room = s.columns[at] - CELL.0 * 2.0;
-            let (flow, open) = self.cell_flow(s, cell.clone(), from..end, style, room);
+        for (at, range) in cells.iter().take(count).enumerate() {
+            let end = if at + 1 == count { len } else { range.end };
+            let room = s.columns[at] - cell.0 * 2.0;
+            let (flow, open) = self.cell_flow(s, range.clone(), from..end, style, room);
             let along = match table.aligns.get(at) {
                 Some(Align::Center) => Along::Center,
                 Some(Align::Right) => Along::End,
                 _ => Along::Start,
             };
             let rows = Rows { width: Some(room), height, hang: false, along };
-            let block = self.block(flow, x + CELL.0, CELL.1, rows);
-            out.height = out.height.max(block.height() + CELL.1 * 2.0);
+            let block = self.block(flow, x + cell.0, cell.1, rows);
+            out.height = out.height.max(block.height() + cell.1 * 2.0);
             out.blocks.push(block);
             self.bubble(out, open);
             x += s.columns[at];
-            from = cell.end;
+            from = range.end;
         }
         if out.blocks.is_empty() {
             let mut flow = Flow::default();
@@ -768,10 +794,10 @@ impl Env<'_> {
             out.blocks.push(self.block(
                 flow,
                 left,
-                CELL.1,
+                cell.1,
                 Rows { width: None, height, hang: false, along: Along::Start },
             ));
-            out.height = height + CELL.1 * 2.0;
+            out.height = height + cell.1 * 2.0;
         }
         let whole = s.columns.iter().sum::<f32>();
         let last = s.number + 1 == table.lines.end;
@@ -809,8 +835,8 @@ impl Env<'_> {
                 *width = width.max(block.width().ceil() + 1.0);
             }
         }
-        let least = self.ty.text_size * 2.5;
-        widths.iter_mut().for_each(|w| *w = w.max(least) + CELL.0 * 2.0);
+        let (least, cell) = (self.ty.text_size * 2.5, self.cell_room());
+        widths.iter_mut().for_each(|w| *w = w.max(least) + cell.0 * 2.0);
         squeeze(&mut widths, room);
         widths
     }

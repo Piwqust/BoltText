@@ -14,14 +14,14 @@ use crate::{
     workspace::{self, Request, Workspace},
 };
 
-struct Desk<'a> {
-    window: AnyWindowHandle,
+pub(crate) struct Desk<'a> {
+    pub(crate) window: AnyWindowHandle,
     workspace: Entity<Workspace>,
-    cx: &'a mut TestAppContext,
+    pub(crate) cx: &'a mut TestAppContext,
 }
 
 /// A window with its settings and drafts in `data`, as it opens after the last time.
-async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
+pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
     // Files are read and written on other threads.
     cx.executor().allow_parking();
     let folder = data.to_path_buf();
@@ -58,13 +58,13 @@ impl Desk<'_> {
             .expect("the window")
     }
 
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         self.cx.run_until_parked();
         self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).expect("the window");
         self.cx.run_until_parked();
     }
 
-    fn new_page(&mut self, text: &str) -> &mut Self {
+    pub(crate) fn new_page(&mut self, text: &str) -> &mut Self {
         self.with(|workspace, window, cx| workspace.new_page(window, cx));
         self.settle();
         self.edit(|editor, cx| editor.take_draft(text, cx));
@@ -72,7 +72,7 @@ impl Desk<'_> {
     }
 
     /// Keys one after another.
-    fn press(&mut self, keys: &str) -> &mut Self {
+    pub(crate) fn press(&mut self, keys: &str) -> &mut Self {
         for key in keys.split(' ') {
             self.cx.update_window(self.window, |_, window, cx| window.press(key, cx)).expect("the window");
             self.cx.run_until_parked();
@@ -80,17 +80,17 @@ impl Desk<'_> {
         self
     }
 
-    fn write(&mut self, text: &str) -> &mut Self {
+    pub(crate) fn write(&mut self, text: &str) -> &mut Self {
         self.cx.update_window(self.window, |_, window, cx| window.input(text, cx)).expect("the window");
         self.cx.run_until_parked();
         self
     }
 
-    fn editor(&mut self) -> Entity<Editor> {
+    pub(crate) fn editor(&mut self) -> Entity<Editor> {
         self.with(|workspace, _, _| workspace.editor().cloned()).expect("a text")
     }
 
-    fn edit<R>(&mut self, act: impl FnOnce(&mut Editor, &mut gpui_kit::Context<Editor>) -> R) -> R {
+    pub(crate) fn edit<R>(&mut self, act: impl FnOnce(&mut Editor, &mut gpui_kit::Context<Editor>) -> R) -> R {
         let editor = self.editor();
         let done = self.cx.update(|cx| editor.update(cx, act));
         self.settle();
@@ -98,7 +98,7 @@ impl Desk<'_> {
     }
 
     /// The text with "|" where the caret is.
-    fn text(&mut self) -> String {
+    pub(crate) fn text(&mut self) -> String {
         self.edit(|editor, _| {
             let mut text = editor.rope().to_string();
             text.insert(editor.caret(), '|');
@@ -362,6 +362,18 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "\t",
         "- [ ] ",
         "日本",
+        "==",
+        "^",
+        "<br>",
+        "</b>",
+        "<p align=\"center\">",
+        "<img src=\"a.png\">",
+        "$x^2$",
+        "[TOC]",
+        "+++",
+        "[^1]: ",
+        " ##",
+        "mermaid",
     ];
     const KEYS: &[&str] = &[
         "enter",
@@ -435,7 +447,7 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "ctrl-delete",
         "ctrl-e",
     ];
-    let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n";
+    let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n\n$$\nx\n$$\n\n<p align=\"center\">\n<b>Ж</b>\n</p>\n\n[TOC]\n\nслово[^1]\n\n[^1]: сноска\n";
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
     for seed in 1..=std::env::var("SEEDS").map_or(6, |s| s.parse::<u64>().expect("a number")) {

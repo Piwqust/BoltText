@@ -17,7 +17,7 @@ use super::{
 use crate::{i18n::t, theme::mix};
 
 /// The room around the text of a code block.
-pub const PAD: f32 = 18.0;
+const PAD: f32 = 18.0;
 /// So many headings and no more are listed where the text says `[TOC]`.
 const MOST_ENTRIES: usize = 400;
 
@@ -59,6 +59,10 @@ pub struct Panel<'a> {
 }
 
 impl Env<'_> {
+    fn pad(&self) -> f32 {
+        (PAD * self.ty.zoom).round()
+    }
+
     /// How wide the text of a line may be: less in a list or a quote.
     pub fn room(&self, line: &Line) -> f32 {
         (self.width - self.indent(line)).max(60.0)
@@ -89,7 +93,8 @@ impl Env<'_> {
         let text = &s.text[prefix..];
         let base = Style::new(Face::Code, size, self.look.ink);
         let (first, last) = panel.ends;
-        let edge = (PAD * 0.7).round();
+        let pad = self.pad();
+        let edge = (pad * 0.7).round();
         let mut y = if first { edge } else { 0.0 };
         let mut below = if last { edge } else { 0.0 };
         if panel.fence {
@@ -108,7 +113,7 @@ impl Env<'_> {
         }
         if !panel.label.is_empty() && !s.block_touched {
             let line = self.word(panel.label, &Style::new(Face::Text, (size * 0.86).round(), self.look.soft));
-            let x = left + width - PAD * 0.8 - f32::from(line.width());
+            let x = left + width - pad * 0.8 - f32::from(line.width());
             out.marks.push(Mark::Label { x, y: 3.0, height, line: Box::new(line) });
         }
         let mut gutter = 0.0;
@@ -116,23 +121,24 @@ impl Env<'_> {
             let look = Style { colour: mix(self.look.faint, self.look.panel, 0.85), ..base.sized(0.88) };
             let digits = count.max(1).ilog10() as usize + 1;
             let room = self.letter_width(&look) * digits as f32;
-            gutter = room.ceil() + 14.0;
+            gutter = room.ceil() + pad * 0.75;
             if !panel.fence {
                 let line = self.word(&(number + 1).to_string(), &look);
-                let x = left + PAD + room - f32::from(line.width());
+                let x = left + pad + room - f32::from(line.width());
                 out.marks.push(Mark::Label { x, y, height, line: Box::new(line) });
             }
         }
-        let begin = left + PAD + gutter;
+        let begin = left + pad + gutter;
         let code = matches!(s.line.kind, LineKind::Code { .. });
         let cut = s.ways.cut_code.filter(|_| code);
-        let room = cut.is_none().then_some(width - PAD * 2.0 - gutter);
+        let room = cut.is_none().then_some(width - pad * 2.0 - gutter);
         let rows = Rows { width: room, height, hang: true, along: Along::Start };
         let block = self.block(flow, begin - cut.unwrap_or(0.0), y, rows);
         out.clip = cut.map(|_| (begin - 2.0, left + width - 6.0));
         out.height = y + block.height() + below;
         out.blocks.push(block);
-        let (top, bottom) = (if first { 10.0 } else { 0.0 }, if last { 10.0 } else { 0.0 });
+        let radius = pad * 0.55;
+        let (top, bottom) = (if first { radius } else { 0.0 }, if last { radius } else { 0.0 });
         let rect = Rect { x: left, y: 0.0, w: width, h: out.height };
         out.marks.insert(0, Mark::Plate { rect, colour: self.look.panel, radii: [top, top, bottom, bottom] });
     }
@@ -188,8 +194,9 @@ impl Env<'_> {
             let height = (style.size * 1.7).round();
             let mut flow = Flow::default();
             flow.show(0, note, style);
-            let rows = Rows { width: Some(width - PAD * 2.0), height, hang: false, along: Along::Start };
-            let block = self.block(flow, left + PAD, out.height + 6.0, rows);
+            let pad = self.pad();
+            let rows = Rows { width: Some(width - pad * 2.0), height, hang: false, along: Along::Start };
+            let block = self.block(flow, left + pad, out.height + 6.0, rows);
             for (row, (x, down, line)) in block.rows.iter().flat_map(|row| row.pieces().map(move |p| (row, p))) {
                 let (x, y) = (block.x + x, block.y + down);
                 out.marks.push(Mark::Label { x, y, height: row.line, line: Box::new(line.clone()) });
@@ -285,7 +292,7 @@ impl Env<'_> {
             Picture::Missing => format!("{}  {address}", t("No such picture:", "Нет такой картинки:")),
             Picture::Remote => format!("{}  {address}", t("Picture from the internet:", "Картинка из интернета:")),
         };
-        let side = if alone { PAD } else { 9.0 };
+        let side = if alone { self.pad() } else { self.pad() * 0.5 };
         let mut line = self.word(&words, &style);
         let most = (size.map_or(room, |s| s.0.max(60.0)).min(room) - side * 2.0).max(20.0);
         if f32::from(line.width()) > most {
@@ -323,7 +330,10 @@ impl LineLayout {
                     radii.swap(0, 1);
                     radii.swap(2, 3);
                 }
-                Mark::Ring { rect, .. } | Mark::Tick { rect, .. } | Mark::Entry { rect, .. } => {
+                Mark::Ring { rect, .. }
+                | Mark::Tick { rect, .. }
+                | Mark::Entry { rect, .. }
+                | Mark::Icon { rect, .. } => {
                     rect.x = width - rect.x - rect.w;
                 }
                 Mark::Label { x, line, .. } => *x = width - *x - f32::from(line.width()),

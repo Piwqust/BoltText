@@ -37,7 +37,7 @@ pub struct Drawn {
     paper: [u8; 3],
 }
 
-type Done = Result<Rc<Sketch>, SharedString>;
+pub type Done = Result<Rc<Sketch>, SharedString>;
 
 #[derive(Default)]
 pub struct Sketches {
@@ -46,6 +46,16 @@ pub struct Sketches {
     last: HashMap<usize, Drawn>,
     /// What is being drawn for the block that begins in this line.
     asked: HashMap<usize, (u64, Task<()>)>,
+}
+
+#[cfg(test)]
+impl Sketches {
+    /// Answers for the thread that draws.
+    pub fn answer(&mut self, done: Done) {
+        let keys: Vec<u64> = self.asked.values().map(|(key, _)| *key).chain(self.made.keys().copied()).collect();
+        self.last.clear();
+        self.made.extend(keys.into_iter().map(|key| (key, done.clone())));
+    }
 }
 
 impl Editor {

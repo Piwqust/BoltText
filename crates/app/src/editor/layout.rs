@@ -8,7 +8,7 @@ use std::{ops::Range, rc::Rc, sync::Arc};
 use folio_core::{markdown::Align, syntax::Span};
 use gpui_kit::{
     Font, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString, StrikethroughStyle, TextRun,
-    UnderlineStyle, WindowTextSystem, px,
+    UnderlineStyle, WindowTextSystem, assets::IconName, px,
 };
 
 use super::math::{Formula, Maths};
@@ -314,6 +314,8 @@ pub struct Block {
     pub src: Range<usize>,
     pub x: f32,
     pub y: f32,
+    /// From where to where a click means it, counted from `x`; its text may be narrower.
+    across: (f32, f32),
     pub rows: Vec<Row>,
     text: String,
     map: Vec<Seg>,
@@ -398,6 +400,11 @@ pub enum Mark {
         x: f32,
         y: f32,
         object: Object,
+    },
+    Icon {
+        rect: Rect,
+        icon: IconName,
+        colour: Hsla,
     },
     /// Leads to another line when it is clicked.
     Entry {
@@ -639,7 +646,9 @@ impl Env<'_> {
             start = end;
         }
         drop(cursors);
-        Block { src, x, y, rows: out, text, map, xs }
+        let mut block = Block { src, x, y, across: (0.0, 0.0), rows: out, text, map, xs };
+        block.across.1 = rows.width.unwrap_or_else(|| block.width());
+        block
     }
 
     /// Where the letters of the text stand below the middle of their row.
@@ -709,6 +718,8 @@ impl Block {
             let wide = self.xs[row.range.start + words] - self.xs[row.range.start];
             self.rows[number].x = width - 2.0 * self.x - self.rows[number].x - wide;
         }
+        let flipped = |at: f32| width - 2.0 * self.x - at;
+        self.across = (flipped(self.across.1), flipped(self.across.0));
     }
 
     pub fn height(&self) -> f32 {
@@ -823,7 +834,7 @@ impl LineLayout {
             return drawing.enter;
         }
         let far = |b: &Block| {
-            let across = (b.x - x).max(x - (b.x + b.width())).max(0.0);
+            let across = (b.x + b.across.0 - x).max(x - b.x - b.across.1).max(0.0);
             let down = (b.y - y).max(y - (b.y + b.height())).max(0.0);
             across + down * 4.0
         };

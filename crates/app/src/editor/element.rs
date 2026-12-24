@@ -892,6 +892,10 @@ impl Picture {
             Mark::Object { x, y: down, object } => {
                 self.paint_object(object, (*x, y + down), origin, look, window, cx);
             }
+            Mark::Icon { rect, icon, colour } => {
+                let still = gpui_kit::TransformationMatrix::default();
+                let _ = window.paint_svg(place(rect), icon.path(), None, still, *colour, cx);
+            }
             Mark::Entry { .. } => {}
         }
     }

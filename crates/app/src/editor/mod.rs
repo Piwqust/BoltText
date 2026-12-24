@@ -13,6 +13,8 @@ mod input;
 pub mod keys;
 mod layout;
 mod live;
+#[cfg(test)]
+mod look_tests;
 mod markup;
 mod math;
 mod sketch;

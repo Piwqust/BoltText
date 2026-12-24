@@ -138,7 +138,14 @@ impl Editor {
 
     /// Lines have come or gone.
     pub(super) fn move_folds(&mut self, change: &Change) {
-        for line in self.folds.lines.iter_mut().filter(|l| **l > change.line) {
+        if self.folds.lines.is_empty() {
+            return;
+        }
+        // Lines that come right before the first letter push the heading itself down.
+        let line = change.line.min(self.rope().line_count() - 1);
+        let before = self.rope().line_range(line).start == change.start && change.lines_removed == 0;
+        let moves = |line: usize| line > change.line || before && line == change.line;
+        for line in self.folds.lines.iter_mut().filter(|l| moves(**l)) {
             *line = (*line + change.lines_inserted).saturating_sub(change.lines_removed).max(change.line);
         }
         self.folds.lines.dedup();

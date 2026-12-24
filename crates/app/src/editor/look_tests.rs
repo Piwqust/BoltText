@@ -1,0 +1,251 @@
+//! What a Markdown text looks like, asked of the layouts of a real editor in a window drawn nowhere.
+
+use std::{path::Path, sync::Arc};
+
+use folio_core::{Selection, buffer::Lines as _};
+use gpui_kit::{AppContext as _, Context, TestAppContext, Window, point, px};
+
+use super::{Editor, blocks::Sketch, hover::Press, layout::Thing};
+use crate::{
+    settings::{self, Settings},
+    tests::{Desk, open},
+};
+
+impl Desk<'_> {
+    /// Does something with the editor in its window.
+    fn look<R>(&mut self, act: impl FnOnce(&mut Editor, &mut Window, &mut Context<Editor>) -> R) -> R {
+        let editor = self.editor();
+        let done = self
+            .cx
+            .update_window(self.window, |_, window, cx| editor.update(cx, |editor, cx| act(editor, window, cx)))
+            .expect("the window");
+        self.settle();
+        done
+    }
+
+    /// The heights of all lines, with the caret in a place.
+    fn heights(&mut self, caret: usize) -> Vec<f32> {
+        self.look(|editor, window, cx| {
+            editor.selection = Selection::caret(caret);
+            editor.touch_here();
+            (0..editor.rope().line_count()).map(|n| editor.layout(n, window, cx).height).collect()
+        })
+    }
+
+    fn set(&mut self, change: impl FnOnce(&mut Settings)) {
+        self.cx.update(|cx| settings::change(cx, change));
+        self.settle();
+    }
+
+    /// The things drawn among the letters of a line.
+    fn things(&mut self, line: usize) -> Vec<&'static str> {
+        self.look(|editor, window, cx| {
+            let layout = editor.layout(line, window, cx);
+            let objects = layout.blocks.iter().flat_map(|b| &b.rows).flat_map(|r| r.objects());
+            let name = |thing: &Thing| match thing {
+                Thing::Formula(..) => "formula",
+                Thing::Picture(..) => "picture",
+                Thing::Frame { .. } => "frame",
+                Thing::Break => "break",
+                Thing::Strut => "strut",
+            };
+            objects.map(|(.., o)| name(&o.kind)).collect()
+        })
+    }
+}
+
+#[gpui_kit::test]
+async fn a_formula_takes_the_place_of_its_lines(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "до\n$$\na\n+ b\n$$\nпосле\n\n$$\n\\foo\n$$";
+    desk.new_page(text);
+    let closed = desk.heights(0);
+    assert!(closed[1] > 0.0 && closed[2..5] == [0.0; 3], "{closed:?}");
+    assert!(closed[7..].iter().all(|h| *h > 0.0), "a formula with a mistake shows its source: {closed:?}");
+    let open = desk.heights(text.find("+ b").unwrap());
+    assert!(open[1..5].iter().all(|h| *h > 0.0), "{open:?}");
+    assert!(open[4] > open[3] * 2.0, "what comes out of it stands under the last line: {open:?}");
+    // The arrows go into the block, and to the side they come from.
+    desk.press("ctrl-home down").write("!");
+    assert_eq!(desk.text(), text.replacen("a\n", "!|a\n", 1));
+    desk.new_page(text);
+    desk.press("ctrl-home down down down down up").write("!");
+    assert_eq!(desk.text(), text.replacen("+ b", "+ b!|", 1));
+}
+
+#[gpui_kit::test]
+async fn marks_and_tags_stand_for_what_they_mean(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("а $x$ б<br>в ![г](https://a.b/c.png)\n\nконец");
+    assert_eq!(desk.things(0), ["formula", "frame"]);
+    let rows = |desk: &mut Desk| desk.look(|e, w, cx| e.layout(0, w, cx).blocks[0].rows.len());
+    assert_eq!(rows(&mut desk), 2, "a break ends the row");
+    desk.set(|s| (s.math, s.html) = (false, false));
+    assert_eq!((desk.things(0), rows(&mut desk)), (vec!["frame"], 1), "what is turned off is text");
+    // The row is as tall with the caret in the formula as without it.
+    desk.set(|s| (s.math, s.html) = (true, true));
+    desk.new_page("дробь $\\frac{a}{b}$\n\nконец");
+    let before = desk.heights(30)[0];
+    assert_eq!(desk.heights(14)[0], before);
+}
+
+#[gpui_kit::test]
+async fn a_page_of_html_is_drawn_whole(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "начало\n\n<p align=\"center\">\n  <img src=\"a.png\" alt=\"раз\">\n  <img src=\"http://b.c/d.svg\" width=\"40\">\n</p>\n\nконец\n";
+    desk.new_page(text).press("ctrl-home");
+    let closed = desk.heights(0);
+    assert!(closed[2] > 0.0 && closed[3..6] == [0.0; 3], "{closed:?}");
+    assert_eq!(desk.things(2), ["frame", "frame"], "both stand in one row");
+    let (first, second) = desk.look(|editor, _, _| {
+        let second = editor.picture_of(text.find("http").unwrap()).unwrap();
+        let inside = second.bounds.center();
+        (editor.picture_of(text.find("a.png").unwrap()).unwrap(), editor.picture_at(inside).unwrap())
+    });
+    assert_eq!((first.address.as_str(), first.alt.as_str(), first.is_tag), ("a.png", "раз", true));
+    assert_eq!(
+        (second.width, &text[second.range.clone()]),
+        (Some(40.0), "<img src=\"http://b.c/d.svg\" width=\"40\">")
+    );
+    assert!(first.bounds.right() <= second.bounds.left() && first.bounds.top() < second.bounds.bottom());
+    let open = desk.heights(text.find("a.png").unwrap());
+    assert!(open[2..6].iter().all(|h| *h > 0.0), "{open:?}");
+}
+
+#[gpui_kit::test]
+async fn sections_are_folded(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "# Раз\n\nтекст\n## Внутри\nещё\n# Два\nконец";
+    desk.new_page(text).press("ctrl-home");
+    desk.look(|editor, _, cx| editor.press(Press::Fold(0), cx));
+    let folded = desk.heights(0);
+    assert!(folded[0] > 0.0 && folded[1..5] == [0.0; 4] && folded[5] > 0.0, "{folded:?}");
+    // The caret passes over what is hidden.
+    desk.press("ctrl-home down").write("!");
+    assert_eq!(desk.text(), text.replacen("# Два", "# !|Два", 1));
+    desk.press("home left left left").write("?");
+    assert!(desk.text().starts_with("# Раз?|\n"), "{}", desk.text());
+    // Lines above move the fold along, and a place inside of it opens it.
+    desk.press("ctrl-home enter");
+    assert!(desk.look(|editor, _, _| editor.is_folded(1) && editor.is_out_of_sight(3)));
+    desk.look(|editor, _, cx| editor.go_to(3, 0, cx));
+    assert!(desk.look(|editor, _, _| !editor.is_folded(1) && !editor.is_out_of_sight(3)));
+    desk.look(|editor, _, cx| editor.fold_all(true, cx));
+    let folded = desk.heights(0);
+    assert_eq!(folded.iter().filter(|h| **h > 0.0).count(), 3, "{folded:?}");
+    // A heading that is none any more hides nothing.
+    desk.look(|editor, _, cx| editor.fold_all(false, cx));
+    desk.look(|editor, _, cx| editor.toggle_fold(6, cx));
+    desk.press("ctrl-end home left left delete delete");
+    assert!(desk.heights(0).iter().all(|h| *h > 0.0));
+}
+
+#[gpui_kit::test]
+async fn the_contents_lead_to_the_headings(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("[TOC]\n\n# Раз\n\n## Два\n\nслова").press("ctrl-end");
+    let entries = desk.look(|editor, window, cx| {
+        let layout = editor.layout(0, window, cx);
+        let entry = |m: &super::layout::Mark| match m {
+            super::layout::Mark::Entry { rect, line } => Some((*rect, *line)),
+            _ => None,
+        };
+        layout.marks.iter().filter_map(entry).collect::<Vec<_>>()
+    });
+    assert_eq!(entries.iter().map(|e| e.1).collect::<Vec<_>>(), [2, 4]);
+    desk.look(|editor, _, cx| {
+        let (rect, first) = (entries[1].0, &editor.frame.lines[0]);
+        let origin = editor.frame.bounds.origin;
+        let (x, y) = (editor.frame.left + rect.x + 2.0, first.y as f32 + rect.y + rect.h / 2.0);
+        let press = editor.press_at(point(origin.x + px(x), origin.y + px(y)));
+        assert_eq!(press, Some(Press::Entry(4)));
+        editor.press(press.unwrap(), cx);
+    });
+    assert_eq!(desk.edit(|editor, _| editor.caret_line()), 4);
+}
+
+#[gpui_kit::test]
+async fn what_is_drawn_above_the_window_moves_nothing_in_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let code = (0..12).map(|n| format!("  A{n} --> B{n}\n")).collect::<String>();
+    let rest = (0..60).map(|n| format!("абзац {n}\n\n")).collect::<String>();
+    desk.new_page(&format!("начало\n\n```mermaid\nflowchart\n{code}```\n\n{rest}"));
+    desk.press("ctrl-home");
+    // The block is drawn on another thread, and here it comes out as one large picture.
+    desk.look(|editor, _, _| {
+        editor.sketches.answer(Err("нет".into()));
+        editor.epoch += 1;
+    });
+    desk.look(|editor, window, cx| {
+        editor.glide = 0.0;
+        editor.scroll_by(300.0, window, cx);
+        cx.notify();
+    });
+    let place = |desk: &mut Desk| {
+        desk.look(|editor, _, _| {
+            let line = editor.rope().line_of(editor.rope().to_string().find("абзац 3").unwrap());
+            (editor.scroll.line, editor.frame.lines.iter().find(|p| p.number == line).expect("on the screen").y)
+        })
+    };
+    let before = place(&mut desk);
+    assert!((2..16).contains(&before.0), "the window begins inside of the block: {before:?}");
+    let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+    let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(image)]));
+    desk.look(|editor, _, cx| {
+        editor.sketches.answer(Ok(Sketch { image, width: 400.0, height: 900.0 }.into()));
+        editor.epoch += 1;
+        cx.notify();
+    });
+    let after = place(&mut desk);
+    assert!((before.1 - after.1).abs() < 1.0, "{before:?} {after:?}");
+    assert_eq!(after.0, 2, "the whole picture belongs to the first line");
+}
+
+#[gpui_kit::test]
+async fn every_place_can_be_seen_and_clicked(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let sample = std::fs::read_to_string(Path::new("../../samples/Всё сразу.md")).unwrap().replace("\r\n", "\n");
+    let odd = "a<br>\n<br><br>я ==б $x$== $\\frac{1}{2}$[^1]\n| $a$<br>`b` | ![c](d) |\n| - | - |\n| <kbd>е</kbd> | <span style=\"color:red\">ё</span> |\n\n[^1]: ^я^ &copy; <i>\n\n$$ x $$\n";
+    for (text, mirrored) in [(sample.as_str(), false), (odd, false), (odd, true)] {
+        desk.set(|s| (s.right_to_left, s.sub_sup) = (mirrored, true));
+        desk.new_page(text);
+        desk.look(|editor, window, cx| {
+            for number in 0..editor.rope().line_count() {
+                let range = editor.rope().line_range(number);
+                let line = editor.rope().line_text(number).into_owned();
+                for src in (0..=line.len()).filter(|at| line.is_char_boundary(*at)) {
+                    editor.selection = Selection::caret(range.start + src);
+                    editor.touch_here();
+                    let layout = editor.layout(number, window, cx);
+                    if layout.height == 0.0 {
+                        // The rule of a table: the caret passes it.
+                        assert!(line.starts_with('|'), "{line:?} is not to be seen with the caret in it");
+                        continue;
+                    }
+                    let spot = layout.spot(src);
+                    assert!(spot.x.is_finite() && spot.y >= -20.0, "{line:?} {src}: {spot:?}");
+                    let found = layout.locate(spot.x, spot.y + spot.height / 2.0);
+                    let again = layout.spot(found);
+                    let same = (again.x - spot.x).abs() < 1.0 && (again.y - spot.y).abs() < 1.0;
+                    assert!(same, "{line:?} {src} at {spot:?}, a click there leads to {found} at {again:?}");
+                    let _ = layout.strips(0..src);
+                }
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
+async fn the_end_key_goes_to_the_end(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("раз **два**\nтри").press("ctrl-home end").write("!");
+    assert_eq!(desk.text(), "раз **два**!|\nтри");
+}
