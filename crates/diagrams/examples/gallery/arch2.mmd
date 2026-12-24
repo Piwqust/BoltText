@@ -1,0 +1,7 @@
+architecture-beta
+    group api(cloud)[Облачная инфраструктура компании]
+    service db(database)[Основная база данных] in api
+    service disk1(disk)[Хранилище резервных копий] in api
+    service server(server)[Сервер приложений] in api
+    db:L -- R:server
+    disk1:T -- B:server

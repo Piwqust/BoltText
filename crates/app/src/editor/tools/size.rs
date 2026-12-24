@@ -105,7 +105,9 @@ impl Editor {
                 let on = r < size.rows && c < size.columns;
                 div()
                     .id(("cell", r * FIELD.1 + c))
-                    .size(u(19.0))
+                    .flex_1()
+                    .min_w(u(19.0))
+                    .h(u(19.0))
                     .rounded(u(4.0))
                     .border_1()
                     .border_color(if on { look.accent.opacity(0.55) } else { look.line })

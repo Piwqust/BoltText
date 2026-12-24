@@ -272,6 +272,8 @@ pub struct Workspace {
     find: Option<Entity<FindBar>>,
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<Entity<PopupMenu>>,
+    /// A picture of the text that is looked at alone.
+    viewer: Option<(Entity<PictureView>, Subscription)>,
     /// The look before themes were tried on.
     before_themes: Option<Settings>,
     /// What the session says about this window.
@@ -345,6 +347,7 @@ impl Workspace {
             find: None,
             palette: None,
             menu: None,
+            viewer: None,
             before_themes: None,
             state,
             pending: Vec::new(),
@@ -414,7 +417,23 @@ impl Workspace {
             }
             EditorEvent::Say(text) => self.say(text.clone(), window, cx),
             EditorEvent::OpenLink(address) => self.open_link(address.clone(), window, cx),
+            EditorEvent::Look(source) if ours => self.look_at(source.clone(), window, cx),
+            EditorEvent::Look(_) => {}
         }
+    }
+
+    /// Shows a picture over the text.
+    fn look_at(&mut self, source: picture::Source, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| PictureView::new(source, true, cx));
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        let closed = cx.subscribe_in(&view, window, |this, _, _: &picture::Closed, window, cx| {
+            this.viewer = None;
+            this.focus_page(window, cx);
+            cx.notify();
+        });
+        self.viewer = Some((view, closed));
+        cx.notify();
     }
 
     fn open_link(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -545,6 +564,11 @@ impl Render for Workspace {
             .child(self.rail(cx))
             .child(sidebar::slide(open, width, TITLE * zoom, self.sidebar_moved, self.sidebar.clone()))
             .child(sheet)
+            .children(
+                self.viewer
+                    .as_ref()
+                    .map(|(view, _)| div().absolute().top(u(TITLE)).left_0().right_0().bottom_0().child(view.clone())),
+            )
             .child(self.title_bar(window, cx))
             .children(self.open_menu_layer(cx))
             .children(self.palette.as_ref().map(|p| p.0.clone()).map(|palette| {

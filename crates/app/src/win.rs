@@ -20,10 +20,10 @@ use windows_sys::Win32::{
         INVALID_HANDLE_VALUE, RECT, SYSTEMTIME,
     },
     Graphics::{
-        Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-            DeleteObject, GdiFlush, GetDC, ReleaseDC, SelectObject,
+            DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC, SelectObject,
         },
     },
     Storage::{
@@ -33,6 +33,7 @@ use windows_sys::Win32::{
         Xps::PrintWindow,
     },
     System::{
+        Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
             PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
@@ -119,6 +120,15 @@ pub fn cover(hwnd: isize, on: bool) {
     unsafe { DwmSetWindowAttribute(hwnd as HWND, DWMWA_CLOAK as u32, ptr::from_ref(&on).cast(), 4) };
 }
 
+/// Draws the window before this returns, and lets the screen take the picture over. Not to be called while the window or
+/// the program is being changed: it comes back to them.
+pub fn paint_now(hwnd: isize) {
+    unsafe {
+        RedrawWindow(hwnd as HWND, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+        DwmFlush();
+    }
+}
+
 /// Gives back the memory that is not needed while nobody works here. It comes again by itself.
 pub fn trim() {
     unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
@@ -174,7 +184,13 @@ pub fn start_with_windows(on: bool) -> bool {
 /// Windows lists files opened lately when one clicks the button in the taskbar with the right mouse button.
 pub fn add_to_jump_list(path: &Path) {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    unsafe { SHAddToRecentDocs(SHARD_PATHW as u32, path.as_ptr().cast()) };
+    // The shell wants a thread with COM, and takes its time.
+    std::thread::spawn(move || unsafe {
+        if CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0 {
+            SHAddToRecentDocs(SHARD_PATHW as u32, path.as_ptr().cast());
+            CoUninitialize();
+        }
+    });
 }
 
 /// A moment as the clock on the wall shows it: year, month, day, hour, minute.

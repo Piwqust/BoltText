@@ -228,6 +228,9 @@ commands! {
     "view.narrower" ChevronsRightLeft Window [] w::Narrower, "Narrower column", "Колонка уже";
     "view.fold-outline" ChevronsDownUp Window [] w::FoldOutline, "Fold the contents", "Свернуть оглавление";
     "view.unfold-outline" ChevronsUpDown Window [] w::UnfoldOutline, "Unfold the contents", "Развернуть оглавление";
+    "view.fold" ChevronDown Markdown ["ctrl-shift-["] e::FoldSection, "Fold this section", "Свернуть раздел";
+    "view.fold-all" ChevronsDownUp Markdown ["ctrl-alt-["] e::FoldAll, "Fold all sections", "Свернуть все разделы";
+    "view.unfold-all" ChevronsUpDown Markdown ["ctrl-alt-]"] e::UnfoldAll, "Unfold all sections", "Развернуть все разделы";
     "view.direction" ArrowLeftRight Window [] w::ToggleDirection, "Text from right to left", "Текст справа налево";
     "view.spelling" SpellCheck Window [] w::ToggleSpelling, "Check spelling", "Проверять правописание";
 
@@ -367,7 +370,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("paragraph.quote"),
             More(
                 "Alerts",
-                "Заметки на полях",
+                "Врезки",
                 &[
                     Do("paragraph.note"),
                     Do("paragraph.tip"),
@@ -446,6 +449,10 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("view.sidebar"),
             Do("view.tab-bar"),
             Do("view.toc"),
+            Line,
+            Do("view.fold"),
+            Do("view.fold-all"),
+            Do("view.unfold-all"),
             Line,
             Do("view.wrap"),
             Do("view.line-numbers"),

@@ -32,7 +32,7 @@ impl Card {
     }
 }
 
-fn title(canvas: &mut Canvas, text: Option<&str>, wide: &mut f32, tools: &Tools) -> f32 {
+pub fn title(canvas: &mut Canvas, text: Option<&str>, wide: &mut f32, tools: &Tools) -> f32 {
     let Some(text) = text.filter(|text| !text.trim().is_empty()) else { return PAD };
     let lines = tools.face.wrap(text, 16.0, true, (*wide - 2.0 * PAD).max(420.0));
     *wide = wide.max(tools.face.widest(&lines, 16.0, true) + 2.0 * PAD);
@@ -228,8 +228,17 @@ pub fn kanban(chart: &KanbanDiagram, tools: &Tools) -> Result<Drawing, Mistake> 
         let mut y = PAD + head_high + 8.0;
         for task in &column.tasks {
             let lines = tools.face.wrap(&task.text, TEXT, false, WIDE - 36.0);
-            let below = task.assigned.is_some() || task.ticket.is_some();
-            let high = lines.len() as f32 * LINE + if below { 34.0 } else { 16.0 };
+            // The ticket and who does it share a line if they can.
+            let small = |text: &Option<String>| -> Vec<String> {
+                let text = text.as_deref().filter(|text| !text.trim().is_empty());
+                text.map(|text| tools.face.wrap(text, 11.0, false, WIDE - 36.0)).unwrap_or_default()
+            };
+            let (ticket, who) = (small(&task.ticket), small(&task.assigned));
+            let wide = tools.face.widest(&ticket, 11.0, false) + tools.face.widest(&who, 11.0, false) + 10.0;
+            let shared = !ticket.is_empty() && !who.is_empty() && wide <= WIDE - 36.0;
+            let foot = if shared { ticket.len().max(who.len()) } else { ticket.len() + who.len() };
+            let above = lines.len() as f32 * LINE + 16.0;
+            let high = above + if foot > 0 { foot as f32 * 14.0 + 4.0 } else { 0.0 };
             cards.rect(x + 8.0, y, WIDE - 16.0, high, 4.0, Shape::fill(paint.paper).stroke(paint.edge));
             let mark = task.priority.as_deref().map(|word| word.trim().to_ascii_lowercase());
             let mark = match mark.as_deref() {
@@ -245,12 +254,13 @@ pub fn kanban(chart: &KanbanDiagram, tools: &Tools) -> Result<Drawing, Mistake> 
                 cards.text(x + 18.0, y + 20.0 + n as f32 * LINE, line, Type::new(TEXT, paint.ink));
             }
             let set = Type::new(11.0, paint.soft);
-            let cut = |text: &str| tools.face.wrap(text, 11.0, false, 80.0).swap_remove(0);
-            if let Some(ticket) = &task.ticket {
-                cards.text(x + 18.0, y + high - 10.0, &cut(ticket), set);
+            let row = |at: usize| y + above + 8.0 + at as f32 * 14.0;
+            for (n, line) in ticket.iter().enumerate() {
+                cards.text(x + 18.0, row(n), line, set);
             }
-            if let Some(who) = &task.assigned {
-                cards.text(x + WIDE - 18.0, y + high - 10.0, &cut(who), set.end());
+            for (n, line) in who.iter().enumerate() {
+                let n = if shared { n } else { n + ticket.len() };
+                cards.text(x + WIDE - 18.0, row(n), line, set.end());
             }
             y += high + 8.0;
         }

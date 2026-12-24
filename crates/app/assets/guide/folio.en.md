@@ -23,6 +23,7 @@ Marks are only visible where the caret is. The rest of the text looks finished.
 - `/` in an empty paragraph lists the blocks: headings, lists, tables, formulas, diagrams.
 - Select some text and a bar for its format appears over it.
 - The icon at the left of a paragraph drags the block and opens its menu.
+- `Ctrl` and a click open a link, and show a picture or a diagram large.
 - `Ctrl+E` shows the whole source.
 
 All marks are listed in **Help → Markdown in one page**.

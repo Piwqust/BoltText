@@ -174,10 +174,8 @@ impl Editor {
         if event.button != MouseButton::Left {
             return;
         }
-        if event.modifiers.secondary(cx)
-            && let Some(address) = self.address_at(at)
-        {
-            return cx.emit(EditorEvent::OpenLink(address));
+        if event.modifiers.secondary(cx) && self.open_at(event.position, at, window, cx) {
+            return;
         }
         let plain = event.click_count == 1 && !event.modifiers.shift;
         if plain && self.press_tool(at, event.position, window, cx) {
@@ -275,6 +273,27 @@ impl Editor {
         }
     }
 
+    /// Opens the picture, the diagram or the link that is here.
+    fn open_at(&mut self, position: Point<Pixels>, at: usize, window: &Window, cx: &mut Context<Self>) -> bool {
+        if let Some(source) = self.drawing_at(position, window.scale_factor()) {
+            cx.emit(EditorEvent::Look(source));
+        } else if let Some(address) = self.address_at(at) {
+            cx.emit(EditorEvent::OpenLink(address));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// The button was let go over the text. While one reads, a click that selected nothing opens what is there.
+    pub(super) fn mouse_let_go(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let clicked = self.drag == Some(Drag::Letters) && self.selection.range().is_empty();
+        self.mouse_up(window, cx);
+        if clicked && self.reading && !window.modifiers().modified() {
+            self.open_at(position, self.selection.head, window, cx);
+        }
+    }
+
     pub(super) fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
         self.drag_past = 0.0;
@@ -359,9 +378,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        modifiers.secondary(cx) && self.is_markdown() && {
+        (modifiers.secondary(cx) || self.reading) && self.is_markdown() && {
             let at = self.at_point(position, window, cx);
-            self.address_at(at).is_some()
+            self.is_drawing_at(position) || self.address_at(at).is_some()
         }
     }
 

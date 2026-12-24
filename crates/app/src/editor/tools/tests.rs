@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use gpui_kit::{
-    AppContext as _, FileDropEvent, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    TestAppContext,
+    AppContext as _, ClipboardItem, FileDropEvent, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, TestAppContext,
 };
 
 use super::*;
@@ -396,6 +396,52 @@ async fn files_are_dropped_between_blocks(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("the file is not opened: {}", desk.plain());
+}
+
+#[gpui_kit::test]
+async fn what_is_pasted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    picture(&dir.path().join("hill.png"), 20, 10);
+    let elsewhere = tempfile::tempdir().unwrap();
+    picture(&elsewhere.path().join("far.png"), 20, 10);
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "слово").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    let mut paste = |desk: &mut Desk<'_>, item: ClipboardItem| {
+        desk.cx.update(|cx| cx.write_to_clipboard(item));
+        desk.press("ctrl-v");
+        for _ in 0..50 {
+            desk.settle();
+            if desk.plain() != "слово" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = desk.plain();
+        assert_eq!(desk.undo(), "слово");
+        text
+    };
+    // An address over words becomes a link, and any other text takes their place.
+    desk.edit(|e, cx| e.choose(0, "слово".len(), cx));
+    assert_eq!(paste(&mut desk, ClipboardItem::new_string("https://a.b/c".into())), "[слово](https://a.b/c)");
+    desk.edit(|e, cx| e.choose(0, "слово".len(), cx));
+    assert_eq!(paste(&mut desk, ClipboardItem::new_string("a b".into())), "a b");
+    desk.edit(|e, cx| e.choose("слово".len(), "слово".len(), cx));
+    let files = |path: std::path::PathBuf| ClipboardItem {
+        entries: vec![gpui_kit::ClipboardEntry::ExternalPaths(ExternalPaths(vec![path].into()))],
+    };
+    assert_eq!(paste(&mut desk, files(dir.path().join("hill.png"))), "слово![](hill.png)");
+    let far = elsewhere.path().join("far.png");
+    let text = paste(&mut desk, files(far.clone()));
+    assert!(text.ends_with("/far.png)") && !text.contains("(assets"), "it stays where it is: {text}");
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.picture_to = crate::settings::PictureTo::Folder));
+    assert_eq!(paste(&mut desk, files(far.clone())), "слово![](assets/far.png)");
+    assert!(dir.path().join("assets/far.png").is_file() && far.is_file());
+    // A picture without a file always becomes one.
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.picture_to = crate::settings::PictureTo::Stay));
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, std::fs::read(&far).unwrap());
+    let text = paste(&mut desk, ClipboardItem { entries: vec![gpui_kit::ClipboardEntry::Image(image)] });
+    assert!(text.starts_with("слово![](assets/image-") && text.ends_with(".png)"), "{text}");
 }
 
 #[gpui_kit::test]

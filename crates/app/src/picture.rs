@@ -49,8 +49,8 @@ impl EventEmitter<Closed> for PictureView {}
 #[derive(Clone)]
 pub enum Source {
     File(PathBuf),
-    /// Drawn by Folio itself: a diagram.
-    Drawn(Arc<RenderImage>),
+    /// Drawn by Folio itself: a diagram, and its width and height in points.
+    Drawn(Arc<RenderImage>, (f32, f32)),
 }
 
 pub struct PictureView {
@@ -89,7 +89,7 @@ impl PictureView {
     pub fn path(&self) -> Option<&PathBuf> {
         match &self.source {
             Source::File(path) => Some(path),
-            Source::Drawn(_) => None,
+            Source::Drawn(..) => None,
         }
     }
 
@@ -130,7 +130,10 @@ impl PictureView {
 
     fn image(&mut self, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
         let image = match &self.source {
-            Source::Drawn(image) => image.clone(),
+            Source::Drawn(image, size) => {
+                self.size = Some(*size);
+                return Some(image.clone());
+            }
             Source::File(path) => {
                 let resource = Resource::Path(path.as_path().into());
                 window.use_asset::<ImgResourceLoader>(&resource, cx)?.ok()?
@@ -242,7 +245,7 @@ impl Render for PictureView {
             .overflow_hidden()
             .key_context("Picture")
             .track_focus(&self.focus)
-            .when(self.over_text, |all| all.occlude().bg(look.paper.opacity(0.94)))
+            .when(self.over_text, |all| all.occlude().bg(look.paper.opacity(0.97)))
             .cursor(if self.held.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
             .on_action(cx.listener(|this, _: &Larger, _, cx| this.scale(STEP, Point::default(), cx)))
             .on_action(cx.listener(|this, _: &Smaller, _, cx| this.scale(1.0 / STEP, Point::default(), cx)))
@@ -307,7 +310,9 @@ impl Render for PictureView {
                             this.place = bounds.origin;
                             if this.room != room {
                                 this.room = room;
-                                cx.notify();
+                                // While a frame is being made nobody hears that another one is needed.
+                                let view = cx.entity().downgrade();
+                                cx.defer(move |cx| drop(view.update(cx, |_, cx| cx.notify())));
                             }
                         });
                     },

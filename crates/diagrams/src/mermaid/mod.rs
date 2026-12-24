@@ -1,10 +1,13 @@
 //! Mermaid. The crate `mermaid-svg` reads all of it and lays out what consists of boxes and arrows; its labels are fitted
 //! before, its colours come from the page. Where it cuts long texts or lets them run into each other (sequences, pies,
-//! timelines, journeys, boards, charts) the drawing is made here.
+//! timelines, journeys, boards, git graphs, quadrants, charts) the drawing is made here.
 
 mod board;
+mod cell;
 pub mod figure;
 mod fit;
+mod git;
+mod quadrant;
 mod recolour;
 mod sequence;
 pub mod turn;
@@ -18,7 +21,7 @@ use mermaid_svg::{
 
 use crate::{
     Drawing, Mistake, Style,
-    paint::{hex, mix},
+    paint::hex,
     pie,
     svg::{Tools, Type, num, wrap},
     text::lines,
@@ -177,7 +180,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
     }
     let tools = Tools::new(style);
     match &diagram {
-        Diagram::Sequence(chart) if !chart.zenuml => {
+        Diagram::Sequence(chart) => {
             let chart = sequence::chart(chart);
             if chart.people.is_empty() {
                 return Err(Mistake::empty());
@@ -189,17 +192,19 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
         Diagram::Timeline(chart) if !matches!(chart.direction.as_deref(), Some("TB" | "TD" | "BT")) => {
             return board::timeline(chart, &tools);
         }
+        Diagram::GitGraph(chart) => return git::draw(chart, &tools),
+        Diagram::Quadrant(chart) => return quadrant::draw(chart, &tools),
         Diagram::Journey(chart) => return board::journey(chart, &tools),
         Diagram::Kanban(chart) => return board::kanban(chart, &tools),
         Diagram::Requirement(chart) => diagram = Diagram::Class(turn::classes(chart, &tools)),
         _ => {}
     }
-    let mut uml = None;
+    let mut care = recolour::Care::default();
     if let Diagram::Class(chart) = &diagram {
         let (chart, own) = uml::turn(chart, title, &tools);
-        (diagram, uml) = (Diagram::Flowchart(chart), Some(own));
+        (diagram, care.uml) = (Diagram::Flowchart(chart), Some(own));
     }
-    fit::fit(&mut diagram, &tools);
+    care.notes = fit::fit(&mut diagram, &tools);
     let svg =
         render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|error| Mistake::new(&error.to_string()))?;
     let titled = matches!(
@@ -211,8 +216,14 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
             | Diagram::Block(_)
             | Diagram::Architecture(_)
     );
-    let rim = matches!(diagram, Diagram::GitGraph(_) | Diagram::Sequence(_) | Diagram::Architecture(_));
-    finish(&svg, title.filter(|_| titled), uml.as_ref(), rim, &tools)
+    care.rim = matches!(diagram, Diagram::Architecture(_));
+    care.cells = match diagram {
+        Diagram::Treemap(_) => Some(cell::Cells::Treemap),
+        Diagram::Packet(_) => Some(cell::Cells::Packet),
+        Diagram::Architecture(_) => Some(cell::Cells::Tiles),
+        _ => None,
+    };
+    finish(&svg, title.filter(|_| titled), &care, &tools)
 }
 
 fn pie(chart: &PieDiagram, tools: &Tools) -> Result<Drawing, Mistake> {
@@ -237,7 +248,6 @@ fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
     let wash = |at| recolour::sure(if full { paint.hue(at) } else { paint.wash(at) }).into();
     let washes: Vec<_> = (0..12).map(wash).collect();
     let hues: Vec<_> = (0..12).map(|at| own(paint.hue(at))).collect();
-    let quarter = |share| own(mix(paint.panel, paint.paper, share));
     Theme {
         fg: own(paint.ink),
         fg_muted: own(paint.soft),
@@ -269,22 +279,15 @@ fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
         today_line_color: Some(own(paint.accent)),
         commit_label_color: Some(own(paint.soft)),
         tag_label_color: Some(own(paint.ink)),
-        quadrant_fills: [None, None, None, None],
-        quadrant_default_fills: [quarter(1.0), quarter(0.6), quarter(0.3), quarter(0.6)],
         font_family: tools.style.font.clone().into(),
         font_size: crate::svg::BASE as f64,
         responsive: false,
+        ..Theme::default()
     }
 }
 
 /// Takes the drawing out of the finished SVG, cleans it and puts it into one of ours.
-fn finish(
-    svg: &str,
-    title: Option<&str>,
-    uml: Option<&uml::Uml>,
-    rim: bool,
-    tools: &Tools,
-) -> Result<Drawing, Mistake> {
+fn finish(svg: &str, title: Option<&str>, care: &recolour::Care, tools: &Tools) -> Result<Drawing, Mistake> {
     let whole = || -> Option<(f32, f32, &str)> {
         let head = svg.get(..svg.find('>')?)?;
         let size = head.split("viewBox=\"").nth(1)?.split('"').next()?;
@@ -295,7 +298,7 @@ fn finish(
     let Some((width, height, body)) = whole() else {
         return Err(Mistake::new("this diagram cannot be drawn"));
     };
-    let body = recolour::recolour(body, uml, rim, tools);
+    let body = recolour::recolour(body, care, tools);
     let title = title.map(|title| lines(title).join(" ")).filter(|title| !title.is_empty());
     let Some(title) = title else {
         return Ok(wrap(&body, width, height, &tools.style));

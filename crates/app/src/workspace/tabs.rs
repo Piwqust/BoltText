@@ -92,6 +92,7 @@ impl Workspace {
 
     pub fn show(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = at.min(self.tabs.len().saturating_sub(1));
+        self.viewer = None;
         self.focus_page(window, cx);
         self.tell_sidebar(cx);
         let editor = self.editor().cloned();

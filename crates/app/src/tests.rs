@@ -725,4 +725,14 @@ async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
         assert_eq!(desk.text().replace('|', ""), after, "{before:?} {rule:?}");
     }
 }
+#[gpui_kit::test]
+async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("# Раз\n\nтекст");
+    desk.press("ctrl-alt-r");
+    desk.write("нет").press("backspace enter delete ctrl-b");
+    assert_eq!(desk.text().replace('|', ""), "# Раз\n\nтекст");
+}
+
 mod markdown;

@@ -534,7 +534,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Markdown,
         MARKS,
-        ("Alerts", "Заметки на полях"),
+        ("Alerts", "Врезки"),
         ("> [!NOTE], [!TIP], [!WARNING]…", "> [!NOTE], [!TIP], [!WARNING]…"),
         switch!(alerts),
     ),

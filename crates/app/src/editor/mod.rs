@@ -95,6 +95,8 @@ pub enum EditorEvent {
     /// The caret, the selection, the counters, the way it is shown.
     Moved,
     OpenLink(String),
+    /// A picture or a diagram is to be looked at alone.
+    Look(crate::picture::Source),
     /// Something went wrong or needs to be said.
     Say(String),
 }

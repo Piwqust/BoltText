@@ -4,7 +4,7 @@ members = ["crates/core", "crates/diagrams", "crates/spell", "crates/app"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -34,7 +34,8 @@ opt-level = 3
 lto = "thin"
 codegen-units = 4
 strip = true
-panic = "abort"
+# A diagram that cannot be drawn may not end the program.
+panic = "unwind"
 
 # The everyday build: as fast to run, much faster to make.
 [profile.local]

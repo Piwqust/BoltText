@@ -195,8 +195,11 @@ impl Form {
                 shown.address = typed.replace('\\', "/");
                 return editor.put_picture(range, &shown, cx);
             };
+            let version = editor.version();
             editor.keep_pictures(vec![Source::File(path)], cx, move |editor, addresses, cx| {
                 shown.address = addresses.into_iter().next().unwrap_or_default();
+                // The text may have gone on while the file was copied: then the old place means nothing.
+                let range = range.filter(|_| editor.version() == version);
                 editor.put_picture(range, &shown, cx);
             });
         });

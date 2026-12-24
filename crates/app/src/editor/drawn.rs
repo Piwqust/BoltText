@@ -24,6 +24,9 @@ const MOST_ENTRIES: usize = 400;
 /// A diagram as a picture, with its size in points.
 pub struct Sketch {
     pub image: Arc<RenderImage>,
+    /// What it was painted from, to paint it larger.
+    pub svg: Arc<str>,
+    pub paper: [u8; 3],
     pub width: f32,
     pub height: f32,
 }

@@ -190,7 +190,7 @@ impl Look {
             spread_radius: px(0.0),
             inset: false,
         };
-        vec![shade(0.42, 16.0, 40.0), shade(0.3, 3.0, 8.0)]
+        vec![shade(0.36, 8.0, 24.0), shade(0.28, 2.0, 6.0)]
     }
 }
 
