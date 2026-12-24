@@ -58,7 +58,8 @@ fn smaller(from: &Pixmap, side: u32) -> Pixmap {
 fn drawn(side: u32, dark: bool) -> Pixmap {
     let mut map = Pixmap::new(side, side).expect("an icon has a size");
     let scale = Transform::from_scale(side as f32 / 64.0, side as f32 / 64.0);
-    let (ground, sign) = if dark { ([0x1D, 0x1D, 0x20], [0xF7, 0xF3, 0xE9]) } else { ([0xF3, 0xEE, 0xE3], [0x15, 0x15, 0x17]) };
+    let (ground, sign) =
+        if dark { ([0x1D, 0x1D, 0x20], [0xF7, 0xF3, 0xE9]) } else { ([0xF3, 0xEE, 0xE3], [0x15, 0x15, 0x17]) };
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
 
     paint.set_color_rgba8(ground[0], ground[1], ground[2], 255);

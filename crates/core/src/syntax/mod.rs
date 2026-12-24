@@ -528,7 +528,10 @@ mod tests {
     fn any_edits_leave_the_colours_of_the_new_text() {
         const PIECES: [(&str, [&str; 8]); 4] = [
             ("rust", ["fn a() {\n", "/*", "*/", "\"", "}\n", "// x\n", "r#\"\n", "let b = 'c';\n"]),
-            ("html", ["<p>a</p>\n", "<script>\n", "</script>\n", "<!--", "-->\n", "<style>", "</style>", "a { b: c }\n"]),
+            (
+                "html",
+                ["<p>a</p>\n", "<script>\n", "</script>\n", "<!--", "-->\n", "<style>", "</style>", "a { b: c }\n"],
+            ),
             ("python", ["def a():\n", "\"\"\"", "'", "# x\n", "    return 1\n", "f\"{", "}\"\n", "\n"]),
             ("yaml", ["a: 1\n", "  b: |\n", "    text\n", "- c\n", "'", "\"", "# x\n", "---\n"]),
         ];

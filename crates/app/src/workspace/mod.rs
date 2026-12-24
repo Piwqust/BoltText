@@ -30,10 +30,17 @@ use std::{
     time::Duration,
 };
 
+use bolttext_core::{
+    Charset, LineEnding, file,
+    file::{Opened, SaveError, Stamp},
+    html,
+    kinds::FileKind,
+};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
+    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    actions,
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -43,12 +50,6 @@ use gpui_kit::{
     div, ease_out_quint, img,
     prelude::FluentBuilder as _,
     px,
-};
-use bolttext_core::{
-    Charset, LineEnding, file,
-    file::{Opened, SaveError, Stamp},
-    html,
-    kinds::FileKind,
 };
 
 pub use self::menu::bind;
@@ -619,7 +620,8 @@ mod tests {
         for good in ["https://a.b", "HTTP://a.b/c?d=e", "mailto:a@b.c"] {
             assert!(is_for_browser(good), "{good}");
         }
-        for bad in ["file:///C:/a.exe", "javascript:alert(1)", "ms-msdt:/id", "C:/a.bat", "a.lnk", "https", "привет"] {
+        for bad in ["file:///C:/a.exe", "javascript:alert(1)", "ms-msdt:/id", "C:/a.bat", "a.lnk", "https", "привет"]
+        {
             assert!(!is_for_browser(bad), "{bad}");
         }
     }
@@ -632,7 +634,9 @@ mod tests {
         assert_eq!(of("//server/share/a.md").as_deref(), Some("server"));
         assert_eq!(of(r"\\?\UNC\server\share\a.md").as_deref(), Some("server"));
         assert_eq!((of(r"C:\a.md"), of(r"\\?\C:\a.md"), of("a/b.md"), of("/a/b.md")), (None, None, None, None));
-        assert!(is_device(Path::new(r"\\.\COM1")) && is_device(Path::new("//./pipe/x")) && !is_device(Path::new(r"C:\.\a")));
+        assert!(
+            is_device(Path::new(r"\\.\COM1")) && is_device(Path::new("//./pipe/x")) && !is_device(Path::new(r"C:\.\a"))
+        );
     }
 }
 

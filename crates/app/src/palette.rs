@@ -2,6 +2,7 @@
 
 use std::{ops::Range, path::PathBuf};
 
+use bolttext_core::{Charset, search::fuzzy, syntax::Language};
 use gpui_kit::{
     Action, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyBinding,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -12,7 +13,6 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     uniform_list,
 };
-use bolttext_core::{Charset, search::fuzzy, syntax::Language};
 
 use crate::{
     glide::Glide,
@@ -126,10 +126,9 @@ impl Palette {
     pub fn new(mode: Mode, all: Vec<Choice>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = match mode {
             Mode::Commands => t("Type a command", "Введите команду"),
-            Mode::Files => t(
-                "Find a file (> commands, # headings, : line)",
-                "Найти файл (> команды, # заголовки, : строка)",
-            ),
+            Mode::Files => {
+                t("Find a file (> commands, # headings, : line)", "Найти файл (> команды, # заголовки, : строка)")
+            }
             Mode::Recent => t("Recent files and folders", "Недавние файлы и папки"),
             Mode::LastLine => t("How should the file end?", "Чем заканчивать файл?"),
             Mode::Headings => t("Go to a heading", "Перейти к заголовку"),

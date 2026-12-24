@@ -261,8 +261,7 @@ mod wayland {
         };
         // SAFETY: both belong to a window that is open now, and GPUI keeps its connection for longer than this call.
         let (connection, surface) = unsafe {
-            let connection =
-                Connection::from_backend(Backend::from_foreign_display(display.display.as_ptr().cast()));
+            let connection = Connection::from_backend(Backend::from_foreign_display(display.display.as_ptr().cast()));
             (connection, ObjectId::from_ptr(WlSurface::interface(), surface.surface.as_ptr().cast()).ok()?)
         };
         let surface = WlSurface::from_id(&connection, surface).ok()?;

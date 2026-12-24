@@ -269,9 +269,7 @@ pub fn sheet(title: &'static str, theirs: &Look, settled: bool, cx: &App) -> gpu
                                 .border_color(theirs.accent.opacity(0.5)),
                         )
                         .child(word(t("and", "и"), theirs.ink))
-                        .child(
-                            word(t("a marker", "маркер"), theirs.ink).px(u(2.0)).rounded(u(2.0)).bg(theirs.found),
-                        ),
+                        .child(word(t("a marker", "маркер"), theirs.ink).px(u(2.0)).rounded(u(2.0)).bg(theirs.found)),
                 )
                 .child(
                     div()

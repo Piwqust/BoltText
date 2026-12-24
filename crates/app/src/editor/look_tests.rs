@@ -2,8 +2,8 @@
 
 use std::{path::Path, sync::Arc};
 
-use gpui_kit::{AppContext as _, Context, EntityInputHandler as _, TestAppContext, Window, point, px};
 use bolttext_core::{Selection, buffer::Lines as _};
+use gpui_kit::{AppContext as _, Context, EntityInputHandler as _, TestAppContext, Window, point, px};
 
 use super::{Editor, drawn::Sketch, hover::Press, layout::Thing};
 use crate::{
@@ -161,7 +161,8 @@ async fn pictures_on_other_computers_are_not_asked_for(cx: &mut TestAppContext) 
     let mut desk = open(dir.path(), &[], cx).await;
     desk.new_page("слово");
     let file = |desk: &mut Desk, address: &str| desk.look(|editor, _, _| editor.picture_file(address));
-    for far in ["//nas/a/b.png", r"\\nas\a\b.png", "%5C%5Cnas%5Ca%5Cb.png", "%2f%2fnas/a/b.png", r"\\?\UNC\nas\a\b.png"] {
+    for far in ["//nas/a/b.png", r"\\nas\a\b.png", "%5C%5Cnas%5Ca%5Cb.png", "%2f%2fnas/a/b.png", r"\\?\UNC\nas\a\b.png"]
+    {
         assert_eq!(file(&mut desk, far), None, "{far}");
     }
     assert!(file(&mut desk, "C:/a/b.png").is_some() && file(&mut desk, "file:///C:/a/b.png").is_some());

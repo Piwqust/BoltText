@@ -214,13 +214,13 @@ impl Field {
         let guide = if matches!(channel, X | Y) { "axis" } else { "legend" };
         let agg = match from.get("aggregate") {
             None | Some(Value::Null) => None,
-            Some(Value::String(word)) => {
-                Some(Agg::of(word).ok_or_else(|| unknown("the aggregate", word))?)
-            }
-            Some(_) => return Err(Mistake::new(
+            Some(Value::String(word)) => Some(Agg::of(word).ok_or_else(|| unknown("the aggregate", word))?),
+            Some(_) => {
+                return Err(Mistake::new(
                     "only aggregates with a simple name are supported",
                     "aggregate умеет только простые имена: count, sum, mean и другие",
-                )),
+                ));
+            }
         };
         let bin = match from.get("bin") {
             Some(Value::Bool(true)) => Some((None, None)),
@@ -237,9 +237,7 @@ impl Field {
         });
         let unit = match word("timeUnit").or_else(|| inside("timeUnit", "unit").and_then(Value::as_str)) {
             None => None,
-            Some(word) => {
-                Some(Unit::of(word).ok_or_else(|| unknown("the time unit", word))?)
-            }
+            Some(word) => Some(Unit::of(word).ok_or_else(|| unknown("the time unit", word))?),
         };
         let kind = match word("type") {
             Some("quantitative" | "Q") => Kind::Quantity,

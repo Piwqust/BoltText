@@ -22,7 +22,8 @@ pub fn offered(all: Vec<String>) -> Vec<Dictionary> {
     let mut out = Vec::new();
     for (language, ids) in by_language {
         // Elsewhere a dictionary may be of a language and of no country.
-        let country = |id: &str| id.rsplit_once(['-', '_']).map_or(String::new(), |(_, country)| country.to_uppercase());
+        let country =
+            |id: &str| id.rsplit_once(['-', '_']).map_or(String::new(), |(_, country)| country.to_uppercase());
         let usual = |id: &&String| {
             let country = country(id);
             (country.is_empty() || country == language.to_uppercase())

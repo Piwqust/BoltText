@@ -125,7 +125,11 @@ pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
             let (from, ..) = trim_marks(from);
             let (to, ..) = trim_marks(to);
             if from.is_empty() || to.is_empty() {
-                return Err(Mistake::at(at, "an arrow needs a state at both ends", "на обоих концах стрелки нужно состояние"));
+                return Err(Mistake::at(
+                    at,
+                    "an arrow needs a state at both ends",
+                    "на обоих концах стрелки нужно состояние",
+                ));
             }
             let (from, to) = (reader.name(&from), reader.name(&to));
             let mut arrow = format!("{from} --> {to}");

@@ -1,11 +1,11 @@
 //! Letters that come in pairs: brackets, quotes, the marks of Markdown.
 
-use gpui_kit::Context;
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{InlineKind, LineKind, Part},
 };
+use gpui_kit::Context;
 
 use super::{Bring, Editor};
 use crate::settings::Settings;

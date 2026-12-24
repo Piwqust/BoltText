@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, AppContext as _, Asset, Hsla, RenderImage, SharedString, Task};
 use bolttext_diagrams::{Kind, Style};
+use gpui_kit::{App, AppContext as _, Asset, Hsla, RenderImage, SharedString, Task};
 use resvg::usvg;
 
 use super::{Editor, drawn::Sketch, layout::Type};
@@ -243,7 +243,8 @@ mod tests {
                 cx.notify();
             });
             desk.settle();
-            let last = desk.edit(|editor, _| editor.sketches.last.get(&0).cloned()).expect("the block is on the screen");
+            let last =
+                desk.edit(|editor, _| editor.sketches.last.get(&0).cloned()).expect("the block is on the screen");
             (last.sketch.is_some(), last.note)
         };
         desk.edit(|editor, cx| editor.sketches.answer(Err("busy".into()), cx.background_executor().now()));

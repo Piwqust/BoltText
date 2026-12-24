@@ -313,16 +313,15 @@ impl Preferences {
             Refused::Taken(key, other) => {
                 let title = commands::by_id(other).map(Command::title).unwrap_or_default();
                 let taken = t("is taken by", "уже занято:");
-                line.child(format!("{} — {taken} {}.", commands::written(&key), i18n::quoted(title)))
-                    .child(
-                        div()
-                            .id("other")
-                            .cursor_pointer()
-                            .text_color(look.accent)
-                            .hover(|link| link.underline())
-                            .child(t("Show it", "Показать"))
-                            .on_click(cx.listener(move |this, _, window, cx| this.look_for(title, window, cx))),
-                    )
+                line.child(format!("{} — {taken} {}.", commands::written(&key), i18n::quoted(title))).child(
+                    div()
+                        .id("other")
+                        .cursor_pointer()
+                        .text_color(look.accent)
+                        .hover(|link| link.underline())
+                        .child(t("Show it", "Показать"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.look_for(title, window, cx))),
+                )
             }
         }
     }
@@ -360,7 +359,10 @@ mod tests {
             assert_eq!(written.iter().map(|k| stroke(k)).collect::<Vec<_>>(), [stroke(&key("ctrl-alt-shift-s"))]);
             assert!(std::fs::read_to_string(&file).unwrap().contains(&written[0]));
             // Taken: nothing changes and the other one is named.
-            assert_eq!(choose(bold, &stroke(&key("ctrl-i")), cx), Err(Refused::Taken(key("ctrl-i"), "format.emphasis")));
+            assert_eq!(
+                choose(bold, &stroke(&key("ctrl-i")), cx),
+                Err(Refused::Taken(key("ctrl-i"), "format.emphasis"))
+            );
             assert_eq!(keys(bold, cx), [key("ctrl-b")]);
             // Its own key once more is no conflict; a key that has become free may be taken.
             assert_eq!(choose(bold, &stroke(&key("ctrl-b")), cx), Ok(()));

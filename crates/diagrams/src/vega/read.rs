@@ -306,10 +306,12 @@ fn mark_of(from: &Value, config: Option<&Value>) -> Result<Mark, Mistake> {
         "tick" => Form::Tick,
         "text" => Form::Text,
         "" => return Err(Mistake::new("the mark has no type", "у mark нет type")),
-        other => return Err(Mistake::new(
+        other => {
+            return Err(Mistake::new(
                 &format!("the mark {other} is not supported"),
                 &format!("mark {other} не поддерживается"),
-            )),
+            ));
+        }
     };
     let get = |key: &str| from.get(key).or_else(|| config.and_then(|config| config.get(key)));
     let size = |key: &str| get(key).and_then(Value::as_f64).map(|size| size.clamp(-10_000.0, 10_000.0) as f32);

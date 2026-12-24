@@ -88,15 +88,17 @@ pub fn chromium() -> Option<PathBuf> {
             r"BraveSoftware\Brave-Browser\Application\brave.exe",
             r"Vivaldi\Application\vivaldi.exe",
         ];
-        programs.into_iter().flat_map(move |exe| folders.clone().into_iter().flatten().map(move |f| Path::new(&f).join(exe)))
+        programs
+            .into_iter()
+            .flat_map(move |exe| folders.clone().into_iter().flatten().map(move |f| Path::new(&f).join(exe)))
     };
     #[cfg(target_os = "macos")]
     let all = {
         let own = crate::ui::home_folder().map(|home| home.join("Applications"));
         let folders: Vec<PathBuf> = [Some("/Applications".into()), own].into_iter().flatten().collect();
-        ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser", "Vivaldi"]
-            .into_iter()
-            .flat_map(move |name| folders.clone().into_iter().map(move |f| f.join(format!("{name}.app/Contents/MacOS/{name}"))))
+        ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser", "Vivaldi"].into_iter().flat_map(move |name| {
+            folders.clone().into_iter().map(move |f| f.join(format!("{name}.app/Contents/MacOS/{name}")))
+        })
     };
     #[cfg(target_os = "linux")]
     let all = {
@@ -125,10 +127,9 @@ pub fn chromium() -> Option<PathBuf> {
 pub fn room(program: &Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     {
-        let snap = program.starts_with("/snap") || std::fs::canonicalize(program).is_ok_and(|p| p.ends_with("bin/snap"));
-        if snap
-            && let (Some(name), Some(home)) = (program.file_name(), crate::ui::home_folder())
-        {
+        let snap =
+            program.starts_with("/snap") || std::fs::canonicalize(program).is_ok_and(|p| p.ends_with("bin/snap"));
+        if snap && let (Some(name), Some(home)) = (program.file_name(), crate::ui::home_folder()) {
             // `firefox`, and `firefox.firefox` for a second program of the same snap.
             let name = name.to_string_lossy();
             let folder = home.join("snap").join(name.split('.').next().unwrap_or(&name)).join("common");

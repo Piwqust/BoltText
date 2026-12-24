@@ -2,6 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+use bolttext_core::{
+    Selection,
+    buffer::{Doing, Lines as _},
+    markdown::InlineKind,
+};
 use gpui_kit::{
     AppContext as _, ClipboardItem, FocusHandle, Focusable, MouseButton, MouseDownEvent, PathPromptOptions, Render,
     Subscription, WeakEntity,
@@ -9,11 +14,6 @@ use gpui_kit::{
         Sizable as _,
         input::{Input, InputEvent, InputState},
     },
-};
-use bolttext_core::{
-    Selection,
-    buffer::{Doing, Lines as _},
-    markdown::InlineKind,
 };
 
 use super::{

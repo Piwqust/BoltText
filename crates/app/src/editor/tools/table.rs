@@ -1,8 +1,8 @@
 //! A bar over the column under the mouse, and handles at the edges of a table that move its rows and columns and hold
 //! their menus.
 
-use gpui_kit::{MouseButton, MouseDownEvent};
 use bolttext_core::markdown::LineKind;
+use gpui_kit::{MouseButton, MouseDownEvent};
 
 use super::{
     carry::What,

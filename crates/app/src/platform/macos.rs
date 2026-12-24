@@ -17,8 +17,7 @@ use gpui_kit::{App, Window, WindowId, point, px};
 use objc2::{AnyThread as _, MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-    NSFloatingWindowLevel, NSMenu, NSNormalWindowLevel, NSView, NSWindow,
-    NSWindowStyleMask, NSWorkspace,
+    NSFloatingWindowLevel, NSMenu, NSNormalWindowLevel, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSBundle, NSDate, NSDateFormatter, NSDateFormatterStyle, NSFileManager, NSLocale, NSString, NSURL,
@@ -253,9 +252,9 @@ pub fn be_default(_: &mut App) -> bool {
     const EVERY_ROLE: u32 = u32::MAX;
     let ours = NSString::from_str(ID);
     // SAFETY: two strings that live until it returns.
-    KINDS.iter().all(|kind| unsafe {
-        LSSetDefaultRoleHandlerForContentType(&NSString::from_str(kind), EVERY_ROLE, &ours) == 0
-    })
+    KINDS
+        .iter()
+        .all(|kind| unsafe { LSSetDefaultRoleHandlerForContentType(&NSString::from_str(kind), EVERY_ROLE, &ours) == 0 })
 }
 
 // `launchd` starts what lies in this folder when the person signs in. The way with SMAppService is of macOS 13.

@@ -324,11 +324,13 @@ impl Reader<'_> {
                     };
                     Item::Note { left, text: said }
                 }
-                _ => return Err(Mistake::at(
+                _ => {
+                    return Err(Mistake::at(
                         at,
                         "expected a step like :text; or a word like if, while, fork",
                         "здесь должен быть шаг вида :текст; или слово вроде if, while, fork",
-                    )),
+                    ));
+                }
             },
         }))
     }

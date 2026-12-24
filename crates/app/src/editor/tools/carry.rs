@@ -144,7 +144,9 @@ impl Editor {
     /// Puts the selected text somewhere else; `copy` leaves it here too.
     fn move_text(&mut self, to: usize, copy: bool, cx: &mut Context<Self>) {
         let range = self.with_marks(self.selection.range());
-        if range.is_empty() || (range.start..=range.end).contains(&to) && !(copy && (to == range.start || to == range.end)) {
+        if range.is_empty()
+            || (range.start..=range.end).contains(&to) && !(copy && (to == range.start || to == range.end))
+        {
             return;
         }
         let text = self.rope().text(range.clone()).into_owned();

@@ -92,7 +92,9 @@ mod tests {
         let theirs = "  <bookmark href=\"file:///a.odt\" added=\"1\" modified=\"1\" visited=\"1\">\n    <info><metadata owner=\"http://freedesktop.org\"><bookmark:applications><bookmark:application name=\"soffice\" exec=\"x\" modified=\"1\" count=\"3\"/></bookmark:applications></metadata></info>\n  </bookmark>\n";
         let text = EMPTY.replace("</xbel>", &format!("{theirs}</xbel>"));
         let one = with(&text, "file:///b.md", "text/markdown", "2").unwrap();
-        assert!(one.contains(theirs) && one.contains("href=\"file:///b.md\" added=\"2\"") && one.ends_with("</xbel>\n"));
+        assert!(
+            one.contains(theirs) && one.contains("href=\"file:///b.md\" added=\"2\"") && one.ends_with("</xbel>\n")
+        );
         // Again: the same entry with another time, not a second one.
         let two = with(&one, "file:///b.md", "text/markdown", "3").unwrap();
         assert_eq!((two.matches("file:///b.md").count(), two.contains("\"2\"")), (1, false), "{two}");

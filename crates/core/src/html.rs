@@ -323,7 +323,9 @@ pub(crate) fn escape(text: &str, out: &mut String) {
 pub(crate) fn is_script(address: &str) -> bool {
     let start: String = address.chars().filter(|c| !c.is_whitespace() && !c.is_control()).take(24).collect();
     let start = start.to_ascii_lowercase();
-    ["javascript:", "vbscript:", "data:text/", "data:application/", "data:image/svg"].iter().any(|s| start.starts_with(s))
+    ["javascript:", "vbscript:", "data:text/", "data:application/", "data:image/svg"]
+        .iter()
+        .any(|s| start.starts_with(s))
 }
 
 /// The name a heading has in an address, as GitHub gives it.

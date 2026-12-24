@@ -630,7 +630,8 @@ impl Keys {
         let Ok(bytes) = settings::read_patiently(&file) else { return Default::default() };
         // Notepad may have put a mark in front.
         let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
-        let makes_sense = text.trim().is_empty() || serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&text).is_ok();
+        let makes_sense =
+            text.trim().is_empty() || serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&text).is_ok();
         let told = || std::fs::read(file.with_extension("damaged.json")).is_ok_and(|copy| copy == bytes);
         (Self::read(&text), !makes_sense && !told())
     }
@@ -740,7 +741,10 @@ mod tests {
             for key in mac_keys(command) {
                 let stroke = Keystroke::parse_with_os(&key, OperatingSystem::Mac).expect(&key);
                 // Hiding, hiding others, signing out, Spotlight, the Dock.
-                assert!(!["cmd-h", "cmd-alt-h", "cmd-shift-q", "cmd-space", "cmd-alt-d"].contains(&key.as_str()), "{key}");
+                assert!(
+                    !["cmd-h", "cmd-alt-h", "cmd-shift-q", "cmd-space", "cmd-alt-d"].contains(&key.as_str()),
+                    "{key}"
+                );
                 let window = command.place == Place::Window;
                 let same = |c: &Command| (c.place == Place::Window) == window && c.place.meets(command.place);
                 let other = all.iter().find(|(c, s)| *s == stroke && same(c));

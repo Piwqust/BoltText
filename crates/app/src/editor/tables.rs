@@ -2,12 +2,12 @@
 
 use std::ops::Range;
 
-use gpui_kit::Context;
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Doc, LineKind, Row, cells},
 };
+use gpui_kit::Context;
 
 use super::Editor;
 

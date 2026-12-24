@@ -868,7 +868,10 @@ impl Workspace {
                     "Другая программа изменила этот файл. Ваши правки на месте.",
                 )
                 .into(),
-                answer: Some((t("Reload from disk", "Загрузить с диска"), Rc::new(|this, window, cx| this.reload(window, cx)))),
+                answer: Some((
+                    t("Reload from disk", "Загрузить с диска"),
+                    Rc::new(|this, window, cx| this.reload(window, cx)),
+                )),
             }
         } else {
             return self.reload_editor(editor, None, Some(version), window, cx);

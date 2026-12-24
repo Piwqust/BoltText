@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 
+use bolttext_core::syntax::Token;
 use gpui_kit::{
     App, BoxShadow, Global, Hsla, Rems, Rgba, WindowAppearance,
     base::{ReduceMotionPreference, set_reduce_motion_preference},
     component::{Theme, ThemeMode},
     point, px, rems, rgb,
 };
-use bolttext_core::syntax::Token;
 
 use crate::{
     settings::{Appearance, Settings},

@@ -7,8 +7,8 @@
 //!   keep the frame, and there are no buttons of ours.
 
 use gpui_kit::{
-    App, Decorations, Div, Edges, InteractiveElement as _, IntoElement, Pixels, Point, Size, Stateful, Styled as _, Window,
-    div, point, px, size,
+    App, Decorations, Div, Edges, InteractiveElement as _, IntoElement, Pixels, Point, Size, Stateful, Styled as _,
+    Window, div, point, px, size,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,8 +70,11 @@ pub fn buttons(side: Side, all: bool, _: Close, window: &Window, cx: &App) -> Di
         button(id, name, area == WindowControlArea::Close, cx).window_control_area(area)
     };
     row.when(all, |row| {
-        row.child(button("minimize", IconName::WindowMinimize, WindowControlArea::Min))
-            .child(button("maximize", middle, WindowControlArea::Max))
+        row.child(button("minimize", IconName::WindowMinimize, WindowControlArea::Min)).child(button(
+            "maximize",
+            middle,
+            WindowControlArea::Max,
+        ))
     })
     .child(button("close-window", IconName::WindowClose, WindowControlArea::Close))
 }
@@ -85,7 +88,8 @@ pub fn buttons(_: Side, _: bool, _: Close, _: &Window, _: &App) -> Div {
 #[cfg(target_os = "linux")]
 pub fn buttons(side: Side, all: bool, close: Close, window: &Window, cx: &App) -> Div {
     use gpui_kit::{
-        MouseButton, ParentElement as _, StatefulInteractiveElement as _, WindowButton, WindowButtonLayout, assets::IconName,
+        MouseButton, ParentElement as _, StatefulInteractiveElement as _, WindowButton, WindowButtonLayout,
+        assets::IconName,
     };
     let layout = cx.button_layout().unwrap_or_else(WindowButtonLayout::linux_default);
     let there = if window.is_fullscreen() {
@@ -159,7 +163,8 @@ pub fn drag(line: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<
         .on_mouse_up(MouseButton::Left, move |_, _, cx| up.update(cx, |pressed, _| *pressed = false))
         .on_mouse_down_out(move |_, _, cx| out.update(cx, |pressed, _| *pressed = false))
         .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-            if moved.update(cx, |pressed, _| std::mem::take(pressed)) && event.pressed_button == Some(MouseButton::Left) {
+            if moved.update(cx, |pressed, _| std::mem::take(pressed)) && event.pressed_button == Some(MouseButton::Left)
+            {
                 window.start_window_move();
             }
         })

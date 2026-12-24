@@ -1,6 +1,5 @@
 //! Copying as HTML, and pasting what other programs put on the clipboard as HTML.
 
-use gpui_kit::{App, ClipboardItem, Context};
 use bolttext_core::{
     buffer::Lines as _,
     encoding::is_no_letter,
@@ -8,6 +7,7 @@ use bolttext_core::{
     html::{self, Body, Purpose},
     markdown::LineKind,
 };
+use gpui_kit::{App, ClipboardItem, Context};
 
 use super::Editor;
 use crate::{i18n::t, settings::Settings};

@@ -20,13 +20,13 @@ mod words;
 
 use std::{ops::Range, path::PathBuf, time::Duration};
 
+use bolttext_core::buffer::Lines as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity,
     ExternalPaths, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, MouseMoveEvent, ParentElement as _,
     Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, actions,
     assets::IconName, component::tooltip::Tooltip, div, ease_out_quint, point, prelude::FluentBuilder as _, px, size,
 };
-use bolttext_core::buffer::Lines as _;
 
 use self::{carry::Carry, pick::Pick, size::Size};
 use super::{

@@ -88,11 +88,11 @@ impl Workspace {
                                 editor.update(cx, |editor, cx| editor.set_written(None, Some(next), cx));
                             })),
                         )
-                        .child(item("language", language, t("File type", "Тип файла")).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        .child(item("language", language, t("File type", "Тип файла")).on_click(cx.listener(
+                            |this, _, window, cx| {
                                 this.open_palette(Mode::Languages, window, cx);
-                            }),
-                        )),
+                            },
+                        ))),
                 )
             }
             Some(Page::Bytes(view)) => {

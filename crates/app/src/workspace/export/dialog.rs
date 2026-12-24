@@ -442,10 +442,8 @@ impl Dialog {
         let heard = |d: &mut Self, v: String, _: &mut Window, _: &mut Context<Self>| d.choices.contents_title = Some(v);
         let title = self.fields.text("contents", &title, hint, heard, window, cx);
         let first = self.flip("first", self.choices.contents_first_level, |c, on| c.contents_first_level = on, cx);
-        let about = t(
-            "The contents replace the [TOC] line in the text.",
-            "Оглавление встаёт на место строки [TOC] в тексте.",
-        );
+        let about =
+            t("The contents replace the [TOC] line in the text.", "Оглавление встаёт на место строки [TOC] в тексте.");
         let there = self.text.text.lines().any(|l| l.trim().eq_ignore_ascii_case("[toc]"));
         let missing = t("This text has no such line.", "В этом тексте такой строки нет.");
         let soft = look(cx).soft;

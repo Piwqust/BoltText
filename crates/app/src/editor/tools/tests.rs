@@ -588,8 +588,23 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
         settings::{self, Appearance},
     };
     use bolttext_core::markdown::LineKind;
-    const TEXTS: &[&str] =
-        &["x", "слово ", "|", "- ", "1. ", "# ", "**", "_", "(", "```", "é", "\u{1F469}\u{200D}\u{1F4BB}", "$x$", "<br>", "/"];
+    const TEXTS: &[&str] = &[
+        "x",
+        "слово ",
+        "|",
+        "- ",
+        "1. ",
+        "# ",
+        "**",
+        "_",
+        "(",
+        "```",
+        "é",
+        "\u{1F469}\u{200D}\u{1F4BB}",
+        "$x$",
+        "<br>",
+        "/",
+    ];
     const KEYS: &[&str] = &[
         "enter",
         "enter",
@@ -649,7 +664,10 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
             let bounds = desk.ask(|e, _, _| e.frame.bounds);
             let mut place = || {
                 let share = |n: usize| n as f32 / 1000.0;
-                point(bounds.left() + bounds.size.width * share(dice(1000)), bounds.top() + bounds.size.height * share(dice(1000)))
+                point(
+                    bounds.left() + bounds.size.width * share(dice(1000)),
+                    bounds.top() + bounds.size.height * share(dice(1000)),
+                )
             };
             let (one, other) = (place(), place());
             match dice(12) {

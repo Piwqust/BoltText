@@ -3,8 +3,8 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use gpui_kit::Global;
 use bolttext_spell::Speller;
+use gpui_kit::Global;
 
 use super::{layout::Rect, *};
 

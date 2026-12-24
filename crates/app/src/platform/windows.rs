@@ -24,14 +24,15 @@ use windows_sys::{
         Graphics::{
             Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
             Gdi::{
-                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-                DeleteDC, DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC,
-                SelectObject,
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection,
+                DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+                ReleaseDC, SelectObject,
             },
         },
         Storage::{
             FileSystem::{
-                CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, GetDriveTypeW, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
+                CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, GetDriveTypeW, OPEN_EXISTING, PIPE_ACCESS_INBOUND,
+                ReadFile, WriteFile,
             },
             Xps::PrintWindow,
         },
@@ -39,8 +40,8 @@ use windows_sys::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             Console::{ATTACH_PARENT_PROCESS, AttachConsole},
             Pipes::{
-                ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-                PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+                ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+                PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
             },
             Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW},
             SystemInformation::GetSystemTimePreciseAsFileTime,
@@ -52,15 +53,17 @@ use windows_sys::{
             HiDpi::GetDpiForWindow,
             Shell::{
                 ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-                FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHARD_PATHW, SHAddToRecentDocs, SHFILEOPSTRUCTW, SHFileOperationW,
+                FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHARD_PATHW, SHAddToRecentDocs, SHFILEOPSTRUCTW,
+                SHFileOperationW,
             },
             WindowsAndMessaging::{
                 AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
-                HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT,
-                HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
-                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_NCHITTEST,
-                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+                HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP,
+                HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE,
+                SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+                ShowWindow, WM_CLOSE, WM_NCHITTEST, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TRANSPARENT,
             },
         },
     },
@@ -221,8 +224,7 @@ pub fn recycle(hwnd: isize, paths: &[PathBuf]) -> bool {
         order.hwnd = hwnd as HWND;
         order.wFunc = FO_DELETE;
         order.pFrom = list.as_ptr();
-        order.fFlags =
-            (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT) as u16;
+        order.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT) as u16;
         SHFileOperationW(&mut order) == 0 && order.fAnyOperationsAborted == 0
     }
 }
@@ -306,7 +308,8 @@ pub fn short_date(russian: bool) -> String {
     let mut text = [0u16; 80];
     let place = if russian { w!("ru-RU") } else { ptr::null() };
     let (size, none) = (text.len() as i32, ptr::null());
-    let length = unsafe { GetDateFormatEx(place, DATE_SHORTDATE, none, ptr::null(), text.as_mut_ptr(), size, ptr::null()) };
+    let length =
+        unsafe { GetDateFormatEx(place, DATE_SHORTDATE, none, ptr::null(), text.as_mut_ptr(), size, ptr::null()) };
     String::from_utf16_lossy(&text[..(length.max(1) - 1) as usize])
 }
 

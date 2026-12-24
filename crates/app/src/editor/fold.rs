@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
-use gpui_kit::Context;
 use bolttext_core::{Change, buffer::Lines as _, markdown::Doc};
+use gpui_kit::Context;
 
 use super::{Editor, EditorEvent};
 

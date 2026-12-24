@@ -5,11 +5,11 @@
 
 use std::{ops::Range, rc::Rc, sync::Arc};
 
+use bolttext_core::{encoding::is_no_letter, markdown::Align, syntax::Span};
 use gpui_kit::{
     Font, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString, StrikethroughStyle, TextRun,
     UnderlineStyle, WindowTextSystem, assets::IconName, px,
 };
-use bolttext_core::{encoding::is_no_letter, markdown::Align, syntax::Span};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::math::{Formula, Maths};

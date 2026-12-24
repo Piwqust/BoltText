@@ -163,8 +163,11 @@ fn day(text: &str, format: &str) -> Option<f64> {
     if !dated && order.iter().all(|part| *part < 3) {
         order = vec![0, 1, 2];
     }
-    let numbers: Option<Vec<i64>> =
-        text.split(|letter: char| !letter.is_ascii_digit()).filter(|part| !part.is_empty()).map(|part| part.parse().ok()).collect();
+    let numbers: Option<Vec<i64>> = text
+        .split(|letter: char| !letter.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().ok())
+        .collect();
     let numbers = numbers?;
     let needed = match order.iter().filter(|part| **part < 3).count() {
         0 => order.len(),

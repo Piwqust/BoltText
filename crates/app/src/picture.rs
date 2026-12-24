@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui_kit::{
-    App, AppContext as _, Asset, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, ImgResourceLoader, InteractiveElement as _,
-    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
-    RenderImage, Resource, ScrollEvent, SharedString, Styled as _, Window, actions,
+    App, AppContext as _, Asset, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, ImgResourceLoader,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
+    Pixels, Point, Render, RenderImage, Resource, ScrollEvent, SharedString, Styled as _, Window, actions,
     assets::IconName,
     canvas,
     component::{
@@ -341,7 +341,12 @@ fn is_svg(path: &Path) -> bool {
 
 fn what_is_wrong(path: &Path) -> SharedString {
     let gone = !path.exists();
-    if gone { t("This image no longer exists", "Такой картинки больше нет") } else { t("This image can’t be read", "Эту картинку не получается прочитать") }.into()
+    if gone {
+        t("This image no longer exists", "Такой картинки больше нет")
+    } else {
+        t("This image can’t be read", "Эту картинку не получается прочитать")
+    }
+    .into()
 }
 
 /// An SVG file, and how sharp it is painted: each step is twice as sharp as the one before.
@@ -411,7 +416,8 @@ pub fn paint(tree: &usvg::Tree, sharp: f32, paper: Option<[u8; 3]>) -> Option<Ar
 
 /// How many sheets lie over each other at most.
 fn layers(group: &usvg::Group) -> usize {
-    let inside = group.children().iter().map(|node| if let usvg::Node::Group(group) = node { layers(group) } else { 0 });
+    let inside =
+        group.children().iter().map(|node| if let usvg::Node::Group(group) = node { layers(group) } else { 0 });
     inside.max().unwrap_or(0) + usize::from(group.should_isolate())
 }
 
@@ -720,9 +726,7 @@ impl Render for PictureView {
                 .size_full(),
             )
             .children(picture.filter(|_| self.room.0 > 0.0))
-            .when_some(nothing, |all, why| {
-                all.flex().items_center().justify_center().text_color(look.soft).child(why)
-            })
+            .when_some(nothing, |all, why| all.flex().items_center().justify_center().text_color(look.soft).child(why))
             .child(bar)
     }
 }
@@ -772,9 +776,13 @@ mod tests {
     fn an_svg_loads_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let red = folder.path().join("red.svg");
-        std::fs::write(&red, r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0h9v9h-9z"/></svg>"#)
-            .unwrap();
-        let svg = |inside: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{inside}</svg>"#);
+        std::fs::write(
+            &red,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0h9v9h-9z"/></svg>"#,
+        )
+        .unwrap();
+        let svg =
+            |inside: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{inside}</svg>"#);
         let paints = |svg: &str| {
             let image = paint(&usvg::Tree::from_str(svg, svg_options()).unwrap(), 1.0, None).unwrap();
             image.as_bytes(0).unwrap().iter().any(|part| *part != 0)

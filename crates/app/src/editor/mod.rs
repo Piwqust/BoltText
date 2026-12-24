@@ -42,11 +42,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{
-    App, AppContext as _, Bounds, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
-    ImgResourceLoader, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
-};
 use bolttext_core::{
     Buffer, Change, Charset, LineEnding, Selection,
     buffer::{Doing, Lines as _},
@@ -55,6 +50,11 @@ use bolttext_core::{
     search::{MOST_FOUND, Query},
     stats::Stats,
     syntax::{self, Highlighter, Language, LineSpans},
+};
+use gpui_kit::{
+    App, AppContext as _, Bounds, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    ImgResourceLoader, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
 };
 use ropey::Rope;
 

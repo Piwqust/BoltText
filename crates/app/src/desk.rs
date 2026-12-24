@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
+use bolttext_core::file::{self, Opened};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions, component::TitleBar, point, px, size,
 };
-use bolttext_core::file::{self, Opened};
 
 use crate::{
     frame, i18n,
@@ -147,15 +147,7 @@ const MOST_RECENT: usize = 40;
 impl Desk {
     pub fn new(folder: PathBuf) -> Self {
         let Session { recent, windows } = Session::load(&folder);
-        Self {
-            folder,
-            recent,
-            windows: Vec::new(),
-            asleep: windows,
-            drafts: 0,
-            held: HashSet::new(),
-            quitting: false,
-        }
+        Self { folder, recent, windows: Vec::new(), asleep: windows, drafts: 0, held: HashSet::new(), quitting: false }
     }
 
     pub fn folder(&self) -> &Path {
@@ -623,8 +615,8 @@ pub fn quit(cx: &mut App) {
     let windows: Vec<_> =
         cx.global::<Desk>().windows.iter().map(|w| (w.window, w.workspace.clone(), w.hidden)).collect();
     for (window, workspace, _) in windows.into_iter().filter(|w| !w.2) {
-        let may_go = window
-            .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.may_go(window, cx)));
+        let may_go =
+            window.update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.may_go(window, cx)));
         if matches!(may_go, Ok(false)) {
             // Something could not be written down. The person is asked about it there.
             return;

@@ -84,7 +84,8 @@ fn mac_key(key: &str) -> String {
     let ours = crate::commands::same_on_mac(&key.to_lowercase().replace('+', "-"));
     let mut signs = String::new();
     let (mut rest, mut held) = (ours.as_str(), Vec::new());
-    while let Some((modifier, after)) = rest.split_once('-').filter(|(m, _)| matches!(*m, "ctrl" | "alt" | "shift" | "cmd"))
+    while let Some((modifier, after)) =
+        rest.split_once('-').filter(|(m, _)| matches!(*m, "ctrl" | "alt" | "shift" | "cmd"))
     {
         held.push(modifier);
         rest = after;
@@ -125,10 +126,9 @@ mod tests {
     #[test]
     fn the_guide_of_a_mac_names_its_keys() {
         assert_eq!(for_mac("Press `Ctrl+Shift+P` or `F1`, `Ctrl+Tab`, `Ctrl`."), "Press `⇧⌘P` or `F1`, `⌃Tab`, `⌘`.");
-        for text in [
-            include_str!("../../assets/guide/bolttext.en.md"),
-            include_str!("../../assets/guide/bolttext.ru.md"),
-        ] {
+        for text in
+            [include_str!("../../assets/guide/bolttext.en.md"), include_str!("../../assets/guide/bolttext.ru.md")]
+        {
             let ours = for_mac(text);
             for word in ["Ctrl", "Explorer", "Проводник", "F10", "recycle"] {
                 assert!(!ours.contains(word), "{word}");

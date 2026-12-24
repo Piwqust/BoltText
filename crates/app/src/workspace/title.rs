@@ -100,20 +100,17 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)));
         // On a Mac the menu stands at the top of the screen, and here are the buttons of the window.
         let lead = frame::lead(TITLE * cx.global::<Settings>().interface_zoom, window);
-        bar("title")
-            .child(frame::drag(bar("drag"), window, cx))
-            .child(self.path_in_title(window, cx))
-            .child(
-                bar("title-tools")
-                    .flex()
-                    .items_center()
-                    .child(frame::buttons(Side::Left, true, desk::close, window, cx))
-                    .children(frame::strip(lead))
-                    .when(!cfg!(target_os = "macos"), |line| line.child(menu))
-                    .children(self.counter(cx))
-                    .child(div().flex_1())
-                    .child(frame::buttons(Side::Right, true, desk::close, window, cx)),
-            )
+        bar("title").child(frame::drag(bar("drag"), window, cx)).child(self.path_in_title(window, cx)).child(
+            bar("title-tools")
+                .flex()
+                .items_center()
+                .child(frame::buttons(Side::Left, true, desk::close, window, cx))
+                .children(frame::strip(lead))
+                .when(!cfg!(target_os = "macos"), |line| line.child(menu))
+                .children(self.counter(cx))
+                .child(div().flex_1())
+                .child(frame::buttons(Side::Right, true, desk::close, window, cx)),
+        )
     }
 
     /// The folders the file is in and its name, in the middle of the window.

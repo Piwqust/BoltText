@@ -803,7 +803,6 @@ fn front_matter(form: MetaForm, text: &str, body: &Body) -> String {
     if body.purpose == Purpose::Page { made.replacen("<pre>", "<pre class=\"front\">", 1) } else { made }
 }
 
-
 /// `:smile:` as what it stands for.
 fn with_emoji(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

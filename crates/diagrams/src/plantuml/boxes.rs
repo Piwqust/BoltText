@@ -140,7 +140,11 @@ fn read(page: &Page, style: &Style) -> Result<FlowchartDiagram, Mistake> {
             }
         } else if let Some(link) = link(text) {
             if link.from.is_empty() || link.to.is_empty() {
-                return Err(Mistake::at(line.at, "a line needs something at both ends", "у линии должно быть два конца"));
+                return Err(Mistake::at(
+                    line.at,
+                    "a line needs something at both ends",
+                    "у линии должно быть два конца",
+                ));
             }
             let (mut from, mut to) = (reader.thing(link.from), reader.thing(link.to));
             let end = |signs: &str| match signs {

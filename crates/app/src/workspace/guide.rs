@@ -1,7 +1,7 @@
 //! Our own words about BoltText: two pages of help, opened as texts to read, and the card with the version.
 
-use gpui_kit::{FontWeight, component::Sizable as _};
 use bolttext_core::file::OpenedText;
+use gpui_kit::{FontWeight, component::Sizable as _};
 
 use super::*;
 
@@ -16,10 +16,7 @@ impl Workspace {
         let (title, text) = match guide {
             Guide::BoltText => (
                 t("How to use BoltText", "Как пользоваться BoltText"),
-                t(
-                    include_str!("../../assets/guide/bolttext.en.md"),
-                    include_str!("../../assets/guide/bolttext.ru.md"),
-                ),
+                t(include_str!("../../assets/guide/bolttext.en.md"), include_str!("../../assets/guide/bolttext.ru.md")),
             ),
             Guide::Markdown => (
                 t("Markdown cheat sheet", "Шпаргалка по Markdown"),

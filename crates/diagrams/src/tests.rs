@@ -317,7 +317,8 @@ fn nothing_reaches_out_of_a_drawing() {
     let own = "\"/><script>boo()</script><image href='file:///c:/x.png'/><rect x=\"";
     for source in [
         format!("C4Context\nPerson(a, \"A\")\nUpdateElementStyle(a, $bgColor={own}, $fontColor=\"url(http://x/y)\")"),
-        "C4Context\nPerson(a, \"A\")\nUpdateElementStyle(a, $bgColor=\"url(http://x/y)\", $borderColor=\"url(//x/y)\")".into(),
+        "C4Context\nPerson(a, \"A\")\nUpdateElementStyle(a, $bgColor=\"url(http://x/y)\", $borderColor=\"url(//x/y)\")"
+            .into(),
         format!("gantt\ntodayMarker stroke:url(http://x);{own}\nsection a\nb: 3d"),
         format!("flowchart LR\nA[<span style='color:url(http://x)'>a</span>] --> B[{own}]\nstyle A fill:{own}"),
         format!("sankey-beta\na,b,1\n%%{{init: {{'sankey': {{'linkColor': '{own}'}}}}}}%%"),
@@ -361,7 +362,8 @@ fn many_small_things_take_neither_room_nor_time() {
         field("b", "quantitative"),
         field("a", "nominal")
     );
-    let numbers = format!("{{\"data\":{{\"values\":[{}1]}},\"mark\":\"bar\",\"encoding\":{{}}}}", "1,".repeat(1_500_000));
+    let numbers =
+        format!("{{\"data\":{{\"values\":[{}1]}},\"mark\":\"bar\",\"encoding\":{{}}}}", "1,".repeat(1_500_000));
     for (kind, source) in [
         (Kind::PlantUml, format!("{people}{}", "...\n".repeat(10_000))),
         (Kind::Sequence, "A->B: x\n".repeat(200_000)),

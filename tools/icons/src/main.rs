@@ -59,7 +59,14 @@ fn for_mac(side: u32) -> Pixmap {
     let sheet = (side as f32 * 0.805).round() as u32;
     let edge = ((side - sheet) / 2) as i32;
     let mut out = Pixmap::new(side, side).expect("an icon has a size");
-    out.draw_pixmap(edge, edge, icon::render(sheet, false).as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    out.draw_pixmap(
+        edge,
+        edge,
+        icon::render(sheet, false).as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
     out
 }
 

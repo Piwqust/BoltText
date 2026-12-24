@@ -202,14 +202,20 @@ pub static ROWS: &[Row] = &[
         Page::General,
         START,
         ("Keep running after closing", "Не выгружать после закрытия"),
-        ("BoltText stays in memory so the next file opens instantly.", "BoltText остаётся в памяти, и следующий файл открывается сразу."),
+        (
+            "BoltText stays in memory so the next file opens instantly.",
+            "BoltText остаётся в памяти, и следующий файл открывается сразу.",
+        ),
         switch!(stay_ready),
     ),
     row(
         Page::General,
         START,
         ("Start with Windows", "Запускать вместе с Windows"),
-        ("So even the first file opens instantly. No window appears.", "Тогда и первый файл за день откроется сразу. Окно не появляется."),
+        (
+            "So even the first file opens instantly. No window appears.",
+            "Тогда и первый файл за день откроется сразу. Окно не появляется.",
+        ),
         Control::SignIn,
     )
     .only(|s| s.stay_ready),
@@ -240,7 +246,10 @@ pub static ROWS: &[Row] = &[
         Page::General,
         OPENING,
         ("Preview tab", "Одна вкладка для просмотра"),
-        ("A file clicked in the side panel replaces the previous one until you edit it.", "Файл из боковой панели встаёт на место предыдущего, пока вы его не правили."),
+        (
+            "A file clicked in the side panel replaces the previous one until you edit it.",
+            "Файл из боковой панели встаёт на место предыдущего, пока вы его не правили.",
+        ),
         switch!(preview_tabs),
     ),
     row(Page::General, PANEL, ("Show the side panel", "Показывать боковую панель"), NONE, switch!(sidebar)),
@@ -275,7 +284,10 @@ pub static ROWS: &[Row] = &[
         Page::General,
         PANEL,
         ("Hide these files", "Не показывать"),
-        ("Names and patterns as in .gitignore, separated by commas.", "Имена и шаблоны, как в .gitignore, через запятую."),
+        (
+            "Names and patterns as in .gitignore, separated by commas.",
+            "Имена и шаблоны, как в .gitignore, через запятую.",
+        ),
         Control::List(("node_modules, *.tmp", "node_modules, *.tmp"), |s| &s.excluded, |s, v| s.excluded = v),
     ),
     row(Page::General, CONTENTS, ("Show beside the text", "Показывать рядом с текстом"), NONE, switch!(toc)),
@@ -332,7 +344,10 @@ pub static ROWS: &[Row] = &[
         Page::Look,
         WINDOW,
         ("Icons on the left", "Панель значков"),
-        ("Files, search, contents, theme, settings. Always visible next to an open panel.", "Файлы, поиск, оглавление, тема, настройки. Рядом с открытой панелью видны всегда."),
+        (
+            "Files, search, contents, theme, settings. Always visible next to an open panel.",
+            "Файлы, поиск, оглавление, тема, настройки. Рядом с открытой панелью видны всегда.",
+        ),
         one_of!(Choice rail [
             ("Appear at the edge", "Всплывают у края") => Rail::Edge,
             ("Always shown", "Видны всегда") => Rail::Always,
@@ -374,7 +389,10 @@ pub static ROWS: &[Row] = &[
         Page::Writing,
         VIEW,
         ("Hide Markdown syntax", "Скрывать разметку Markdown"),
-        ("Marks appear only where the cursor is. When off, you see the plain source.", "Знаки видны только рядом с курсором. Если выключить, показывается исходный текст."),
+        (
+            "Marks appear only where the cursor is. When off, you see the plain source.",
+            "Знаки видны только рядом с курсором. Если выключить, показывается исходный текст.",
+        ),
         switch!(live),
     ),
     row(
@@ -436,7 +454,10 @@ pub static ROWS: &[Row] = &[
         Page::Writing,
         SPELLING,
         ("Check spelling", "Проверять правописание"),
-        ("Uses the system’s dictionaries. The text stays on this computer.", "По словарям системы. Текст не покидает компьютер."),
+        (
+            "Uses the system’s dictionaries. The text stays on this computer.",
+            "По словарям системы. Текст не покидает компьютер.",
+        ),
         switch!(spelling),
     ),
     row(
@@ -467,7 +488,10 @@ pub static ROWS: &[Row] = &[
         Page::Files,
         SAVING,
         ("End of file", "Конец файла"),
-        ("What to do with empty lines at the end when saving.", "Что делать с пустыми строками в конце при сохранении."),
+        (
+            "What to do with empty lines at the end when saving.",
+            "Что делать с пустыми строками в конце при сохранении.",
+        ),
         one_of!(Choice last_line [
             ("Leave as is", "Оставить как есть") => LastLine::Keep,
             ("One line break", "Один перенос строки") => LastLine::One,
@@ -490,7 +514,10 @@ pub static ROWS: &[Row] = &[
         Page::Files,
         CHARSET,
         ("Recognize the encoding", "Определять кодировку"),
-        ("Guesses the encoding of old files that don’t declare it. When off, they are read as UTF-8.", "Угадывает кодировку старых файлов, где она не указана. Если выключить, они читаются как UTF-8."),
+        (
+            "Guesses the encoding of old files that don’t declare it. When off, they are read as UTF-8.",
+            "Угадывает кодировку старых файлов, где она не указана. Если выключить, они читаются как UTF-8.",
+        ),
         switch!(guess_charset),
     ),
     row(Page::Files, SEARCH, ("Search hidden files", "Искать в скрытых файлах"), NONE, switch!(search_hidden)),
@@ -599,7 +626,10 @@ pub static ROWS: &[Row] = &[
         Page::Pictures,
         PICTURES,
         ("Folder for images", "Папка для картинок"),
-        ("Images from the clipboard always go there. ${filename} is the name of the document.", "Картинки из буфера обмена всегда попадают туда. ${filename} — имя документа."),
+        (
+            "Images from the clipboard always go there. ${filename} is the name of the document.",
+            "Картинки из буфера обмена всегда попадают туда. ${filename} — имя документа.",
+        ),
         Control::Path {
             folder: true,
             hint: ("assets", "assets"),
@@ -618,7 +648,10 @@ pub static ROWS: &[Row] = &[
         Page::Pictures,
         PICTURES,
         ("Program", "Программа"),
-        ("It gets the path of the image and returns its address.", "Она получает путь к картинке и возвращает её адрес."),
+        (
+            "It gets the path of the image and returns its address.",
+            "Она получает путь к картинке и возвращает её адрес.",
+        ),
         Control::Path {
             folder: false,
             hint: ("Not chosen", "Не выбрана"),
@@ -631,7 +664,10 @@ pub static ROWS: &[Row] = &[
         Page::Pictures,
         EXPORT,
         ("Pandoc", "Pandoc"),
-        ("Writes and reads Word, EPUB, LaTeX and others. Leave empty to detect it.", "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, BoltText найдёт его сам."),
+        (
+            "Writes and reads Word, EPUB, LaTeX and others. Leave empty to detect it.",
+            "Пишет и читает Word, EPUB, LaTeX и другие форматы. Если пусто, BoltText найдёт его сам.",
+        ),
         Control::Path {
             folder: false,
             hint: ("Detected automatically", "Определяется сам"),

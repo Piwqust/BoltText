@@ -24,16 +24,76 @@ pub fn sure(colour: Rgb) -> String {
 /// What a drawing consists of. A drawing may stand in an exported page, so nothing else gets through, whatever the text
 /// of a diagram has talked the crate into: no script, no address.
 const TAGS: [&str; 16] = [
-    "circle", "clipPath", "defs", "ellipse", "g", "line", "linearGradient", "marker", "path", "polygon", "polyline",
-    "radialGradient", "rect", "stop", "text", "tspan",
+    "circle",
+    "clipPath",
+    "defs",
+    "ellipse",
+    "g",
+    "line",
+    "linearGradient",
+    "marker",
+    "path",
+    "polygon",
+    "polyline",
+    "radialGradient",
+    "rect",
+    "stop",
+    "text",
+    "tspan",
 ];
 const PARTS: [&str; 52] = [
-    "clip-path", "cx", "cy", "d", "dominant-baseline", "dx", "dy", "fill", "fill-opacity", "fill-rule", "font-family",
-    "font-size", "font-style", "font-weight", "gradientUnits", "height", "id", "marker-end", "marker-start",
-    "markerHeight", "markerUnits", "markerWidth", "offset", "opacity", "orient", "paint-order", "points", "r", "refX",
-    "refY", "rx", "ry", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-linecap",
-    "stroke-linejoin", "stroke-opacity", "stroke-width", "text-anchor", "text-decoration", "transform", "viewBox",
-    "width", "x", "x1", "x2", "xml:space", "y", "y1", "y2",
+    "clip-path",
+    "cx",
+    "cy",
+    "d",
+    "dominant-baseline",
+    "dx",
+    "dy",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "gradientUnits",
+    "height",
+    "id",
+    "marker-end",
+    "marker-start",
+    "markerHeight",
+    "markerUnits",
+    "markerWidth",
+    "offset",
+    "opacity",
+    "orient",
+    "paint-order",
+    "points",
+    "r",
+    "refX",
+    "refY",
+    "rx",
+    "ry",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "transform",
+    "viewBox",
+    "width",
+    "x",
+    "x1",
+    "x2",
+    "xml:space",
+    "y",
+    "y1",
+    "y2",
 ];
 
 /// Only something else in the same drawing may be pointed to.
@@ -386,8 +446,14 @@ mod tests {
     fn only_what_is_drawn_gets_through() {
         let tools = Tools::new(&light());
         let clean = |svg: &str| recolour(svg, &Care::default(), &tools);
-        assert_eq!(clean("<script>boo()</script><g onload=\"boo()\"><path d=\"M0 0\"/></g>"), "<g><path d=\"M0 0\"/></g>");
-        assert_eq!(clean("<image href=\"file:///c:/x.png\"/><rect x=\"1\" fill=\"url(http://x)\"/>"), "<rect x=\"1\"/>");
+        assert_eq!(
+            clean("<script>boo()</script><g onload=\"boo()\"><path d=\"M0 0\"/></g>"),
+            "<g><path d=\"M0 0\"/></g>"
+        );
+        assert_eq!(
+            clean("<image href=\"file:///c:/x.png\"/><rect x=\"1\" fill=\"url(http://x)\"/>"),
+            "<rect x=\"1\"/>"
+        );
         assert_eq!(clean("<rect fill=\"url(#grad)\"/>"), "<rect fill=\"url(#grad)\"/>");
     }
 

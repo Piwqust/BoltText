@@ -1147,7 +1147,11 @@ async fn settings_written_by_hand_are_in_force_when_they_are_saved(cx: &mut Test
 async fn an_encoding_is_guessed_only_if_that_is_wanted(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("старый.txt");
-    std::fs::write(&file, b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0! \xDD\xF2\xEE \xF1\xF2\xE0\xF0\xFB\xE9 \xF4\xE0\xE9\xEB.").unwrap();
+    std::fs::write(
+        &file,
+        b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0! \xDD\xF2\xEE \xF1\xF2\xE0\xF0\xFB\xE9 \xF4\xE0\xE9\xEB.",
+    )
+    .unwrap();
     let mut desk = open(&dir.path().join("data"), &[], cx).await;
     desk.cx.update(|cx| crate::settings::change(cx, |s| s.guess_charset = false));
     desk.bring(&[&file]);

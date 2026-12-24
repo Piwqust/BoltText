@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, Global, Task};
 use bolttext_core::file::Stamp;
+use gpui_kit::{App, Global, Task};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::theme;

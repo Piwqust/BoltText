@@ -387,9 +387,7 @@ impl Facts {
                 let more = PopupMenuItem::submenu(t(english, russian), self.menu(inside, window, cx));
                 menu.item(more.disabled(self.is_idle(inside)))
             }
-            Entry::Recent if self.recent.is_empty() => {
-                menu.item(plain_row(t("Nothing yet", "Пока ничего"), true))
-            }
+            Entry::Recent if self.recent.is_empty() => menu.item(plain_row(t("Nothing yet", "Пока ничего"), true)),
             Entry::Recent => self.recent.iter().fold(menu, |menu, path| {
                 let (view, open) = (self.view.clone(), path.clone());
                 let title = format!("{}  —  {}", name_of(path), place_of(path));
@@ -618,7 +616,8 @@ impl Workspace {
     /// The same as it is when that tab stands in front.
     pub(super) fn now_in(&self, at: usize, cx: &App) -> Now {
         let tab = self.tabs.get(at);
-        let editor = tab.and_then(|tab| if let Page::Text(text) = &tab.page { Some(Now::of(text.read(cx))) } else { None });
+        let editor =
+            tab.and_then(|tab| if let Page::Text(text) = &tab.page { Some(Now::of(text.read(cx))) } else { None });
         Now {
             file: tab.is_some_and(|tab| tab.path(cx).is_some()),
             tabs: self.tabs.len(),

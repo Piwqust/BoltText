@@ -288,8 +288,7 @@ impl Sidebar {
             ));
         let empty = finding.query.read(cx).value().trim().is_empty();
         let files = i18n::count(finding.files.len(), ["file", "files"], ["файле", "файлах", "файлах"]);
-        let places =
-            i18n::count(finding.places, ["match", "matches"], ["совпадение", "совпадения", "совпадений"]);
+        let places = i18n::count(finding.places, ["match", "matches"], ["совпадение", "совпадения", "совпадений"]);
         let told: String = match (finding.searching.is_some(), finding.places) {
             _ if self.shown().is_empty() => {
                 t("Open a folder to search its files.", "Откройте папку, чтобы искать в её файлах.").into()

@@ -3,6 +3,7 @@
 
 use std::{cell::Cell, ops::RangeInclusive, path::PathBuf, rc::Rc};
 
+use bolttext_core::file::Bytes;
 use gpui_kit::{
     Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, HighlightStyle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
@@ -12,7 +13,6 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use bolttext_core::file::Bytes;
 
 use crate::{
     i18n::t,
@@ -95,7 +95,11 @@ fn number_at(n: usize, row: usize) -> usize {
 }
 
 /// The numbers of a row, its letters, and where the chosen ones are in both.
-fn written(bytes: &[u8], row: usize, chosen: Option<RangeInclusive<usize>>) -> [(String, Option<std::ops::Range<usize>>); 2] {
+fn written(
+    bytes: &[u8],
+    row: usize,
+    chosen: Option<RangeInclusive<usize>>,
+) -> [(String, Option<std::ops::Range<usize>>); 2] {
     let (mut numbers, mut letters) = (String::with_capacity(row * 3 + 1), String::with_capacity(row * 2));
     let mut ends = Vec::with_capacity(row + 1);
     for (n, byte) in bytes.iter().enumerate() {
@@ -325,9 +329,7 @@ impl Render for HexView {
                 .h(px(height))
                 .line_height(px(height))
                 .child(
-                    cell(columns.place)
-                        .text_color(look.faint)
-                        .child(SharedString::from(format!("{place:0digits$x}"))),
+                    cell(columns.place).text_color(look.faint).child(SharedString::from(format!("{place:0digits$x}"))),
                 )
                 .child(cell(columns.numbers).child(numbers))
                 .child(cell(columns.letters).text_color(look.soft).child(letters))

@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 
+use bolttext_core::kinds::FileKind;
 use gpui_kit::{
     AssetSource, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
     assets::{Assets as Common, IconName, icon_assets},
     component::tooltip::Tooltip,
     div, svg,
 };
-use bolttext_core::kinds::FileKind;
 
 use crate::theme::u;
 

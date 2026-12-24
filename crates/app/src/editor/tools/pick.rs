@@ -1,6 +1,5 @@
 //! Lists that open under what is being typed: blocks after `/`, emoji after `:`, languages after ```.
 
-use gpui_kit::ScrollHandle;
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
@@ -9,6 +8,7 @@ use bolttext_core::{
     search::fuzzy,
     syntax::Language,
 };
+use gpui_kit::ScrollHandle;
 
 use super::{
     float::{Along, Float, Side, beside},

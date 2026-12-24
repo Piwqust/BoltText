@@ -4,12 +4,12 @@
 
 use std::{cell::RefCell, ops::Range};
 
-use gpui_kit::Context;
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{self, Alert, BlockKind, Doc, Inline, InlineKind, LineKind, ListKind, Row},
 };
+use gpui_kit::Context;
 
 use super::{
     Editor,
@@ -614,8 +614,7 @@ impl Editor {
         let LineKind::Table { table, .. } = doc.line(lines.start).kind else { return None };
         let whole = doc.tables.get(table as usize)?.lines.clone();
         let selected = self.selection.range();
-        let in_one =
-            self.cells_of(doc, lines.start).iter().any(|c| c.start <= selected.start && selected.end <= c.end);
+        let in_one = self.cells_of(doc, lines.start).iter().any(|c| c.start <= selected.start && selected.end <= c.end);
         (!selected.is_empty() && !in_one && lines.end <= whole.end).then_some(whole)
     }
 

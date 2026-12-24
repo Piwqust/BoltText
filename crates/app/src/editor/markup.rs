@@ -3,12 +3,12 @@
 
 use std::ops::Range;
 
-use gpui_kit::Context;
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Block, BlockKind, Doc, InlineKind, LineKind, List, ListKind, Part, Row, cells, offset},
 };
+use gpui_kit::Context;
 
 use super::{Bring, Editor, blocks::Edits};
 use crate::settings::Settings;
@@ -436,7 +436,8 @@ impl Editor {
     pub(super) fn enter_cell(&mut self) {
         let at = self.selection.head;
         let line = self.caret_line();
-        if !self.selection.is_empty() || !matches!(self.doc.as_ref().map(|d| d.line(line).kind), Some(LineKind::Table { .. }))
+        if !self.selection.is_empty()
+            || !matches!(self.doc.as_ref().map(|d| d.line(line).kind), Some(LineKind::Table { .. }))
         {
             return;
         }

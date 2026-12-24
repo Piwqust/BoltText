@@ -2,14 +2,14 @@
 
 use std::ops::Range;
 
-use gpui_kit::{
-    Bounds, ClipboardItem, Context, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, UTF16Selection, Window, point, px, size,
-};
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::InlineKind,
+};
+use gpui_kit::{
+    Bounds, ClipboardItem, Context, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, UTF16Selection, Window, point, px, size,
 };
 
 use super::{Bring, Drag, Editor, EditorEvent, layout::Mark};

@@ -7,13 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, Corners, PathBuilder, Pixels, Point, TransformationMatrix, Window,
-    assets::IconName, fill, point, px, size,
-};
 use bolttext_core::{
     buffer::Lines as _,
     markdown::{Align, InlineKind, LineKind},
+};
+use gpui_kit::{
+    App, Bounds, ClipboardItem, Context, Corners, PathBuilder, Pixels, Point, TransformationMatrix, Window,
+    assets::IconName, fill, point, px, size,
 };
 
 use super::{
@@ -220,7 +220,9 @@ impl Editor {
     /// Whether a click with Ctrl, or any click while one reads, opens something here.
     pub(super) fn is_drawing_at(&self, position: Point<Pixels>) -> bool {
         self.sketch_at(position).is_some()
-            || self.picture_at(position).is_some_and(|p| self.picture_file(&p.address).is_some_and(|path| path.is_file()))
+            || self
+                .picture_at(position)
+                .is_some_and(|p| self.picture_file(&p.address).is_some_and(|path| path.is_file()))
     }
 
     /// The picture whose source holds this place, if it is on the screen.

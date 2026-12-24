@@ -50,8 +50,9 @@ fn words(exec: &str) -> Vec<String> {
         words.push(word);
     }
     let words = words.into_iter().filter(|w| !matches!(w.as_str(), "%i" | "%c" | "%k"));
-    let mut words: Vec<String> =
-        words.map(|w| if matches!(w.as_str(), "%U" | "%f" | "%F") { "%u".into() } else { w.replace("%%", "%") }).collect();
+    let mut words: Vec<String> = words
+        .map(|w| if matches!(w.as_str(), "%U" | "%f" | "%F") { "%u".into() } else { w.replace("%%", "%") })
+        .collect();
     if !words.iter().any(|word| word.contains("%u")) {
         words.push("%u".into());
     }

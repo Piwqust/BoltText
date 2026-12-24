@@ -71,12 +71,8 @@ impl Checker {
         autoreleasepool(|_| {
             let (word, language) = (NSString::from_str(word), NSString::from_str(&self.language));
             let whole = NSRange { location: 0, length: word.length() };
-            let found = NSSpellChecker::sharedSpellChecker().guessesForWordRange_inString_language_inSpellDocumentWithTag(
-                whole,
-                &word,
-                Some(&language),
-                self.tag,
-            );
+            let found = NSSpellChecker::sharedSpellChecker()
+                .guessesForWordRange_inString_language_inSpellDocumentWithTag(whole, &word, Some(&language), self.tag);
             found.map(|all| all.iter().map(|word| word.to_string()).collect()).unwrap_or_default()
         })
     }

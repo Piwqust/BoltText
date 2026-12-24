@@ -132,7 +132,11 @@ mod tests {
 
     #[test]
     fn a_path_goes_through_as_one_line() {
-        let place = if cfg!(windows) { r"C:\тексты\письмо маме.txt" } else { "/тексты/письмо маме.txt" };
+        let place = if cfg!(windows) {
+            r"C:\тексты\письмо маме.txt"
+        } else {
+            "/тексты/письмо маме.txt"
+        };
         assert_eq!(word_of(Path::new(place)), place);
         #[cfg(unix)]
         {

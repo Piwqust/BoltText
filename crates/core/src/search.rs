@@ -404,7 +404,9 @@ mod tests {
         assert_eq!(find("x*", true).len(), 0, "nothing is not found");
         assert_eq!(Query { text: "one".into(), ..Query::default() }.find(&rope, 7, &GO).unwrap().len(), 7);
         let stopped = AtomicBool::new(true);
-        assert!(Query { text: "one".into(), ..Query::default() }.find(&rope, usize::MAX, &stopped).unwrap().len() < 100_000);
+        assert!(
+            Query { text: "one".into(), ..Query::default() }.find(&rope, usize::MAX, &stopped).unwrap().len() < 100_000
+        );
     }
 
     #[test]

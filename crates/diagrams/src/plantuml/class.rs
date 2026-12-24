@@ -81,7 +81,11 @@ fn read(page: &Page) -> Result<ClassDiagram, Mistake> {
             }
             let (mut from, mut to) = (link.from, link.to);
             if from.is_empty() || to.is_empty() {
-                return Err(Mistake::at(line.at, "a line needs a class at both ends", "на обоих концах линии нужен класс"));
+                return Err(Mistake::at(
+                    line.at,
+                    "a line needs a class at both ends",
+                    "на обоих концах линии нужен класс",
+                ));
             }
             // `(A, B) .. C`: a class of the relation between two others is tied to both.
             let pair = |end: &str| end.strip_prefix('(').and_then(|end| end.strip_suffix(')')).map(str::to_string);

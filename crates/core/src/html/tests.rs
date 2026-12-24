@@ -171,7 +171,8 @@ fn a_page_does_not_send_its_reader_away() {
         "<noscript><meta http-equiv=refresh content='0;url=https://e.org'></noscript>",
         "<svg><desc><meta http-equiv=refresh content='0;url=https://e.org'></desc></svg>",
     ] {
-        let text = format!("# A\n\n[a](#a) $\\sqrt{{x}}$\n\n{bad}\n\n<b title=\"b\">c</b><br>\n\n```rust\nlet a;\n```\n");
+        let text =
+            format!("# A\n\n[a](#a) $\\sqrt{{x}}$\n\n{bad}\n\n<b title=\"b\">c</b><br>\n\n```rust\nlet a;\n```\n");
         let html = of(&text);
         assert!(!html.contains("e.org") && !clean::leads_away(&html), "{bad}: {html}");
         for stays in ["<h1 id=\"a\">A</h1>", "href=\"#a\"", " viewBox=\"", "<b title=\"b\">c</b><br>", ">let</span>"] {
@@ -200,7 +201,14 @@ fn codes_in_addresses() {
 
 #[test]
 fn addresses_that_run_something() {
-    for bad in ["javascript:x", " JavaScript:x", "java\nscript:x", "\u{1}vbscript:x", "data:text/html,x", "DATA:image/svg+xml,x"] {
+    for bad in [
+        "javascript:x",
+        " JavaScript:x",
+        "java\nscript:x",
+        "\u{1}vbscript:x",
+        "data:text/html,x",
+        "DATA:image/svg+xml,x",
+    ] {
         assert!(is_script(bad), "{bad:?}");
     }
     for good in ["", "https://a.b/javascript:x", "javascript.md", "data:image/png;base64,x", "#javascript:"] {
@@ -218,7 +226,11 @@ fn a_formula_is_one_whatever_its_lines_begin_with() {
     assert_eq!(quote, format!("<blockquote>\n<p>{}\nf</p>\n</blockquote>\n", of("y\n\n+ z")));
     let list = source("- $$\n  u\n\n  - v\n  $$\n- $$w$$\n");
     assert!(list.contains(&of("u\n\n- v")) && list.contains(&of("w")), "{list}");
-    assert_eq!((list.matches("<li>").count(), list.matches("<p>").count()), (2, list.matches("</p>").count()), "{list}");
+    assert_eq!(
+        (list.matches("<li>").count(), list.matches("<p>").count()),
+        (2, list.matches("</p>").count()),
+        "{list}"
+    );
     // Two of them, one right after the other.
     assert_eq!(source("$$\na\n$$\n$$\nb\n$$"), format!("<p>{}\n{}</p>\n", of("a"), of("b")));
     // In code and in HTML nothing is a formula.

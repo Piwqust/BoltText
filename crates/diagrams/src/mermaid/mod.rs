@@ -33,11 +33,7 @@ use crate::{
 pub fn draw(source: &str, style: &Style) -> Result<Drawing, Mistake> {
     let source = &join_quotes(source);
     if let Some(line) = crossed(source) {
-        return Err(Mistake::at(
-            line,
-            "a bracket is closed before it is opened",
-            "скобка закрыта раньше, чем открыта",
-        ));
+        return Err(Mistake::at(line, "a bracket is closed before it is opened", "скобка закрыта раньше, чем открыта"));
     }
     bounds::source(source)?;
     let (diagram, meta) = parse_with_meta(source).map_err(|error| mistake(error, source))?;
@@ -224,8 +220,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
         (diagram, care.uml) = (Diagram::Flowchart(chart), Some(own));
     }
     care.notes = fit::fit(&mut diagram, &tools);
-    let svg =
-        render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|_| Mistake::failed())?;
+    let svg = render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|_| Mistake::failed())?;
     let titled = matches!(
         diagram,
         Diagram::State(_)

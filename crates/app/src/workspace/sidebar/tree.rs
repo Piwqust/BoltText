@@ -787,7 +787,14 @@ impl MenuOf {
         .detach();
         // The same as with the key, which stands beside it.
         let keyed = |label: &'static str, key: &str, idle: bool, action: Box<dyn gpui_kit::Action>| {
-            menu::row(label, commands::written(&commands::here(key)), menu::Mark::None, idle, action, self.focus.clone())
+            menu::row(
+                label,
+                commands::written(&commands::here(key)),
+                menu::Mark::None,
+                idle,
+                action,
+                self.focus.clone(),
+            )
         };
         let item = |label: &'static str, act: fn(&mut Sidebar, PathBuf, &mut Window, &mut Context<Sidebar>)| {
             let (view, path) = (view.clone(), self.path.clone());
@@ -799,9 +806,8 @@ impl MenuOf {
                 });
             })
         };
-        let reveal = item(t("Show in folder", "Показать в папке"), |_, path, _, cx| {
-            cx.reveal_path(&path)
-        });
+        let reveal =
+            item(t("Show in folder", "Показать в папке"), |_, path, _, cx| cx.reveal_path(&path));
         let copy_path = item(t("Copy path", "Скопировать путь"), |_, path, _, cx| {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.display().to_string()))
         });
@@ -873,7 +879,9 @@ mod tests {
     }
 
     fn front(desk: &mut Desk) -> String {
-        desk.with(|workspace, _, cx| workspace.active_path(cx).map(|path| name_of(&path).to_string()).unwrap_or_default())
+        desk.with(|workspace, _, cx| {
+            workspace.active_path(cx).map(|path| name_of(&path).to_string()).unwrap_or_default()
+        })
     }
 
     #[gpui_kit::test]

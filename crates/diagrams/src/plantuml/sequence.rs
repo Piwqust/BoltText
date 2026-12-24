@@ -131,11 +131,13 @@ fn read(page: &Page) -> Result<Chart, Mistake> {
                 Some(&(who, Some(by))) => (who, by),
                 _ => match reader.last {
                     Some((End::Of(from), End::Of(to))) => (to, from),
-                    _ => return Err(Mistake::at(
+                    _ => {
+                        return Err(Mistake::at(
                             line.at,
                             "return to whom? Nobody is active",
                             "кому вернуть? Никто не работает",
-                        )),
+                        ));
+                    }
                 },
             };
             reader.message(End::Of(from), End::Of(to), plain(rest), true, (Head::None, Head::Arrow), None);

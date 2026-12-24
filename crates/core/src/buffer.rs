@@ -515,7 +515,11 @@ mod tests {
                 let places: Vec<usize> = (0..=plain.len()).filter(|at| plain.is_char_boundary(*at)).collect();
                 let mut place = |around: usize| {
                     let near = places.partition_point(|at| *at < around);
-                    if next(3) == 0 { places[next(places.len())] } else { places[(near + next(4)).min(places.len() - 1)] }
+                    if next(3) == 0 {
+                        places[next(places.len())]
+                    } else {
+                        places[(near + next(4)).min(places.len() - 1)]
+                    }
                 };
                 let (a, b) = (place(caret.head), place(caret.head));
                 let range = a.min(b)..a.max(b);
