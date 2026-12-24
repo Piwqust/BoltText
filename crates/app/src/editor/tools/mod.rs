@@ -14,6 +14,8 @@ mod pick;
 mod picture;
 mod size;
 mod table;
+#[cfg(test)]
+mod tests;
 mod words;
 
 use std::{ops::Range, path::PathBuf, time::Duration};
@@ -92,6 +94,9 @@ pub(super) struct Tools {
     refused: Option<usize>,
     /// The text the tools know.
     version: u64,
+    /// Where everything was drawn last.
+    #[cfg(test)]
+    cards: Vec<Bounds<Pixels>>,
 }
 
 impl Tools {
@@ -396,6 +401,8 @@ impl Editor {
     /// Everything that floats now.
     pub(super) fn tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut all = Vec::new();
+        #[cfg(test)]
+        self.tools.cards.clear();
         self.take_keys_back(window, cx);
         self.pick_hint(&mut all, window, cx);
         if self.tools.is_quiet() || !self.has_tools() {

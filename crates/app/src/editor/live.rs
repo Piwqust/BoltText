@@ -424,7 +424,7 @@ impl Env<'_> {
     }
 
     /// What `<img>` says about a picture.
-    fn picture_info<'a>(&self, doc: &'a Doc, inline: &Inline) -> Option<&'a markdown::Picture> {
+    pub fn picture_info<'a>(&self, doc: &'a Doc, inline: &Inline) -> Option<&'a markdown::Picture> {
         match inline.kind {
             InlineKind::Picture(at) => doc.pictures.get(at as usize),
             _ => None,

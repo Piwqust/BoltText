@@ -59,8 +59,11 @@ pub struct Pick {
     scroll: ScrollHandle,
 }
 
-/// The blocks as they stand in the list: groups with their commands and other words for them.
-const BLOCKS: &[(&str, &str, &[(&str, &str)])] = &[
+/// The name of a group in both languages, its commands and other words for them.
+type Group = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+
+/// The blocks as they stand in the list.
+const BLOCKS: &[Group] = &[
     (
         "Basic",
         "Основное",
@@ -146,8 +149,11 @@ const USUAL: &[&str] = &[
     "powershell",
 ];
 
+/// The word of a language, its name, and the letters of the name that were typed.
+pub(super) type Found = (String, String, Vec<usize>);
+
 /// Languages that fit what was typed, with the letters that do. All of them if nothing was typed, the usual ones first.
-pub(super) fn languages(query: &str) -> Vec<(String, String, Vec<usize>)> {
+pub(super) fn languages(query: &str) -> Vec<Found> {
     let title = |language: Language| crate::ui::name_of_language(language).to_string();
     let drawn = DIAGRAMS.iter().map(|(word, ..)| (word.to_string(), word.to_string()));
     let math = std::iter::once(("math".to_string(), t("Formula", "Формула").to_string()));
@@ -157,7 +163,7 @@ pub(super) fn languages(query: &str) -> Vec<(String, String, Vec<usize>)> {
     if query.is_empty() {
         return all.map(|(word, title)| (word, title, Vec::new())).collect();
     }
-    let found: Vec<(i32, (String, String, Vec<usize>))> = all
+    let found: Vec<(i32, Found)> = all
         .enumerate()
         .filter_map(|(at, (word, title))| {
             let exact = if word == query || title.eq_ignore_ascii_case(query) { 300 } else { 0 };
@@ -334,7 +340,7 @@ impl Editor {
             for (word, name, english, russian) in DIAGRAMS {
                 let entry = Entry {
                     group: group.take(),
-                    icon: Some(name.clone()),
+                    icon: Some(*name),
                     sign: None,
                     title: t(english, russian).into(),
                     places: Vec::new(),
@@ -480,7 +486,7 @@ impl Editor {
                     let hover = look.hover;
                     r.hover(move |r| r.bg(hover))
                 })
-                .when_some(entry.icon.clone(), |r, name| {
+                .when_some(entry.icon, |r, name| {
                     r.child(icon(name, 15.0).text_color(if selected { look.accent } else { look.soft }))
                 })
                 .when_some(entry.sign, |r, sign| r.child(div().w(u(20.0)).flex_none().text_size(u(16.0)).child(sign)))

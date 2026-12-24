@@ -121,9 +121,9 @@ impl Editor {
         let Some((_, start)) = items.first() else { return false };
         // A list where every number is the same is meant to be so.
         let same = first.is_none() && items.len() > 1 && items.iter().all(|(_, m)| m.number == start.number);
-        let mut number = first.unwrap_or(start.number);
+        let numbers = first.unwrap_or(start.number)..;
         let mut edits = Edits::default();
-        for (at, (line, marker)) in items.iter().enumerate() {
+        for (number, (at, (line, marker))) in numbers.zip(items.iter().enumerate()) {
             if !same && marker.number != number {
                 let new = number.to_string();
                 let from = self.start_of(*line) + marker.column;
@@ -137,7 +137,6 @@ impl Editor {
                 // What stands in the item stays in it when its marker becomes wider.
                 self.shift_from(*line + 1..end, marker.column, by, &mut edits);
             }
-            number += 1;
         }
         let edits = edits.done();
         if !edits.is_empty() {

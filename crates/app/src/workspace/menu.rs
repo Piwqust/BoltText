@@ -253,11 +253,15 @@ pub(super) fn editor_menu(
     let menu = if reading {
         menu
     } else if markdown {
+        let state = Rc::new(shown.read(cx).format_state());
         let make = |list: &'static [&'static str]| {
-            let focus = focus.clone();
+            let (focus, state) = (focus.clone(), state.clone());
             move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                 list.iter().fold(menu.action_context(focus.clone()), |menu, id| match commands::by_id(id) {
-                    Some(command) => menu.menu(command.title(), command.action()),
+                    Some(command) => {
+                        let on = state.is_on(id) == Some(true);
+                        menu.menu_with_check(command.title(), on, command.action())
+                    }
                     None => menu.separator(),
                 })
             }
@@ -296,6 +300,8 @@ pub(super) fn editor_menu(
             .submenu(commands::group_title("format"), window, cx, format)
             .submenu(commands::group_title("paragraph"), window, cx, block)
             .separator();
+        let above = Box::new(crate::editor::keys::ParagraphBefore);
+        let menu = menu.menu(t("New paragraph above", "Новый абзац выше"), above);
         let menu = put(menu, "edit.create-paragraph", true);
         let menu = put(menu, "edit.duplicate", true);
         put(menu, "edit.delete-paragraph", true).separator()

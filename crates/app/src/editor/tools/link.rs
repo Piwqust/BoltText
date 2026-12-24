@@ -17,6 +17,8 @@ use crate::{
 const COMES: Duration = Duration::from_millis(350);
 const GOES: Duration = Duration::from_millis(400);
 
+const LONGEST: usize = 20_000;
+
 pub struct Hover {
     full: Range<usize>,
     inner: Range<usize>,
@@ -28,6 +30,13 @@ pub struct Hover {
     held: bool,
     shown: bool,
     waiting: Option<Task<()>>,
+}
+
+#[cfg(test)]
+impl Hover {
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
 }
 
 impl Editor {
@@ -61,7 +70,11 @@ impl Editor {
 
     /// The link whose letters are at a point; not one whose source is open at the caret.
     fn link_under(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<Range<usize>> {
-        self.line_at(at.y)?;
+        // A line as long as a book is not searched with every step of the mouse.
+        let line = self.line_at(at.y)?;
+        if self.rope().line_range(line).len() > LONGEST {
+            return None;
+        }
         let place = self.at_point(at, window, cx);
         let (full, inner, _) = self.link_at(place)?;
         let touched = self.touch.start <= full.end && full.start <= self.touch.end && self.focus.is_focused(window);

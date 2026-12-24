@@ -866,8 +866,8 @@ impl Editor {
             // The parts of a task are the tasks one step deeper.
             let depth = doc.line(parent.start).lists + 1;
             let state = |n: usize| set.iter().find(|s| s.0 == n).map_or(task(n).is_some_and(|t| t.1), |s| s.1);
-            let all = (parent.start + 1..parent.end).filter(|n| task(*n).is_some() && doc.line(*n).lists == depth);
-            let all_done = all.map(state).all(|done| done);
+            let mut all = (parent.start + 1..parent.end).filter(|n| task(*n).is_some() && doc.line(*n).lists == depth);
+            let all_done = all.all(state);
             set.push((parent.start, all_done));
             list = around;
         }

@@ -3,14 +3,14 @@
 use folio_core::{
     Selection,
     buffer::{Doing, Lines as _},
-    markdown::InlineKind,
+    markdown::{Doc, InlineKind, LineKind},
 };
 
 use super::{
     float::{Along, Float, Side, beside},
     *,
 };
-use crate::{editor::Bring, i18n::t};
+use crate::{editor::Bring, i18n::t, settings::Settings};
 
 /// So many letters of a note are shown.
 const MOST: usize = 100;
@@ -32,17 +32,23 @@ impl Editor {
         }
         let Some(doc) = self.doc.clone() else { return false };
         let line = self.rope().line_of(at);
-        let inlines = doc.inlines(line).iter();
-        let Some(mention) = inlines
-            .filter(|i| matches!(i.kind, InlineKind::Footnote(_)))
-            .find(|i| i.full.start <= at && at <= i.full.end && i.full.end <= self.rope().len())
-        else {
-            return false;
+        let mentions = doc.inlines(line).iter().filter(|i| i.full.end <= self.rope().len());
+        let mention = mentions
+            .filter_map(
+                |i| if let InlineKind::Footnote(number) = i.kind { Some((i.full.clone(), number)) } else { None },
+            )
+            .find(|(range, _)| range.start <= at && at <= range.end);
+        let (mention, number) = match mention {
+            Some((range, number)) => (range, Some(number)),
+            // Without a note it is plain text for the parser.
+            None => match self.lone_mention(&doc, line, at) {
+                Some(range) if cx.global::<Settings>().footnotes => (range, None),
+                _ => return false,
+            },
         };
-        let name = self.rope().text(mention.full.clone()).into_owned();
-        let InlineKind::Footnote(number) = mention.kind else { return false };
+        let name = self.rope().text(mention.clone()).into_owned();
         // The note itself, if there is one.
-        let line = doc.notes.get(number as usize).and_then(|note| note.line);
+        let line = number.and_then(|n| doc.notes.get(n as usize)).and_then(|note| note.line);
         let place = line.and_then(|line| doc.inlines(line).iter().find(|i| matches!(i.kind, InlineKind::Note(_))));
         let found = place.filter(|i| i.full.end <= self.rope().len()).map(|i| {
             let line = self.rope().line_range(self.rope().line_of(i.full.start));
@@ -54,8 +60,24 @@ impl Editor {
             }
             (start, short)
         });
-        self.open_tool(Open::Note(Note { at: mention.full.clone(), name, found }), cx);
+        self.open_tool(Open::Note(Note { at: mention, name, found }), cx);
         true
+    }
+
+    /// `[^name]` around a place in plain text.
+    fn lone_mention(&self, doc: &Doc, line: usize, at: usize) -> Option<Range<usize>> {
+        if !matches!(doc.line(line).kind, LineKind::Text | LineKind::Heading(_)) {
+            return None;
+        }
+        let (text, start) = (self.text_at(line), self.start_of(line));
+        let from =
+            text[..at - start].rfind("[^").or_else(|| text[at - start..].starts_with("[^").then_some(at - start))?;
+        let name = &text[from + 2..];
+        let to = from + 2 + name.find(']')?;
+        let good = !name.starts_with(']') && !text[from + 2..to].contains(['[', ' ', '^']) && to + 1 >= at - start;
+        let range = start + from..start + to + 1;
+        let taken = doc.inlines(line).iter().any(|i| i.full.start < range.end && range.start < i.full.end);
+        (good && !taken && !text[to + 1..].starts_with([':', '('])).then_some(range)
     }
 
     fn go_to_note(&mut self, cx: &mut Context<Self>) {

@@ -119,6 +119,8 @@ impl Element for Float {
         let origin = self.editor.update(cx, |editor, cx| place(editor, own, window, cx));
         if let Some(origin) = origin {
             self.shown = true;
+            #[cfg(test)]
+            self.editor.update(cx, |editor, _| editor.tools.cards.push(Bounds::new(origin, own)));
             self.child.prepaint_at(origin, window, cx);
         }
     }

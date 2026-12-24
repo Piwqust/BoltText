@@ -736,4 +736,3 @@ async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
 }
 
 mod markdown;
-mod tools;

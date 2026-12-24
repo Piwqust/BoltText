@@ -312,7 +312,9 @@ impl Editor {
         for n in self.lines().take(MOST) {
             let line = doc.line(n);
             let places = match line.kind {
-                LineKind::Text | LineKind::Heading(_) => vec![self.start_of(n) + line.body as usize..self.end_of(n)],
+                LineKind::Text | LineKind::Heading(_) => {
+                    Vec::from_iter(Some(self.start_of(n) + line.body as usize..self.end_of(n)))
+                }
                 LineKind::Table { row: Row::Head | Row::Body(_), .. } => self.cells_of(doc, n),
                 _ => continue,
             };
@@ -780,9 +782,8 @@ impl Editor {
     /// Whether an address may be laid under the selected text: not over code, links or pictures.
     pub(super) fn can_be_link(&self) -> bool {
         let range = self.selection.range();
-        let Some(doc) = self.doc.as_ref().filter(|doc| self.is_prose(doc)) else { return false };
-        let _ = doc;
-        !self.selection.is_empty()
+        self.doc.as_ref().is_some_and(|doc| self.is_prose(doc))
+            && !self.selection.is_empty()
             && !self.selected_text().contains('\n')
             && !self.dresses(self.rope().line_of(range.start)).iter().any(|d| {
                 let hard = matches!(d.what, What::Whole | What::Link | What::Is(Format::Code | Format::Math));

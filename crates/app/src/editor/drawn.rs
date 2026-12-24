@@ -231,7 +231,12 @@ impl Env<'_> {
             if number > 0 && y > 0.0 {
                 y += (self.ty.text_line() * 0.5).round();
             }
-            let along = Along::from(paragraph.align);
+            // A picture by itself says where it wants to stand.
+            let own = match inside {
+                [one] if one.range == paragraph.range => self.picture_info(s.doc, one).and_then(|p| p.align),
+                _ => None,
+            };
+            let along = Along::from(own.unwrap_or(paragraph.align));
             let block = self.block(flow, left, y, Rows { width: Some(width), height, hang: false, along });
             y += block.height();
             out.blocks.push(block);
