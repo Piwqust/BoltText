@@ -12,7 +12,7 @@ use std::ops::Range;
 
 pub use blocks::{Block, BlockKind, List, ListKind, offset};
 
-pub(crate) use own::front;
+pub(crate) use own::{formulas, front};
 pub(crate) use parse::{address_end, options as parse_options};
 pub use parse::{parse, parse_with};
 

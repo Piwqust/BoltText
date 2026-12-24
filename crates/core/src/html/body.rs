@@ -14,7 +14,7 @@ use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Pa
 
 use super::{Body, Marks, Purpose, anchor, clean::clean, code, escape, is_script, math::Math};
 use crate::{
-    markdown::{MetaForm, address_end, front, parse_options},
+    markdown::{MetaForm, address_end, formulas, front, parse_options},
     syntax::Language,
 };
 
@@ -114,13 +114,84 @@ fn options(body: &Body) -> Options {
 
 type Piece<'a> = (Event<'a>, Range<usize>);
 
+/// What the parser says. Formulas that take whole lines are kept from it, as in the editor: for it an empty line or a line
+/// that begins with a minus would be the end of one.
+fn parse<'a>(text: &'a str, body: &Body) -> Vec<Piece<'a>> {
+    let (formulas, covered) = if body.marks.math { formulas(text) } else { (Vec::new(), Cow::Borrowed(text)) };
+    match covered {
+        Cow::Borrowed(text) => Parser::new_ext(text, options(body)).into_offset_iter().collect(),
+        Cow::Owned(covered) => {
+            let events = Parser::new_ext(&covered, options(body)).into_offset_iter();
+            uncover(events.map(|(event, range)| (event.into_static(), range)), text, &formulas)
+        }
+    }
+}
+
+/// Puts the formulas back in the places where they were covered up.
+fn uncover<'a>(
+    events: impl Iterator<Item = Piece<'a>>,
+    text: &'a str,
+    formulas: &[(Range<usize>, String)],
+) -> Vec<Piece<'a>> {
+    let mut out: Vec<Piece<'a>> = Vec::new();
+    // The formula we are at, and whether it is written already.
+    let (mut now, mut written) = (0, false);
+    // Code and HTML have no formulas: there the text is as it was.
+    let mut plain = false;
+    // The end of a paragraph, which may be only an empty line in a formula.
+    let mut ended: Option<Piece<'a>> = None;
+    for (event, range) in events {
+        let is_tag = matches!(event, Event::Start(_) | Event::End(_));
+        while !is_tag && formulas.get(now).is_some_and(|(place, _)| place.end <= range.start) {
+            (now, written) = (now + 1, false);
+        }
+        let Some((place, tex)) = formulas.get(now) else {
+            out.extend(ended.take());
+            out.push((event, range));
+            continue;
+        };
+        match ended.take() {
+            Some(_) if matches!(event, Event::Start(Tag::Paragraph)) && range.start < place.end => continue,
+            end => out.extend(end),
+        }
+        let covered = range.start < place.end && range.end > place.start;
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => plain = true,
+            Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock) => plain = false,
+            Event::End(TagEnd::Paragraph) if written && range.end < place.end => {
+                ended = Some((event, range));
+                continue;
+            }
+            Event::Text(_) if covered && plain => {
+                out.push((Event::Text(text[range.clone()].into()), range));
+                continue;
+            }
+            Event::Html(_) if covered && plain => {
+                out.push((Event::Html(text[range.clone()].into()), range));
+                continue;
+            }
+            _ if covered && !is_tag => {
+                if !written {
+                    out.push((Event::DisplayMath(tex.clone().into()), place.clone()));
+                    written = true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        out.push((event, range));
+    }
+    out.extend(ended);
+    out
+}
+
 /// The events, with text that stands in one piece in the source in one piece.
 fn read<'a>(text: &'a str, body: &Body) -> Vec<Piece<'a>> {
     let mut events: Vec<Piece<'a>> = Vec::new();
     // The text that has come so far in one piece.
     let mut run: Option<(Cow<'a, str>, Range<usize>)> = None;
     let whole = |(text, range): (Cow<'a, str>, Range<usize>)| (Event::Text(text.into()), range);
-    for (event, range) in Parser::new_ext(text, options(body)).into_offset_iter() {
+    for (event, range) in parse(text, body) {
         let Event::Text(part) = event else {
             events.extend(run.take().map(whole));
             events.push((event, range));

@@ -167,6 +167,27 @@ fn addresses_that_run_something() {
 }
 
 #[test]
+fn a_formula_is_one_whatever_its_lines_begin_with() {
+    let source = |text: &str| piece(text, &Body { purpose: Purpose::Source, ..Body::default() });
+    let of = |tex: &str| format!("<span class=\"math display\">\\[{tex}\\]</span>");
+    let text = "a\n$$\nx\n- b\n\n# c\n= d\n$$\ne\n";
+    assert_eq!(source(text), format!("<p>a\n{}\ne</p>\n", of("x\n- b\n\n# c\n= d")));
+    let quote = source("> $$\n> y\n>\n> + z\n> $$\n> f\n");
+    assert_eq!(quote, format!("<blockquote>\n<p>{}\nf</p>\n</blockquote>\n", of("y\n\n+ z")));
+    let list = source("- $$\n  u\n\n  - v\n  $$\n- $$w$$\n");
+    assert!(list.contains(&of("u\n\n- v")) && list.contains(&of("w")), "{list}");
+    assert_eq!((list.matches("<li>").count(), list.matches("<p>").count()), (2, list.matches("</p>").count()), "{list}");
+    // Two of them, one right after the other.
+    assert_eq!(source("$$\na\n$$\n$$\nb\n$$"), format!("<p>{}\n{}</p>\n", of("a"), of("b")));
+    // In code and in HTML nothing is a formula.
+    assert_eq!(source("a\n\n    $$\n    b\n    $$\n"), "<p>a</p>\n<pre><code>$$\nb\n$$\n</code></pre>\n");
+    assert!(made("<div>\n$$\nc\n$$\n</div>\n").contains("<div>\n$$\nc\n$$\n</div>"));
+    let off = Body { marks: Marks { math: false, ..Marks::default() }, ..Body::default() };
+    assert_eq!(piece("$$\na\n$$", &off), "<p>$$\na\n$$</p>\n");
+    assert_eq!(for_pandoc("==a==\n\n$$\n==b==\n$$", &Marks::default()).0, "[a]{.mark}\n\n$$\n==b==\n$$");
+}
+
+#[test]
 fn a_text_between_two_rules_is_not_lost() {
     // Properties stand at the very beginning only.
     let text = "One.\n\n---\nTwo: words\n---\n\n+++\nThree\n+++\n\nFour.";
