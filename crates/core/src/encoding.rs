@@ -538,6 +538,7 @@ fn without_cr(text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chance::chance;
 
     const PANGRAM: &str = "Съешь же ещё этих мягких французских булок, да выпей чаю.\r\nВторая строка — с тире.\r\n";
 
@@ -680,17 +681,6 @@ mod tests {
             if encoding.is_single_byte() {
                 assert_eq!(there_and_back(charset, &all).1, all, "{}", charset.name());
             }
-        }
-    }
-
-    /// Numbers that look like chance and are the same every time.
-    fn chance(seed: u64) -> impl FnMut(usize) -> usize {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        move |most| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 16) as usize % most.max(1)
         }
     }
 

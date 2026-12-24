@@ -151,7 +151,6 @@ impl Buffer {
         Change { start, removed: old_len, inserted: new.len(), line, lines_removed, lines_inserted }
     }
 
-
     /// Puts `text` in place of `range`. `before` and `after` come back with undo and redo.
     pub fn edit(
         &mut self,
@@ -161,7 +160,6 @@ impl Buffer {
         after: Selection,
         doing: Doing,
     ) -> Change {
-
         let old = self.rope.slice(range.clone()).to_string();
         let change = self.put(range.start, old.len(), text);
         self.redo.clear();
@@ -433,6 +431,7 @@ impl Lines for Rope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chance::chance;
 
     #[test]
     fn joined_steps_go_back_together() {
@@ -498,18 +497,6 @@ mod tests {
         assert_eq!(buffer.rope().to_string(), "a-b-c");
         buffer.redo();
         assert_eq!(buffer.rope().to_string(), "a\nb==c");
-    }
-
-
-    /// Numbers that look like chance and are the same every time.
-    fn chance(seed: u64) -> impl FnMut(usize) -> usize {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        move |most| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 16) as usize % most.max(1)
-        }
     }
 
     #[test]
