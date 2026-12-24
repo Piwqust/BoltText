@@ -213,7 +213,7 @@ impl Editor {
                 continue;
             }
             // A selection may well take the bars with it.
-            let place = if extend { to } else { self.into_cell(to, forward) };
+            let place = if extend { to } else { self.to_cell(to, forward) };
             if place == to {
                 break;
             }

@@ -203,7 +203,10 @@ mod tests {
         assert_eq!(at(), after);
 
         // Without softness it is there at once.
-        cx.update(|_, cx| cx.set_global(Settings { smooth_scrolling: false, ..Settings::default() }));
+        cx.update(|_, cx| {
+            cx.set_global(Settings::default());
+            cx.global_mut::<Settings>().smooth_scrolling = false;
+        });
         turn(ScrollDelta::Lines(point(0.0, 1.0)), cx);
         let after = at();
         frames(50, cx);

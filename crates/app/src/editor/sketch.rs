@@ -199,6 +199,8 @@ impl Asset for SvgFiles {
     type Source = SvgFile;
     type Output = Option<Opened>;
 
+    // An `async fn` would hold on to the App.
+    #[allow(clippy::manual_async_fn)]
     fn load(source: SvgFile, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         async move { picture::read_svg(source.0, f32::from_bits(source.1)) }
     }

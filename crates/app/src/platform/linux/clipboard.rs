@@ -1,5 +1,8 @@
 //! HTML on the clipboard, which GPUI neither reads nor writes.
 
+// Tests have a clipboard of their own.
+#![cfg_attr(test, allow(dead_code))]
+
 use std::{sync::Mutex, time::Duration};
 
 /// What lies on the clipboard of Linux lies with the program that put it there: this one hands it out as long as it lives.

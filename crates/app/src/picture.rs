@@ -361,6 +361,8 @@ impl Asset for Vectors {
     type Source = (PathBuf, u32);
     type Output = Option<(Arc<RenderImage>, (f32, f32))>;
 
+    // An `async fn` would hold on to the App.
+    #[allow(clippy::manual_async_fn)]
     fn load((path, step): Self::Source, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         async move { read_svg(path, (1 << step) as f32) }
     }

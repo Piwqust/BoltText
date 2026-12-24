@@ -2,6 +2,7 @@
 //! what macOS or Linux say instead.
 
 /// On Windows, on macOS, on Linux.
+#[cfg(any(not(windows), test))]
 type Words = [&'static str; 3];
 
 #[rustfmt::skip]

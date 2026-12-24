@@ -409,7 +409,7 @@ impl Editor {
 
     /// The place in a cell that is meant by one among the bars and spaces of a table: the next one in the direction the
     /// caret goes, maybe in another line. Any other place is left as it is.
-    pub(super) fn into_cell(&self, at: usize, forward: bool) -> usize {
+    pub(super) fn to_cell(&self, at: usize, forward: bool) -> usize {
         let number = self.rope().line_of(at);
         let places = self.row_places(number);
         let (Some(first), Some(last)) = (places.first(), places.last()) else { return at };

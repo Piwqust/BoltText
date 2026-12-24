@@ -219,27 +219,6 @@ pub fn look(cx: &App) -> &Look {
     cx.global::<Look>()
 }
 
-/// A theme as the list shows it.
-pub struct Entry {
-    pub name: &'static str,
-    pub title: &'static str,
-    pub dark: bool,
-    pub paper: Hsla,
-    pub ink: Hsla,
-    pub accent: Hsla,
-}
-
-pub fn all() -> impl Iterator<Item = Entry> {
-    SOURCES.iter().map(|s| Entry {
-        name: s.name,
-        title: title(s),
-        dark: s.dark,
-        paper: hex(s.paper),
-        ink: hex(s.ink),
-        accent: hex(s.accent),
-    })
-}
-
 /// All of them with every colour, and their names for the person.
 pub fn looks() -> Vec<(&'static str, Look)> {
     SOURCES.iter().map(|s| (title(s), Look::new(s, 0))).collect()

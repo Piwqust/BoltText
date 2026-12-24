@@ -202,8 +202,10 @@ mod x11 {
         Ok(())
     }
 
-    /// Its size and its pixels, blue first.
-    pub fn picture(window: u32) -> Result<((u32, u32), Vec<u8>), Box<dyn Error>> {
+    /// A size and its pixels, blue first.
+    type Pixels = ((u32, u32), Vec<u8>);
+
+    pub fn picture(window: u32) -> Result<Pixels, Box<dyn Error>> {
         let (x11, _) = x11rb::connect(None)?;
         let size = x11.get_geometry(window)?.reply()?;
         let image = x11.get_image(ImageFormat::Z_PIXMAP, window, 0, 0, size.width, size.height, !0)?.reply()?;

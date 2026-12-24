@@ -1562,7 +1562,7 @@ impl Editor {
             let down = f32::from(point.y - self.frame.bounds.origin.y) - top;
             layout.spot_behind(src).is_some() && down < layout.spot(src).y
         };
-        self.behind = Some(head).filter(|_| top.is_some_and(above));
+        self.behind = top.is_some_and(above).then_some(head);
     }
 
     fn locate(&mut self, line: usize, x: f32, y: f64, window: &mut Window, cx: &mut App) -> usize {
