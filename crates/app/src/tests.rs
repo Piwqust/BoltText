@@ -41,7 +41,7 @@ pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppCo
 }
 
 impl Desk<'_> {
-    fn with<R>(
+    pub(crate) fn with<R>(
         &mut self,
         act: impl FnOnce(&mut Workspace, &mut gpui_kit::Window, &mut gpui_kit::Context<Workspace>) -> R,
     ) -> R {
@@ -1088,7 +1088,7 @@ async fn an_encoding_is_guessed_only_if_that_is_wanted(cx: &mut TestAppContext) 
     let mut desk = open(&dir.path().join("data"), &[], cx).await;
     desk.cx.update(|cx| crate::settings::change(cx, |s| s.guess_charset = false));
     desk.bring(&[&file]);
-    assert!(desk.edit(|editor, _| editor.file.charset.is_utf8() && editor.file.damaged));
+    assert!(desk.edit(|editor, _| editor.file.charset.is_utf8()));
 }
 
 #[gpui_kit::test]

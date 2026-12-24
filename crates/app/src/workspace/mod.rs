@@ -568,6 +568,44 @@ fn computer_of(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[gpui_kit::test]
+    async fn links_go_where_they_lead(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        desk.new_page("# A\n\nтекст\n\n# A\n");
+        desk.settle();
+        desk.with(|this, window, cx| this.open_link("#a-1".into(), window, cx));
+        desk.settle();
+        assert_eq!(desk.text(), "# A\n\nтекст\n\n|# A\n");
+        // Nobody asks another computer for anything before the person has said so.
+        #[cfg(windows)]
+        {
+            desk.with(|this, window, cx| this.open_link("//no.invalid/share/a.md".into(), window, cx));
+            desk.settle();
+            assert!(desk.with(|_, window, cx| window.has_active_dialog(cx)));
+            desk.press("escape");
+            assert_eq!(desk.with(|this, _, _| this.tabs.len()), 1);
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn the_panel_makes_room_for_the_themes(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        // A large interface makes the same window a narrow one.
+        let shown = |desk: &mut crate::tests::Desk, zoom: f32| {
+            desk.with(|this, window, cx| {
+                settings::change(cx, |s| (s.sidebar, s.interface_zoom) = (true, zoom));
+                this.has_sidebar(window, cx)
+            })
+        };
+        assert!(shown(&mut desk, 1.0) && shown(&mut desk, 2.0));
+        desk.with(|this, window, cx| this.open_gallery(window, cx));
+        assert!(shown(&mut desk, 1.0) && !shown(&mut desk, 2.0));
+        desk.with(|this, window, cx| this.close_gallery(window, cx));
+        assert!(shown(&mut desk, 2.0), "it is only out of the way");
+    }
+
     #[test]
     fn a_link_finds_the_heading_it_names() {
         let headings = [("A", 0), ("Два слова", 2), ("A", 4), ("A-1", 6), ("A", 8)];

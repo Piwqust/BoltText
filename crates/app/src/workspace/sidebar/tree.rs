@@ -5,7 +5,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenu;
 
 use super::*;
 use crate::{commands, settings::SortBy, workspace::menu};
@@ -844,5 +844,91 @@ impl MenuOf {
             .separator()
             .item(copy_path)
             .item(reveal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::tests::{Desk, open};
+
+    /// What the pointer does on a line.
+    fn click(desk: &mut Desk, path: &Path, clicks: usize) {
+        desk.with(|workspace, window, cx| {
+            workspace.sidebar.clone().update(cx, |sidebar, cx| {
+                for click in 1..=clicks {
+                    sidebar.focus.focus(window, cx);
+                    sidebar.press(path, click, click > 1, cx);
+                }
+            });
+        });
+        desk.settle();
+        desk.settle();
+    }
+
+    fn keys_are_here(desk: &mut Desk) -> bool {
+        desk.with(|workspace, window, cx| workspace.sidebar.read(cx).focus.contains_focused(window, cx))
+    }
+
+    fn front(desk: &mut Desk) -> String {
+        desk.with(|workspace, _, cx| workspace.active_path(cx).map(|path| name_of(&path).to_string()).unwrap_or_default())
+    }
+
+    #[gpui_kit::test]
+    async fn the_keys_stay_in_the_tree_until_they_are_wanted_in_the_text(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("папка");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["1.txt", "2.txt", "3.txt"] {
+            std::fs::write(root.join(name), "текст").unwrap();
+        }
+        let mut desk = open(&dir.path().join("data"), &[&root], cx).await;
+        desk.cx.update(|cx| crate::settings::change(cx, |s| s.sidebar = true));
+        desk.settle();
+
+        // One click shows a file. The keys are about the line: they change nothing in the text.
+        click(&mut desk, &root.join("1.txt"), 1);
+        assert!(keys_are_here(&mut desk) && front(&mut desk) == "1.txt");
+        desk.write("нет");
+        assert_eq!(desk.text(), "|текст");
+        // Enter goes into the text.
+        desk.press("down enter");
+        desk.settle();
+        assert!(!keys_are_here(&mut desk) && front(&mut desk) == "2.txt");
+        desk.write("да ");
+        assert_eq!(desk.text(), "да |текст");
+        // So does a double click, and the tab stays.
+        click(&mut desk, &root.join("3.txt"), 2);
+        assert!(!keys_are_here(&mut desk) && front(&mut desk) == "3.txt");
+        let tabs = desk.with(|workspace, _, _| workspace.tab_count());
+        click(&mut desk, &root.join("1.txt"), 1);
+        assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), tabs + 1);
+    }
+
+    #[gpui_kit::test]
+    async fn what_was_unfolded_goes_along_with_a_new_name(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("папка");
+        let (from, to) = (root.join("внутри"), root.join("глубже"));
+        std::fs::create_dir_all(from.join("ещё")).unwrap();
+        std::fs::write(from.join("ещё/а.txt"), "а").unwrap();
+        let mut desk = open(&dir.path().join("data"), &[&root], cx).await;
+        let all = |desk: &mut Desk| -> Vec<String> {
+            desk.settle();
+            desk.with(|workspace, _, cx| {
+                workspace.sidebar.read(cx).tree.rows.iter().map(|row| row.name.to_string()).collect()
+            })
+        };
+        desk.with(|workspace, _, cx| {
+            workspace.sidebar.update(cx, |sidebar, cx| sidebar.reveal(&from.join("ещё/а.txt"), cx));
+        });
+        assert_eq!(all(&mut desk), ["папка", "внутри", "ещё", "а.txt"]);
+        std::fs::rename(&from, &to).unwrap();
+        desk.with(|workspace, _, cx| {
+            workspace.sidebar.update(cx, |sidebar, cx| sidebar.go_along(&from, &to, cx));
+        });
+        assert_eq!(all(&mut desk), ["папка", "глубже", "ещё", "а.txt"]);
     }
 }

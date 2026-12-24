@@ -363,3 +363,44 @@ impl Sidebar {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn what_was_found_stands_in_one_order(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("папка");
+        std::fs::create_dir_all(root.join("глубже")).unwrap();
+        for n in 0..40 {
+            let folder = if n % 3 == 0 { root.join("глубже") } else { root.clone() };
+            std::fs::write(folder.join(format!("{n}.txt")), "одно слово").unwrap();
+        }
+        let mut desk = crate::tests::open(&dir.path().join("data"), &[&root], cx).await;
+        desk.with(|workspace, window, cx| {
+            workspace.sidebar.clone().update(cx, |sidebar, cx| {
+                sidebar.finding.query.update(cx, |query, cx| query.set_value("слово", window, cx));
+                sidebar.search(Duration::ZERO, cx);
+            });
+        });
+        let found = |desk: &mut crate::tests::Desk| {
+            desk.settle();
+            desk.with(|workspace, _, cx| {
+                let finding = &workspace.sidebar.read(cx).finding;
+                finding.files.iter().map(|file| file.path.clone()).collect::<Vec<_>>()
+            })
+        };
+        // They are looked through on other threads.
+        for _ in 0..100 {
+            if found(&mut desk).len() == 40 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let paths = found(&mut desk);
+        assert!(paths.len() == 40 && paths.is_sorted(), "{paths:?}");
+    }
+}
