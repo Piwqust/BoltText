@@ -241,11 +241,10 @@ fn escape(text: &str, whole: &str, place: Place, out: &mut String) {
             }
             '\\' => next.is_ascii_punctuation(),
             '<' => next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?'),
-            '&' => rest.split(';').next().is_some_and(|w| {
-                w.len() < rest.len()
-                    && (2..12).contains(&w.len())
-                    && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'#')
-            }),
+            '&' => {
+                let name = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'#').take(33).count();
+                (2..33).contains(&name) && rest.as_bytes().get(name) == Some(&b';')
+            }
             '[' => {
                 next == '^'
                     || rest.find(']').is_some_and(|end| rest[end + 1..].starts_with(['(', '[', ':']))

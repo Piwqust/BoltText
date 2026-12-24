@@ -231,9 +231,14 @@ mod of_windows {
             languages.into_iter().filter_map(one).collect()
         };
         let mut checkers = make(languages);
+        // Windows forgets them together with the speller of a language.
+        let mut skipped: Vec<String> = Vec::new();
         while let Ok(question) = hear.recv() {
             match question {
-                Question::Languages(languages) => checkers = make(languages),
+                Question::Languages(languages) => {
+                    checkers = make(languages);
+                    skipped.iter().for_each(|word| for_word(&checkers, word, |c, w| unsafe { c.Ignore(w) }));
+                }
                 Question::Check(text, tell) => tell(check(&checkers, &text)),
                 Question::Suggest(word, tell) => {
                     let script = word.chars().find_map(script_of_letter);
@@ -251,7 +256,10 @@ mod of_windows {
                     tell(all);
                 }
                 Question::Learn(word) => for_word(&checkers, &word, |c, w| unsafe { c.Add(w) }),
-                Question::Skip(word) => for_word(&checkers, &word, |c, w| unsafe { c.Ignore(w) }),
+                Question::Skip(word) => {
+                    for_word(&checkers, &word, |c, w| unsafe { c.Ignore(w) });
+                    skipped.push(word);
+                }
             }
         }
     }
@@ -377,5 +385,11 @@ mod tests {
         let (tell, hear) = channel();
         speller.suggest("sentense".into(), move |found| tell.send(found).unwrap());
         assert!(hear.recv().unwrap().iter().any(|w| w == "sentence"));
+        // A word that was let pass stays so when other languages are chosen.
+        speller.skip("wrld".into());
+        speller.speak(vec!["en-US".into()]);
+        let (tell, hear) = channel();
+        speller.check("wrld wrlld".into(), move |found| tell.send(found).unwrap());
+        assert_eq!(hear.recv().unwrap(), [5..10]);
     }
 }
