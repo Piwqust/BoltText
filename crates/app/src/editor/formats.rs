@@ -629,7 +629,7 @@ impl Editor {
         let start = self.selection.range().start;
         let cells = self.cells_of(&doc, self.lines().start);
         let Some(cell) = cells.iter().find(|c| start <= c.end).or(cells.last()) else { return false };
-        let at = start.min(self.cell_end(cell)).max(self.cell_start(cell));
+        let at = start.clamp(self.cell_start(cell), self.cell_end(cell).max(self.cell_start(cell)));
         let mut edits = Edits::default();
         self.pieces(&doc).into_iter().for_each(|(_, piece)| edits.cut(piece));
         self.as_one(cx, |this, cx| {

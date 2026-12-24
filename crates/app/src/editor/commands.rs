@@ -423,7 +423,7 @@ impl Editor {
             let line = self.caret_line();
             let body = self.start_of(line) + doc.line(line).body as usize;
             if let Some(cell) = self.cell_here(&doc) {
-                to = to.max(self.cell_start(&cell).min(at)).min(self.cell_end(&cell).max(at));
+                to = to.clamp(self.cell_start(&cell).min(at), self.cell_end(&cell).max(at));
             } else if !right && body < at {
                 to = to.max(body);
             }

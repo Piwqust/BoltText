@@ -482,7 +482,7 @@ async fn the_settings_work_at_once(cx: &mut TestAppContext) {
 }
 
 /// Tells what was pressed if the window falls.
-struct History(u64, Vec<String>);
+pub(crate) struct History(pub(crate) u64, pub(crate) Vec<String>);
 
 impl Drop for History {
     fn drop(&mut self) {

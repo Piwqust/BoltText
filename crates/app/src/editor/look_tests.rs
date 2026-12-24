@@ -338,6 +338,33 @@ async fn the_end_of_a_broken_row_is_a_place_of_its_own(cx: &mut TestAppContext) 
     assert_eq!(place(&mut desk).0, at + "字".len());
 }
 
+/// Hebrew and Arabic: the first letter of a word is its rightmost one.
+#[gpui_kit::test]
+#[ignore = "not laid out yet: a paragraph is one endless row, and the caret stands one letter off"]
+async fn text_from_right_to_left_has_its_places(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "שלום עולם";
+    desk.new_page(text);
+    desk.look(|e, window, cx| {
+        let layout = e.layout(0, window, cx);
+        let (start, end) = (layout.spot(0).x, layout.spot(text.len()).x);
+        assert!(start > end + 20.0, "it begins at the right: {start} {end}");
+        let strips = layout.strips(0..text.len());
+        let wide: f32 = strips.iter().map(|s| s.w).sum();
+        assert!(strips.iter().all(|s| s.w > 0.0) && (wide - (start - end)).abs() < 1.0, "{strips:?}");
+        let found = layout.locate(start - 1.0, 10.0);
+        assert_eq!(found, 0, "a click on the right half of the first letter");
+    });
+    desk.new_page(&"שלום עולם ".repeat(100));
+    let (rows, wide, room) = desk.look(|e, window, cx| {
+        let room = e.setting.as_ref().expect("it was drawn").room;
+        let layout = e.layout(0, window, cx);
+        (layout.blocks[0].rows.len(), layout.blocks[0].width(), room)
+    });
+    assert!(rows > 3 && wide <= room + 1.0, "{rows} rows, {wide} of {room}");
+}
+
 #[gpui_kit::test]
 async fn the_signs_of_a_heading_have_room_in_a_narrow_window(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
