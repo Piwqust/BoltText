@@ -123,8 +123,8 @@ settings! {
 
     // ---- the look
     appearance: Appearance = Appearance::System;
-    light_theme: String = "Mint".into();
-    dark_theme: String = "Fir".into();
+    light_theme: String = "Paper".into();
+    dark_theme: String = "Ink".into();
     interface_zoom: f32 = 1.0;
     hide_scrollbar: bool = false;
     smooth_scrolling: bool = true;
