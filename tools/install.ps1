@@ -14,13 +14,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# Left to the programs they have: pages for browsers, tables for Excel, and files that do something when they are opened
-# (.bat, .cmd, .reg, .vbs, .sh, .url, .sln ...).
-$kinds = [ordered]@{
-    'Letterpin.Markdown' = @{ Title = 'Markdown'; Types = '.md .markdown .mdown .mkd .mkdn .mdwn .mdtxt .mdtext .mdx .rmd .qmd' }
-    'Letterpin.Text'     = @{ Title = 'Text'; Types = '.txt .text .log .rst .adoc .asciidoc .org .tex .bib .nfo .diz .me .readme .srt .vtt .ass .sub .lrc .diff .patch .po .asc .ttml' }
-    'Letterpin.Data'     = @{ Title = 'Data and settings'; Types = '.ini .inf .cfg .conf .config .cnf .properties .env .editorconfig .gitignore .gitattributes .gitmodules .npmrc .toml .yaml .yml .json .jsonc .json5 .jsonl .ndjson .geojson .webmanifest .xml .xsd .xsl .xslt .plist .tsv .tab .lock .props .targets .desktop .service' }
-    'Letterpin.Code'     = @{ Title = 'Source code'; Types = '.sql .rs .c .h .cpp .hpp .cc .cxx .hh .cs .java .kt .kts .swift .go .rb .php .pl .pm .lua .r .jl .dart .scala .groovy .gradle .hs .ml .fs .ex .exs .erl .clj .lisp .el .nim .zig .v .d .pas .asm .s .vb .f90 .m .mm .py .pyi .js .mjs .cjs .jsx .tsx .vue .svelte .astro .css .scss .sass .less .styl .ps1 .psm1 .psd1 .bash .zsh .fish .cmake .mk .make .dockerfile .glsl .hlsl .wgsl .vert .frag .proto .graphql .tf .hcl .nix' }
+# One list for this script and for the installer.
+$kinds = [ordered]@{}
+foreach ($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\packaging\windows\types.txt') | Where-Object { $_ -and $_ -notlike '#*' }) {
+    $name, $title, $types = $line.Split('|')
+    $kinds["Letterpin.$name"] = @{ Title = $title; Types = $types }
 }
 $classes = "$Registry\Classes"
 $choices = "$Registry\Microsoft\Windows\CurrentVersion\Explorer\FileExts"
@@ -33,6 +31,15 @@ function Read-Default([string]$key) {
 function Set-Default([string]$key, [string]$value) {
     if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
     Set-Item -LiteralPath $key -Value $value
+}
+
+# ---- the same program under its old name
+# It goes first and by its own means, which put everything back as it was before it. So what is written down below is what
+# opened these files before either of the two. Its settings and drafts stay, and Letterpin takes them over when it starts.
+$old = Join-Path (Split-Path -Parent $Folder) 'Folio'
+if ((Test-Path -LiteralPath (Join-Path $old 'Folio.exe')) -and (Test-Path -LiteralPath (Join-Path $old 'backup\associations.json'))) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $old 'restore.ps1') -Remove -Registry $Registry -Programs $Programs
+    if ($LASTEXITCODE) { throw "Folio in $old could not be removed, and nothing was changed after that" }
 }
 
 # ---- what is there now

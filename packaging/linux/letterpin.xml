@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Every desktop knows Markdown by the endings .md and .markdown. These are the others it is written with. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/markdown">
+    <comment>Markdown document</comment>
+    <comment xml:lang="ru">документ Markdown</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.mdown"/>
+    <glob pattern="*.mkdn"/>
+    <glob pattern="*.mdwn"/>
+    <glob pattern="*.mdtxt"/>
+    <glob pattern="*.mdtext"/>
+    <glob pattern="*.mdx"/>
+    <glob pattern="*.rmd"/>
+    <glob pattern="*.qmd"/>
+  </mime-type>
+</mime-info>

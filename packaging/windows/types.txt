@@ -1,0 +1,10 @@
+# The kinds of files Letterpin opens on Windows, for tools\install.ps1 and for the installer (setup.iss).
+#
+#   name | title | endings
+#
+# Left to the programs they have: pages for browsers, tables for Excel, and files that do something when they are opened
+# (.bat, .cmd, .reg, .vbs, .sh, .url, .sln ...).
+Markdown|Markdown|.md .markdown .mdown .mkd .mkdn .mdwn .mdtxt .mdtext .mdx .rmd .qmd
+Text|Text|.txt .text .log .rst .adoc .asciidoc .org .tex .bib .nfo .diz .me .readme .srt .vtt .ass .sub .lrc .diff .patch .po .asc .ttml
+Data|Data and settings|.ini .inf .cfg .conf .config .cnf .properties .env .editorconfig .gitignore .gitattributes .gitmodules .npmrc .toml .yaml .yml .json .jsonc .json5 .jsonl .ndjson .geojson .webmanifest .xml .xsd .xsl .xslt .plist .tsv .tab .lock .props .targets .desktop .service
+Code|Source code|.sql .rs .c .h .cpp .hpp .cc .cxx .hh .cs .java .kt .kts .swift .go .rb .php .pl .pm .lua .r .jl .dart .scala .groovy .gradle .hs .ml .fs .ex .exs .erl .clj .lisp .el .nim .zig .v .d .pas .asm .s .vb .f90 .m .mm .py .pyi .js .mjs .cjs .jsx .tsx .vue .svelte .astro .css .scss .sass .less .styl .ps1 .psm1 .psd1 .bash .zsh .fish .cmake .mk .make .dockerfile .glsl .hlsl .wgsl .vert .frag .proto .graphql .tf .hcl .nix

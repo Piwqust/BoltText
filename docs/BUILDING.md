@@ -1,0 +1,99 @@
+# Building Letterpin
+
+Letterpin is one program in Rust. There is nothing to download besides its crates, and nothing to run beforehand.
+
+```sh
+git clone https://github.com/Piwqust/Letterpin
+cd Letterpin
+cargo run --release -p letterpin -- README.md
+```
+
+You need Rust 1.93 or later from [rustup.rs](https://rustup.rs). The versions in CI and in the packages are made with 1.100.0. The
+first build takes some minutes and a few gigabytes in `target/`.
+
+## What each system needs
+
+**Windows 10 (1809) or later**: the C++ build tools of Visual Studio with a Windows SDK. rustup offers to install them.
+
+**macOS 11 or later**: Apple's command line tools, `xcode-select --install`.
+
+**Linux**: a C and C++ compiler, CMake, and the headers of the libraries for windows and the keyboard.
+
+```sh
+# Debian, Ubuntu
+sudo apt install build-essential pkg-config cmake libfontconfig1-dev libfreetype-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev
+# Fedora
+sudo dnf install gcc gcc-c++ cmake fontconfig-devel freetype-devel \
+    libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libxcb-devel
+# Arch
+sudo pacman -S --needed base-devel cmake fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland libxcb
+```
+
+To open its window Letterpin wants a Vulkan or OpenGL ES driver, which every desktop has. On a computer without a graphics card that
+is Mesa: `mesa-vulkan-drivers`.
+
+## The profiles
+
+| | |
+| --- | --- |
+| `--release` | what people get: smallest and fastest, slow to build |
+| `--profile local` | as fast to run, much quicker to build again after a change |
+| none | for the debugger |
+
+## Tests
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The tests press real keys in a window that is drawn nowhere; none appears. A few want a program that not every computer has, such as a
+browser that makes a PDF, and are left out: `cargo test -- --ignored` runs them. `SEEDS=40 cargo test random_keys` presses more keys
+at random than usual.
+
+What the tests cannot tell is how it looks. This starts the program as people get it, still without a window on your screen, and takes
+pictures of it:
+
+```sh
+cargo build --profile local -p letterpin          # on a Mac with --features pictures
+python tools/smoke.py target/local/letterpin --out pictures
+```
+
+It takes other steps too, `--do steps.txt`. What can stand in such a file is listed at the top of
+[drive.rs](../crates/app/src/drive.rs). On Linux it needs `Xvfb`.
+
+## Packages
+
+Each system makes its own. They end up in `dist/`.
+
+| On | Command | Needs besides Rust |
+| --- | --- | --- |
+| Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1` | [Inno Setup](https://jrsoftware.org/isdl.php) 6.7, or `-NoSetup` for the zip alone |
+| macOS | `packaging/macos/build.sh` | nothing |
+| Linux | `packaging/linux/build.sh` | podman or docker, and what `packaging/linux/ci-setup.sh pack` installs on Ubuntu |
+
+`-Local` or `--local` makes them quicker, for a look. The packages for Linux are compiled in a container of AlmaLinux 8, so that they
+start on every distribution since 2018. The first time it is put together, which takes a while.
+
+Beside each of these lies a check that installs or starts what was made, without touching a Letterpin you already use:
+`packaging\windows\check.ps1`, `packaging/macos/check.sh`, `packaging/linux/check.sh`.
+
+The icons in the packages are drawn by the same code as the one in the program: `cargo run -p letterpin-icons -- <folder>`.
+
+## Where the systems differ
+
+Nearly all of the code does not know which system it runs on. What differs lies in a few places:
+
+| | |
+| --- | --- |
+| `crates/app/src/platform/` | one set of functions with a side for Windows, macOS and Linux: settings, files, one program for all files, the clipboard |
+| `crates/app/src/frame.rs` | the buttons of the window, and who draws the frame |
+| `crates/app/src/menu_bar.rs` | the menus at the top of a Mac's screen |
+| `crates/app/src/commands.rs` | the keys, with a list of those that are different on a Mac |
+| `crates/app/src/platform/words.rs` | the texts that name something of the system |
+| `crates/spell/src/` | the dictionaries |
+
+A file for one system is not compiled on the others. If you change something in `platform/`, the other sides usually want the same
+function; CI builds all three.

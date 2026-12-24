@@ -1,0 +1,370 @@
+name: Release
+
+# A tag like v0.4.0 makes a DRAFT release with everything people download: the installer and the zip for Windows, the disk image
+# for macOS, the packages for Linux, their checksums and the text from CHANGELOG.md. Nobody sees it until a person opens the
+# draft and presses Publish. See docs/RELEASING.md.
+#
+# Started by hand it builds and checks the same files and releases nothing: they are kept with the run for a week.
+#
+# Between the build and the draft no file passes through anything foreign. Each build job writes down the checksums of what it
+# made as an answer of the job, which nothing outside of it can change, and uploads at once. The packages for Linux are then
+# started in containers of other distributions, on a copy. The draft takes only files with the checksums of the build jobs.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  # Before an hour of building: the tag, the program and both changelogs speak of one version.
+  version:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: One version everywhere
+        run: |
+          version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
+          echo "Cargo.toml: $version"
+          [ "$GITHUB_REF_TYPE" = tag ] || { echo "No tag: this run only builds."; exit 0; }
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, and Cargo.toml says $version"; exit 1; }
+          for file in CHANGELOG.md CHANGELOG.ru.md; do
+            python3 tools/release_notes.py "$version" "$file" > /dev/null || { echo "::error::$file says nothing about $version"; exit 1; }
+          done
+
+  tests:
+    name: Tests
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest 'https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe' -OutFile $setup -MaximumRetryCount 5 -RetryIntervalSec 5
+          $sum = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($sum -ne '4D11E8050B6185E0D49BD9E8CC661A7A59F44959A621D31D11033124C4E8A7B0') { throw "This is another Inno Setup: $sum" }
+          $place = Join-Path $env:RUNNER_TEMP 'innosetup'
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$place" -Wait
+          "ISCC=$place\ISCC.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      # Without the secret nothing is signed, and Windows asks before the first start (docs/INSTALL.md).
+      - name: Take the certificate, if there is one
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        run: |
+          if (-not $env:CERTIFICATE) { Write-Output 'No certificate: not signed.'; exit 0 }
+          $file = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:CERTIFICATE))
+          "SIGN_CERTIFICATE=$file" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Build and pack
+        shell: powershell
+        env:
+          SIGN_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: packaging\windows\build.ps1 -Out out
+
+      - name: Write down what was built
+        id: sums
+        shell: bash
+        run: cd out && { echo "sums<<END"; sha256sum *; echo END; } | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-windows
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Install it, start it and remove it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          packaging\windows\check.ps1 -Setup out\letterpin-setup.exe
+          Expand-Archive out\letterpin-windows-x64.zip -DestinationPath unpacked
+          python tools\smoke.py unpacked\Letterpin\letterpin.exe --out pictures
+          if ($LASTEXITCODE) { throw 'The program out of the zip does not work' }
+
+      - name: Forget the certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item (Join-Path $env:RUNNER_TEMP 'sign.pfx') -ErrorAction SilentlyContinue
+
+  # Few have such a computer yet. If this one fails, the release goes on without it.
+  windows-arm:
+    name: Windows on ARM
+    needs: version
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+      - name: Build and pack
+        shell: powershell
+        run: packaging\windows\build.ps1 -Arch arm64 -NoSetup -Out out
+      - name: Start it
+        shell: powershell
+        run: |
+          Expand-Archive out\letterpin-windows-arm64.zip -DestinationPath unpacked
+          python tools\smoke.py unpacked\Letterpin\letterpin.exe --out pictures --blind
+          if ($LASTEXITCODE) { throw 'It does not start' }
+      - name: Write down what was built
+        id: sums
+        shell: bash
+        run: cd out && { echo "sums<<END"; sha256sum *; echo END; } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-windows-arm
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: macOS
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      # Without a certificate the app is signed ad hoc, and macOS asks before the first start (docs/INSTALL.md).
+      - name: Take the certificate, if there is one
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERTIFICATE" ]; then echo "SIGN=-" >> "$GITHUB_ENV"; echo "No certificate: signed ad hoc."; exit 0; fi
+          umask 077
+          printf %s "$CERTIFICATE" | base64 -d > "$RUNNER_TEMP/sign.p12"
+          keychain=$RUNNER_TEMP/sign.keychain-db; password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          sign=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)".*/\1/p' | head -1)
+          [ -n "$sign" ] || { echo "::error::The secret MACOS_CERTIFICATE holds nothing to sign with"; exit 1; }
+          echo "SIGN=$sign" >> "$GITHUB_ENV"
+
+      - name: Build and pack
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          packaging/macos/build.sh --sign "$SIGN" --out dist/macos
+          mkdir out && mv dist/macos/letterpin-macos-universal.dmg out/
+
+      - name: Write down what was built
+        id: sums
+        run: cd out && { echo "sums<<END"; shasum -a 256 *; echo END; } | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-macos
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Start the app in the disk image
+        run: |
+          metal=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() == nil ? "absent" : "there")')
+          if [ "$metal" = absent ]; then echo "::warning::No Metal on this Mac: the app was not started"; exit 0; fi
+          arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          packaging/macos/check.sh out/letterpin-macos-universal.dmg check
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: check-macos
+          path: check
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, on: ubuntu-24.04 }
+          - { arch: arm64, on: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      # One name for each: two jobs of a matrix that answer under one name overwrite each other.
+      x86_64: ${{ steps.sums.outputs.x86_64 }}
+      arm64: ${{ steps.sums.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What packing takes
+        run: packaging/linux/ci-setup.sh pack
+      - name: Build and pack
+        run: packaging/linux/build.sh --out out
+      - name: Write down what was built
+        id: sums
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: cd out && { echo "$ARCH<<END"; sha256sum *; echo END; } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-linux-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  # The containers of other distributions are somebody else's programs. They get a copy, and nothing goes on from here but a yes.
+  linux-check:
+    name: Start the packages (${{ matrix.arch }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, on: ubuntu-24.04 }
+          - { arch: arm64, on: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the check takes
+        run: packaging/linux/ci-setup.sh pack
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-linux-${{ matrix.arch }}
+          path: copy
+      - name: Start them in other distributions
+        run: packaging/linux/check.sh --dir copy --out check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: check-linux-${{ matrix.arch }}
+          path: check
+          if-no-files-found: ignore
+          retention-days: 7
+
+  draft:
+    name: Draft release
+    needs: [tests, windows, windows-arm, macos, linux, linux-check]
+    # Not for a run by hand. `windows-arm` may fail; the others may not.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.tests.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.linux-check.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-*
+          path: files
+          merge-multiple: true
+
+      - name: Only what the build jobs made
+        env:
+          SUMS: |
+            ${{ needs.windows.outputs.sums }}
+            ${{ needs.windows-arm.outputs.sums }}
+            ${{ needs.macos.outputs.sums }}
+            ${{ needs.linux.outputs.x86_64 }}
+            ${{ needs.linux.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          cd files
+          # sha256sum on Windows writes a star before the name.
+          sed -e 's/ \*/  /' -e '/^[[:space:]]*$/d' <<< "$SUMS" | LC_ALL=C sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+          # Nothing is there that nobody has written down, and nothing that is promised is missing.
+          [ "$(find . -type f ! -name SHA256SUMS.txt | wc -l)" = "$(wc -l < SHA256SUMS.txt)" ]
+          for file in letterpin-setup.exe letterpin-windows-x64.zip letterpin-macos-universal.dmg \
+            letterpin-linux-{x86_64,arm64}.{AppImage,deb,rpm,tar.gz}; do
+            [ -s "$file" ] || { echo "::error::$file is missing"; exit 1; }
+          done
+
+      # Anybody can ask GitHub whether a file was made here: gh attestation verify <file> --repo <this repository>
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: files/SHA256SUMS.txt
+
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          python3 tools/release_notes.py "$version" CHANGELOG.md > notes.md
+          # A draft of an earlier try is made anew; a release that people can see is never touched.
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)" = true ]; then
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Letterpin $version" --notes-file notes.md files/*

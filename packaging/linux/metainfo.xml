@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres show. build.sh fills in @VERSION@ and @DATE@. -->
+<component type="desktop-application">
+  <id>io.github.piwqust.Letterpin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Letterpin</name>
+  <summary>Opens any text file at once, and shows Markdown the way it will look</summary>
+  <summary xml:lang="ru">Сразу открывает любой текстовый файл, а Markdown показывает готовым</summary>
+  <description>
+    <p>An editor for Markdown and every other text file. Markdown is edited in its finished look: the marks appear only where the cursor is.</p>
+    <p xml:lang="ru">Редактор для Markdown и любых других текстовых файлов. Markdown правится сразу в готовом виде: знаки разметки видны только там, где стоит курсор.</p>
+    <ul>
+      <li>Tables, tasks, formulas and diagrams, drawn without a browser and without the internet</li>
+      <li xml:lang="ru">Таблицы, задачи, формулы и схемы рисуются без браузера и без интернета</li>
+      <li>Files of hundreds of megabytes, and texts in old encodings</li>
+      <li xml:lang="ru">Файлы в сотни мегабайт и тексты в старых кодировках</li>
+      <li>What was not saved is there again next time</li>
+      <li xml:lang="ru">Несохранённое возвращается при следующем запуске</li>
+      <li>Colours for 180 languages of code, 23 themes</li>
+      <li xml:lang="ru">Подсветка 180 языков, 23 темы</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">letterpin.desktop</launchable>
+  <icon type="stock">letterpin</icon>
+  <developer id="io.github.piwqust">
+    <name>Letterpin</name>
+  </developer>
+  <url type="homepage">https://github.com/Piwqust/Letterpin</url>
+  <url type="bugtracker">https://github.com/Piwqust/Letterpin/issues</url>
+  <url type="vcs-browser">https://github.com/Piwqust/Letterpin</url>
+  <categories>
+    <category>Utility</category>
+    <category>TextEditor</category>
+  </categories>
+  <provides>
+    <binary>letterpin</binary>
+    <mediatype>text/markdown</mediatype>
+    <mediatype>text/plain</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@">
+      <url>https://github.com/Piwqust/Letterpin/releases/tag/v@VERSION@</url>
+    </release>
+  </releases>
+</component>

@@ -27,7 +27,7 @@ pub fn is_wayland() -> bool {
 /// Called first in `main`, before there are threads: it writes into the environment, the only place GPUI asks.
 ///
 /// `offscreen`: a check is running. It is laid out and drawn nowhere, unless LETTERPIN_PICTURES says that the desktop
-/// itself draws into memory (`tools/linux/pictures.sh`): then the window opens there, for pictures of it.
+/// itself draws into memory (`tools/smoke.py`): then the window opens there, for pictures of it.
 pub fn prepare(offscreen: bool) -> Result<(), String> {
     if offscreen && std::env::var_os("LETTERPIN_PICTURES").is_none() {
         // SAFETY: no other thread runs yet.

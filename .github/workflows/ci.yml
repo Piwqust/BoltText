@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+  # The Release workflow runs the same checks on its tag.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    # A pull request from a branch of this repository was checked when the branch was pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: Windows, on: windows-2025, exe: letterpin.exe, python: python }
+          - { os: macOS, on: macos-26, exe: letterpin, python: python3 }
+          - { os: Linux, on: ubuntu-24.04, exe: letterpin, python: python3 }
+          - { os: Linux on ARM, on: ubuntu-24.04-arm, exe: letterpin, python: python3 }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    steps:
+      # Actions are pinned to commits: a tag of somebody else's repository can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: packaging/linux/ci-setup.sh build
+
+      # The toolchain the code is checked with locally; it is raised on purpose, so that a new lint of Clippy never turns
+      # CI red by itself.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+          components: clippy, rustfmt
+
+      # Branches start from the cache of main and keep none of their own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tests
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        if: matrix.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      # The program as it is, not in a test: it opens a text, takes keys, draws, ends. Each system draws its own window, and
+      # the pictures are kept to be looked at.
+      - name: Build the program
+        run: cargo build --locked --profile local -p letterpin ${{ runner.os == 'macOS' && '--features pictures' || '' }}
+
+      # Some of GitHub's Macs have no Metal, and without it GPUI draws nothing. Then it is only started and ended.
+      - name: Is there a graphics card
+        if: runner.os == 'macOS'
+        run: |
+          metal=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() == nil ? "absent" : "there")')
+          echo "Metal is $metal"
+          if [ "$metal" = absent ]; then
+            echo "::warning::No Metal on this Mac: no pictures of the window"
+            echo "BLIND=--blind" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run it and take pictures of its window
+        shell: bash
+        run: ${{ matrix.python }} tools/smoke.py "target/local/${{ matrix.exe }}" --out pictures ${BLIND:-}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ runner.os }}-${{ runner.arch }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The list of what others made has to be of the crates that are in the program now.
+  notices:
+    name: Notices
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+
+      - name: Write it anew and compare
+        run: |
+          cargo fetch --locked
+          systems=()
+          for t in x86_64-pc-windows-msvc aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            systems+=(--filter-platform "$t")
+          done
+          cargo metadata --locked --format-version 1 "${systems[@]}" > "$RUNNER_TEMP/meta.json"
+          cp THIRD-PARTY-NOTICES.md "$RUNNER_TEMP/before.md"
+          python3 tools/third_party.py "$RUNNER_TEMP/meta.json" THIRD-PARTY-NOTICES.md
+          diff -q "$RUNNER_TEMP/before.md" THIRD-PARTY-NOTICES.md || {
+            echo "::error::THIRD-PARTY-NOTICES.md is of other crates. Run tools/third_party.py as its first lines say"
+            exit 1
+          }

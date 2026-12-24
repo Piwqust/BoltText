@@ -10,7 +10,7 @@
 //! ```
 //!
 //! The scripts are the same on every system: `ctrl` is ⌘ on a Mac. Pictures need `--features pictures` there, and on Linux a
-//! desktop that draws into memory, see `tools/linux/pictures.sh`.
+//! desktop that draws into memory, see `tools/smoke.py`.
 
 use std::{
     path::PathBuf,
