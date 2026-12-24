@@ -14,7 +14,7 @@ use crate::{i18n::t, settings::Settings};
 /// Says that the HTML is our own: its Markdown lies beside it, and nothing need be guessed.
 const OURS: &str = "<!--folio-->";
 /// More than this and the plain text will do.
-const LONGEST: usize = 24 << 20;
+const LONGEST: usize = 8 << 20;
 
 /// Which marks the person has switched on.
 pub fn marks(settings: &Settings) -> html::Marks {
