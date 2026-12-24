@@ -1,4 +1,4 @@
-//! Writes the icon as the files that packages want, drawn by the same code as the one in the program.
+//! Writes the icon as the files that packages want, made by the same code as the one in the program.
 //!
 //! ```text
 //! cargo run --release -p anytext-icons -- <folder>
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for side in [16, 22, 24, 32, 48, 64, 128, 256, 512] {
         let place = folder.join(format!("hicolor/{side}x{side}/apps"));
         fs::create_dir_all(&place)?;
-        fs::write(place.join("anytext.png"), icon::render(side).encode_png()?)?;
+        fs::write(place.join("anytext.png"), icon::render(side, false).encode_png()?)?;
     }
     fs::write(folder.join("anytext.icns"), icns()?)?;
     fs::write(folder.join("anytext.ico"), ico::file(ico::SIZES))?;
@@ -54,12 +54,12 @@ fn icns() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     Ok(out)
 }
 
-/// The icons of macOS leave a free border around the sheet, a tenth of the side. The sheet has a little of it already.
+/// The icons of macOS leave a free border around the tile, a tenth of the side.
 fn for_mac(side: u32) -> Pixmap {
-    let sheet = (side as f32 * 0.86).round() as u32;
+    let sheet = (side as f32 * 0.805).round() as u32;
     let edge = ((side - sheet) / 2) as i32;
     let mut out = Pixmap::new(side, side).expect("an icon has a size");
-    out.draw_pixmap(edge, edge, icon::render(sheet).as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    out.draw_pixmap(edge, edge, icon::render(sheet, false).as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     out
 }
 

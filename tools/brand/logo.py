@@ -1,12 +1,13 @@
-"""Writes the mark and the word "AnyText" as SVG, with the letters as shapes: no font is needed to show them.
+"""Writes the sign and the name as SVG, with the letters as shapes: no font is needed to show them.
 
     py tools/brand/logo.py        -> docs/media/{icon,logo-light,logo-dark}.svg
 
-The same mark is drawn by crates/app/src/icon.rs for the program itself. Keep the two alike.
+The sign is a T: its bar is the binding of a notepad, its stem the sheet. In the name it stands where the T is.
+The icon made of paper is in crates/app/icon, the smallest sizes are drawn by crates/app/src/icon.rs.
 """
+from math import hypot
 from pathlib import Path
 
-from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -14,61 +15,77 @@ from fontTools.ttLib import TTFont
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs/media"
 FONT = TTFont(ROOT / "crates/app/assets/fonts/InterDisplay-Bold.ttf")
-INK, PAPER, RED = "#1B2420", "#F6F2E9", "#F0492F"
+BEFORE, AFTER = "Any", "ext"
+INK, PAPER = "#151517", "#F7F3E9"
 
-DEFS = """<defs>
-<linearGradient id="sheet" x1=".2" y1="0" x2=".67" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#F1EBDC"/></linearGradient>
-<radialGradient id="head" cx=".35" cy=".3" r=".8"><stop stop-color="#FF7A5C"/><stop offset=".55" stop-color="#F0492F"/><stop offset="1" stop-color="#D4321F"/></radialGradient>
-</defs>"""
-
-
-def sheet(edge, round_):
-    a, b, k = edge, 64 - edge, round_ * 0.42
-    n = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")
-    p = lambda *v: " ".join(n(x) for x in v)
-    r = round_
-    return (f"M{p(a + r, a)}H{n(b - r)}C{p(b - k, a, b, a + k, b, a + r)}V{n(b - r)}C{p(b, b - k, b - k, b, b - r, b)}"
-            f"H{n(a + r)}C{p(a + k, b, a, b - k, a, b - r)}V{n(a + r)}C{p(a, a + k, a + k, a, a + r, a)}Z")
+# On a grid of 512, the corners in turn.
+BINDING = [(159.6, 93.8), (352.4, 93.8), (384.4, 125.8), (384.4, 159.7), (127.6, 159.7), (127.6, 125.8)]
+SHEET = [(173, 185.1), (339, 185.1), (339, 368), (289, 418), (173, 418)]
+LINES = [[(203, y), (end, y), (end, y + 23), (203, y + 23)] for y, end in ((225.1, 309), (273.1, 309), (321.1, 265))]
 
 
-def mark():
-    return (f'<path d="{sheet(2, 14.5)}" fill="url(#sheet)"/>'
-            f'<path d="{sheet(2.6, 13.9)}" fill="none" stroke="#3B2F12" stroke-opacity=".165" stroke-width="1.2"/>'
-            f'<path d="M12 41.6H24.4M39.6 41.6H52" stroke="{INK}" stroke-opacity=".85" stroke-width="5.4" stroke-linecap="round"/>'
-            f'<path d="M28.3 20H35.7L33.7 52.4C33.5 55.3 30.5 55.3 30.3 52.4Z" fill="{INK}"/>'
-            f'<circle cx="32" cy="18.2" r="8.8" fill="url(#head)"/>'
-            f'<ellipse cx="29" cy="15.1" rx="2.6" ry="1.8" fill="#fff" fill-opacity=".42" transform="rotate(-32 29 15.1)"/>')
+def number(value):
+    return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
-def word(colour, x, baseline, size):
-    glyphs, names, scale = FONT.getGlyphSet(), FONT.getBestCmap(), size / FONT["head"].unitsPerEm
+def shape(corners, radius, move=lambda x, y: (x, y), scale=1.0):
+    """A closed shape whose corners are rounded a little."""
     out = []
-    for letter in "AnyText":
-        # The i is the pin: a needle under a red head.
-        name = names[ord("ı")] if letter == "i" else names[ord(letter)]
-        if letter == "i":
-            pen = BoundsPen(glyphs)
-            glyphs[name].draw(pen)
-            left, _, right, top = (v * scale for v in pen.bounds)
-            mid, half, r = x + (left + right) / 2, (right - left) / 2, (right - left) * 0.86
-            out.append(f'<path d="M{mid - half:.2f} {baseline - top:.2f}H{mid + half:.2f}L{mid + half * .42:.2f} {baseline + size * .05:.2f}'
-                       f'Q{mid:.2f} {baseline + size * .1:.2f} {mid - half * .42:.2f} {baseline + size * .05:.2f}Z" fill="{colour}"/>'
-                       f'<circle cx="{mid:.2f}" cy="{baseline - top - r * 1.02:.2f}" r="{r:.2f}" fill="{RED}"/>')
-        else:
-            pen = SVGPathPen(glyphs, ntos=lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
-            glyphs[name].draw(TransformPen(pen, (scale, 0, 0, -scale, x, baseline)))
-            out.append(f'<path d="{pen.getCommands()}" fill="{colour}"/>')
-        x += glyphs[name].width * scale * 0.985
-    return "".join(out), x
+    for i, (x, y) in enumerate(corners):
+        ends = []
+        for bx, by in (corners[i - 1], corners[(i + 1) % len(corners)]):
+            length = hypot(bx - x, by - y)
+            ends.append(((bx - x) / length, (by - y) / length))
+        (ax, ay), (bx, by) = ends
+        cosine = ax * bx + ay * by
+        cut = radius * ((1 + cosine) / (1 - cosine)) ** 0.5
+        start, end = move(x + ax * cut, y + ay * cut), move(x + bx * cut, y + by * cut)
+        r = number(radius * scale)
+        out.append(f"{'L' if i else 'M'}{number(start[0])} {number(start[1])}A{r} {r} 0 0 1 {number(end[0])} {number(end[1])}")
+    return "".join(out) + "Z"
+
+
+def sign(move=lambda x, y: (x, y), scale=1.0):
+    parts = [(BINDING, 9), (SHEET, 9)] + [(line, 4) for line in LINES]
+    return "".join(shape(corners, radius, move, scale) for corners, radius in parts)
+
+
+def name(colour, size):
+    """The name. Its capitals are `size` high and stand on the line 0. The letters of the font are made of parts that lie
+    over one another, so they are filled by another rule than the sign, which has holes."""
+    glyphs, names, units = FONT.getGlyphSet(), FONT.getBestCmap(), FONT["head"].unitsPerEm
+    scale = size / FONT["OS/2"].sCapHeight
+    x, out = 0.0, []
+
+    def letters(text):
+        nonlocal x
+        for letter in text:
+            pen = SVGPathPen(glyphs, ntos=number)
+            glyphs[names[ord(letter)]].draw(TransformPen(pen, (scale, 0, 0, -scale, x, 0)))
+            out.append(pen.getCommands())
+            x += glyphs[names[ord(letter)]].width * scale - units * scale * 0.02
+
+    letters(BEFORE)
+    high = SHEET[-1][1] - BINDING[0][1]
+    times = size / high
+    left, right = BINDING[-1][0], BINDING[2][0]
+    x += size * 0.03
+    mark = sign(lambda a, b, x=x: (x + (a - left) * times, (b - SHEET[-1][1]) * times), times)
+    # The e reaches a little under the bar, as it does under a T.
+    x += (right - left) * times - size * 0.07
+    letters(AFTER)
+    return f'<g fill="{colour}"><path d="{"".join(out)}"/><path fill-rule="evenodd" d="{mark}"/></g>', x
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "icon.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{DEFS}{mark()}</svg>\n', "utf8")
-    for name, colour in (("light", INK), ("dark", PAPER)):
-        letters, end = word(colour, 78, 45.5, 46)
-        (OUT / f"logo-{name}.svg").write_text(
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {end + 2:.0f} 64" role="img" aria-label="AnyText">{DEFS}{mark()}{letters}</svg>\n', "utf8")
+    tile = f'<rect width="512" height="512" rx="115.2" fill="#F3EEE3"/><path fill="{INK}" fill-rule="evenodd" d="{sign()}"/>'
+    (OUT / "icon.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">{tile}</svg>\n', "utf8")
+    for look, colour in (("light", INK), ("dark", PAPER)):
+        letters, end = name(colour, 72)
+        (OUT / f"logo-{look}.svg").write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -76 {end + 4:.0f} 102" role="img" '
+            f'aria-label="{BEFORE}T{AFTER}">{letters}</svg>\n', "utf8")
 
 
 if __name__ == "__main__":

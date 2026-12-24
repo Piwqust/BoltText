@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 ### Changed
 
 - The program is called **AnyText**. It was Folio before, a name a dozen Markdown editors have already.
+- A new icon: a T that is a notepad, cut out of paper.
 - A new installation begins with the themes Paper and Ink. All 23 were gone through so that every text can be read on every
   ground.
 

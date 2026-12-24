@@ -1,4 +1,4 @@
-//! The themes. The first two are made of what is on the icon: white paper, ink and the red head of the pin. The last
+//! The themes. The first two are the two papers of the icon: ink on white, and white on ink. The last
 //! fourteen are palettes many programs share (Solarized, Gruvbox, Nord, Dracula, One Dark, Tokyo Night, Catppuccin,
 //! Rosé Pine, Everforest). Where a colour cannot be read well enough on its ground, `Look` makes it a little stronger.
 

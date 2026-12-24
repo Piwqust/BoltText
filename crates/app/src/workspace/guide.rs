@@ -53,7 +53,7 @@ impl Workspace {
                     .items_center()
                     .gap(u(6.0))
                     .pb(u(6.0))
-                    .child(img(crate::ui::logo()).size(u(72.0)).mb(u(6.0)))
+                    .child(img(crate::ui::logo(look.dark)).size(u(72.0)).mb(u(6.0)))
                     .child(
                         div()
                             .font_family(theme::DISPLAY)

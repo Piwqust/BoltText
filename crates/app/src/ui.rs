@@ -196,9 +196,13 @@ impl AssetSource for Assets {
     }
 }
 
-/// The icon of the program.
-pub fn logo() -> std::sync::Arc<gpui_kit::Image> {
-    let png = include_bytes!(concat!(env!("OUT_DIR"), "/logo.png"));
+/// The icon of the program, on the paper that suits a light or a dark window.
+pub fn logo(dark: bool) -> std::sync::Arc<gpui_kit::Image> {
+    let png: &[u8] = if dark {
+        include_bytes!(concat!(env!("OUT_DIR"), "/logo-dark.png"))
+    } else {
+        include_bytes!(concat!(env!("OUT_DIR"), "/logo-light.png"))
+    };
     std::sync::Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.to_vec()))
 }
 

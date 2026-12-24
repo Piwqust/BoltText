@@ -8,9 +8,12 @@ mod icon;
 fn main() {
     println!("cargo:rerun-if-changed=src/ico.rs");
     println!("cargo:rerun-if-changed=src/icon.rs");
+    println!("cargo:rerun-if-changed=icon");
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    fs::write(out.join("logo.png"), icon::render(256).encode_png().unwrap()).unwrap();
+    for (name, dark) in [("logo-light.png", false), ("logo-dark.png", true)] {
+        fs::write(out.join(name), icon::render(256, dark).encode_png().unwrap()).unwrap();
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

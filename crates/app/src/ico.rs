@@ -22,7 +22,7 @@ pub fn file(sizes: &[u32]) -> Vec<u8> {
 }
 
 fn picture(side: u32) -> Vec<u8> {
-    let pixels = icon::render(side);
+    let pixels = icon::render(side, false);
     let pixels = pixels.pixels();
     let mut out = Vec::new();
     out.extend_from_slice(&40u32.to_le_bytes());
