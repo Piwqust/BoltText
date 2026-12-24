@@ -74,7 +74,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
-          Invoke-WebRequest 'https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe' -OutFile $setup -MaximumRetryCount 5 -RetryIntervalSec 5
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe' -OutFile $setup -MaximumRetryCount 5 -RetryIntervalSec 5
           $sum = (Get-FileHash $setup -Algorithm SHA256).Hash
           if ($sum -ne '4D11E8050B6185E0D49BD9E8CC661A7A59F44959A621D31D11033124C4E8A7B0') { throw "This is another Inno Setup: $sum" }
           $place = Join-Path $env:RUNNER_TEMP 'innosetup'
