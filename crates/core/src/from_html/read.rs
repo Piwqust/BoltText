@@ -5,9 +5,14 @@ use std::rc::Rc;
 use markup5ever_rcdom::{Handle, NodeData};
 
 use super::write::{cell_text, destination, squeeze};
+use crate::html::is_script;
 
 /// Deeper than any sane page.
 const DEEPEST: usize = 160;
+/// Cells that are only there because one before them is wide are not made any more in rows longer than this.
+const WIDEST: usize = 1000;
+/// Markdown knows no greater number of an item.
+const LARGEST_NUMBER: u64 = 999_999_999;
 /// A picture written into its own address is kept as long as somebody could still read around it.
 const LONGEST_ADDRESS: usize = 2048;
 
@@ -364,8 +369,8 @@ impl Builder {
         if items.is_empty() {
             return;
         }
-        let start =
-            (name(node) == "ol").then(|| attribute(node, "start").and_then(|s| s.trim().parse().ok()).unwrap_or(1));
+        let number = |s: String| s.trim().parse::<u64>().ok().filter(|n| *n <= LARGEST_NUMBER);
+        let start = (name(node) == "ol").then(|| attribute(node, "start").and_then(number).unwrap_or(1));
         self.block(Block::List { start, items });
     }
 
@@ -443,8 +448,9 @@ impl Builder {
             let mut cells: Vec<String> = Vec::new();
             let mut reaching_next = Vec::new();
             let fill = |cells: &mut Vec<String>, next: &mut Vec<(usize, usize)>| {
-                while let Some((_, left)) = reaching.iter().find(|(column, _)| *column == cells.len()) {
-                    if *left > 1 {
+                while let Ok(at) = reaching.binary_search_by_key(&cells.len(), |(column, _)| *column) {
+                    let left = reaching[at].1;
+                    if left > 1 {
                         next.push((cells.len(), left - 1));
                     }
                     cells.push(String::new());
@@ -456,7 +462,8 @@ impl Builder {
                 let count = |what: &str| {
                     attribute(&cell, what).and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000)
                 };
-                let (across, down) = (count("colspan"), count("rowspan"));
+                let across = if cells.len() < WIDEST { count("colspan") } else { 1 };
+                let down = count("rowspan");
                 if n == 0 {
                     let align = css(&cell, "text-align").or_else(|| attribute(&cell, "align")).unwrap_or_default();
                     let align = match align.to_lowercase().as_str() {
@@ -515,8 +522,7 @@ fn dressed(node: &Handle, style: &Style) -> Style {
         "a" => {
             let address = attribute(node, "href").unwrap_or_default();
             let address = address.trim();
-            let lower = address.to_ascii_lowercase();
-            if !address.is_empty() && !lower.starts_with("javascript:") && !lower.starts_with("vbscript:") {
+            if !address.is_empty() && !is_script(address) {
                 style.link = Some(address.into());
                 style.underline = false;
             }
@@ -651,7 +657,7 @@ fn number_of(mark: &str) -> Option<u64> {
     let inside = mark.strip_suffix(['.', ')'])?.trim_start_matches('(');
     let last = inside.rsplit('.').next().unwrap_or(inside);
     match last.parse() {
-        Ok(number) => Some(number),
+        Ok(number) => Some(LARGEST_NUMBER.min(number)),
         Err(_) if !last.is_empty() && last.chars().all(char::is_alphabetic) => Some(1),
         Err(_) => None,
     }

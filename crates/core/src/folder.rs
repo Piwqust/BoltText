@@ -143,8 +143,7 @@ pub fn free(folder: &Path, name: &str) -> PathBuf {
 
 /// Moves or renames, on the same disk or to another one. Whatever is there already stays there.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    // Only capital letters are changed: for Windows it is the same file.
-    let same = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+    let same = is_same(from, to);
     if !same && to.exists() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -160,23 +159,59 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Copies a file, or a folder with all that is in it.
+/// Only capital letters differ, and for this disk both names are one file. On another disk "a.md" and "A.md" may be two.
+fn is_same(from: &Path, to: &Path) -> bool {
+    let small = |path: &Path| path.to_string_lossy().to_lowercase();
+    #[cfg(unix)]
+    let one = |path: &Path| -> io::Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = fs::symlink_metadata(path)?;
+        Ok((meta.dev(), meta.ino()))
+    };
+    #[cfg(not(unix))]
+    let one = |path: &Path| fs::canonicalize(path);
+    small(from) == small(to)
+        && match (one(from), one(to)) {
+            (Ok(from), Ok(to)) => from == to,
+            _ => cfg!(windows),
+        }
+}
+
+/// Copies a file, or a folder with all that is in it. What could not be copied to its end is taken away again: half a
+/// file under the right name would pass for the whole.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    if to.starts_with(from) {
+    // Into itself, maybe by way of a link or in other capital letters.
+    let real = |path: &Path| fs::canonicalize(path).ok();
+    let inside = || Some(real(to.parent()?)?.starts_with(real(from)?));
+    if to.starts_with(from) || inside().unwrap_or(false) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    copy_into(from, to, &mut Vec::new())
+}
+
+/// `above` are the folders this one stands in, by their real names.
+fn copy_into(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> io::Result<()> {
     if !from.is_dir() {
         if to.exists() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        return fs::copy(from, to).map(|_| ());
+        return fs::copy(from, to).map(|_| ()).inspect_err(|_| drop(fs::remove_file(to)));
+    }
+    let real = fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
+    if above.contains(&real) {
+        // A link back to where we came from: this copy would never end.
+        return Ok(());
     }
     fs::create_dir(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        copy(&entry.path(), &to.join(entry.file_name()))?;
-    }
-    Ok(())
+    above.push(real);
+    let copied = fs::read_dir(from).and_then(|mut entries| {
+        entries.try_for_each(|entry| {
+            let entry = entry?;
+            copy_into(&entry.path(), &to.join(entry.file_name()), above)
+        })
+    });
+    above.pop();
+    copied.inspect_err(|_| drop(fs::remove_dir_all(to)))
 }
 
 #[cfg(test)]
@@ -223,8 +258,54 @@ mod tests {
         rename(&at("b.md"), &at("folder/b.md")).unwrap();
         assert!(rename(&at("folder"), &at("folder/folder")).is_err(), "not into itself");
         assert!(copy(&at("folder"), &at("folder/copy")).is_err());
+        assert!(!cfg!(windows) || copy(&at("folder"), &at("FOLDER/copy")).is_err());
         copy(&at("folder"), &free(dir.path(), "folder")).unwrap();
         assert_eq!(fs::read(at("folder 2/b.md")).unwrap(), b"b");
+    }
+
+    #[test]
+    fn two_files_whose_names_differ_in_a_capital_letter() {
+        let dir = tempfile::tempdir().unwrap();
+        let (small, large) = (dir.path().join("a.md"), dir.path().join("A.md"));
+        fs::write(&small, "small").unwrap();
+        fs::write(&large, "large").unwrap();
+        if fs::read(&small).unwrap() == b"large" {
+            // One file for this disk: the name changes.
+            rename(&small, &large).unwrap();
+            let entry = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+            assert_eq!(entry.file_name(), "A.md");
+        } else {
+            assert!(rename(&small, &large).is_err());
+            assert_eq!(fs::read(&large).unwrap(), b"large");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_failed_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        fs::create_dir_all(at("folder/inside")).unwrap();
+        fs::write(at("folder/inside/a.md"), "a").unwrap();
+        assert!(copy(&at("no such file"), &at("copy")).is_err() && !at("copy").exists());
+        // A folder that is there already is not ours to take away.
+        fs::create_dir(at("there")).unwrap();
+        fs::write(at("there/b.md"), "b").unwrap();
+        assert!(copy(&at("folder"), &at("there")).is_err());
+        assert_eq!(fs::read(at("there/b.md")).unwrap(), b"b");
+        copy(&at("folder"), &at("copy")).unwrap();
+        assert_eq!(fs::read(at("copy/inside/a.md")).unwrap(), b"a");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_back_does_not_make_a_copy_endless() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        fs::create_dir_all(folder.join("inside")).unwrap();
+        fs::write(folder.join("inside/a.md"), "a").unwrap();
+        std::os::unix::fs::symlink(&folder, folder.join("inside/back")).unwrap();
+        copy(&folder, &dir.path().join("copy")).unwrap();
+        assert_eq!(fs::read_dir(dir.path().join("copy/inside")).unwrap().count(), 1);
     }
 
     #[test]

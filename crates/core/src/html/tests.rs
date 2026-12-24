@@ -113,6 +113,103 @@ fn formulas_are_drawn_and_bring_their_letters() {
     assert_eq!(piece("$x$", &off), "<p>$x$</p>\n");
 }
 
+/// Texts of strangers that try to run something.
+const HOSTILE: &str = "a <script>alert(1)</script> <b onclick=\"alert(1)\" OnMouseOver=x>b</b>\n\n\
+<img src=\"x.png\"\nonerror=\"alert(1)\" alt=\"c\">\n\n<SCRIPT\nsrc=\"//e.org/x.js\">\n\nalert(1)\n</SCRIPT>\n\n\
+<svg onload=alert(1)><a xlink:href=\"javascript:alert(1)\"><text>d</text></a></svg>\n\n\
+<a href=\" jAva&#10;script:alert(1)\">e</a> <iframe srcdoc=\"&lt;script>alert(1)&lt;/script>\" src=\"https://e.org\"></iframe>\n\n\
+<base href=\"https://e.org\"><meta http-equiv=\"refresh\" content=\"0;url=https://e.org\"> <object data=\"x.svg\">f</object>\n\n\
+[g](javascript:alert(1)) [h](<JavaScript:alert(1)>) <javascript:alert(1)> [i][j] ![k](javascript:alert(1))\n\n\
+[j]: vbscript:x \"title\"\n\n[l](data:text/html;base64,PHNjcmlwdD4=) [m](https://e.org/javascript:x)\n\n\
+```\" onclick=\"alert(1)\n<script>alert(1)</script>\n```\n\n# \" onclick=alert(1) <script>alert(1)</script>\n";
+
+#[test]
+fn nothing_in_a_text_runs() {
+    for purpose in [Purpose::Paste, Purpose::Source, Purpose::Page] {
+        let body =
+            Body { purpose, contents: Some(Contents { title: "C".into(), first_level: true }), ..Body::default() };
+        let html = piece(&format!("[TOC]\n\n{HOSTILE}"), &body);
+        // Words may look like anything: only what is in a tag counts.
+        let tags: Vec<String> = html.split('<').skip(1).map(|t| t.split('>').next().unwrap().to_lowercase()).collect();
+        assert!(!tags.iter().any(|t| t.starts_with("a href=\"javascript") || t.contains("vbscript:")), "{html}");
+        assert!(html.contains("https://e.org/javascript:x") && html.contains('g') && html.contains('l'), "{html}");
+        if purpose == Purpose::Page {
+            // Here the page itself forbids it.
+            continue;
+        }
+        for bad in ["script", "base", "meta", "object", "/script"] {
+            assert!(!tags.iter().any(|t| t.split([' ', '\n']).next() == Some(bad)), "<{bad}> in {html}");
+        }
+        for tag in &tags {
+            assert!(!tag.contains(" on") || tag.contains("id=\""), "<{tag}> in {html}");
+            assert!(!tag.contains("srcdoc") && !tag.contains("=\"javascript") && !tag.contains("data:text"), "{tag}");
+        }
+        for word in ["b</b>", "alt=\"c\"", "<text>d</text>", ">e</a>", "https://e.org\"></iframe>"] {
+            assert!(html.contains(word), "{word} stays: {html}");
+        }
+    }
+    let page = page(HOSTILE, &Body::default(), &Page::default());
+    let rule = page.find("script-src 'none'; base-uri 'none'").unwrap();
+    assert!(rule < page.find("<title>").unwrap() && rule < page.find("alert").unwrap());
+    // A text without tags of its own is written as it always was.
+    let source = Body { purpose: Purpose::Source, ..Body::default() };
+    assert_eq!(piece("a  \nb & *c*", &source), "<p>a<br />\nb &amp; <em>c</em></p>\n");
+}
+
+#[test]
+fn addresses_that_run_something() {
+    for bad in ["javascript:x", " JavaScript:x", "java\nscript:x", "\u{1}vbscript:x", "data:text/html,x", "DATA:image/svg+xml,x"] {
+        assert!(is_script(bad), "{bad:?}");
+    }
+    for good in ["", "https://a.b/javascript:x", "javascript.md", "data:image/png;base64,x", "#javascript:"] {
+        assert!(!is_script(good), "{good:?}");
+    }
+}
+
+#[test]
+fn a_formula_is_one_whatever_its_lines_begin_with() {
+    let source = |text: &str| piece(text, &Body { purpose: Purpose::Source, ..Body::default() });
+    let of = |tex: &str| format!("<span class=\"math display\">\\[{tex}\\]</span>");
+    let text = "a\n$$\nx\n- b\n\n# c\n= d\n$$\ne\n";
+    assert_eq!(source(text), format!("<p>a\n{}\ne</p>\n", of("x\n- b\n\n# c\n= d")));
+    let quote = source("> $$\n> y\n>\n> + z\n> $$\n> f\n");
+    assert_eq!(quote, format!("<blockquote>\n<p>{}\nf</p>\n</blockquote>\n", of("y\n\n+ z")));
+    let list = source("- $$\n  u\n\n  - v\n  $$\n- $$w$$\n");
+    assert!(list.contains(&of("u\n\n- v")) && list.contains(&of("w")), "{list}");
+    assert_eq!((list.matches("<li>").count(), list.matches("<p>").count()), (2, list.matches("</p>").count()), "{list}");
+    // Two of them, one right after the other.
+    assert_eq!(source("$$\na\n$$\n$$\nb\n$$"), format!("<p>{}\n{}</p>\n", of("a"), of("b")));
+    // In code and in HTML nothing is a formula.
+    assert_eq!(source("a\n\n    $$\n    b\n    $$\n"), "<p>a</p>\n<pre><code>$$\nb\n$$\n</code></pre>\n");
+    assert!(made("<div>\n$$\nc\n$$\n</div>\n").contains("<div>\n$$\nc\n$$\n</div>"));
+    let off = Body { marks: Marks { math: false, ..Marks::default() }, ..Body::default() };
+    assert_eq!(piece("$$\na\n$$", &off), "<p>$$\na\n$$</p>\n");
+    assert_eq!(for_pandoc("==a==\n\n$$\n==b==\n$$", &Marks::default()).0, "[a]{.mark}\n\n$$\n==b==\n$$");
+}
+
+#[test]
+fn a_text_between_two_rules_is_not_lost() {
+    // Properties stand at the very beginning only.
+    let text = "One.\n\n---\nTwo: words\n---\n\n+++\nThree\n+++\n\nFour.";
+    for text in [text.to_string(), format!("---\na: 1\n---\n{text}")] {
+        for front_matter in [false, true] {
+            let html = piece(&text, &Body { front_matter, ..Body::default() });
+            for word in ["One.", "Two: words", "Three", "Four."] {
+                assert!(html.contains(word), "{word} in {html}");
+            }
+        }
+    }
+    assert_eq!(made("---\na: 1\n...\nx"), "<p>x</p>\n");
+}
+
+#[test]
+fn headings_and_notes_with_one_name() {
+    let html = made("# A\n# A\n# A-1\n# A\n\nx[^1] y[^1]\n\n[^1]: first\n\n[^1]: second\n");
+    let names: Vec<&str> = html.split(" id=\"").skip(1).map(|t| t.split('"').next().unwrap()).collect();
+    assert_eq!(names[..4], ["a", "a-1", "a-1-1", "a-2"], "{html}");
+    assert!(html.contains("<p>first") && !html.contains("second"), "{html}");
+}
+
 #[test]
 fn a_letter_gets_its_colours_at_every_word() {
     let of = |purpose| piece("```rust\nlet a = 1;\n```\n\n|a|\n|-|\n\n- [x] b", &Body { purpose, ..Body::default() });

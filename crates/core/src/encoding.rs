@@ -3,9 +3,21 @@
 //! A byte order mark says it outright; text that is valid UTF-8 is UTF-8; zeros in every other byte
 //! give UTF-16 away. What is left is an old one-byte encoding, guessed from the letters as Firefox
 //! does it. Bytes that are no text at all are told apart first.
+//!
+//! A file may have bytes in the middle of its text that are no letters. They are kept: signs that no alphabet has stand
+//! for them in the text, and when the file is saved they go back as they came.
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
-use encoding_rs::{CoderResult, EncoderResult, Encoding, UTF_8};
+use encoding_rs::{CoderResult, DecoderResult, EncoderResult, Encoding, UTF_8};
+
+/// The signs that stand for what is no letter are U+10F000 to U+10FFFF, all of which begin with these bytes in UTF-8.
+/// A file that has such signs itself has its bytes kept the same way, so there is never a doubt.
+const KEPT: [u8; 2] = [0xF4, 0x8F];
+/// Stands for the first half of a pair of UTF-16 that has no other half; the next ones follow.
+const HALF: u32 = 0x10F000;
+const LAST_HALF: u32 = 0x10F7FF;
+/// Stands for a byte 0; the other bytes follow.
+const BYTE: u32 = 0x10FF00;
 
 /// How the letters of a file are written down.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -13,6 +25,8 @@ pub struct Charset {
     kind: Kind,
     /// The file begins with a byte order mark.
     pub bom: bool,
+    /// Something in the file is no letter, and signs stand for it in the text.
+    kept: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,7 +67,7 @@ const OFFERED: &[&str] = &[
 ];
 
 impl Charset {
-    pub const UTF8: Self = Self { kind: Kind::Known(UTF_8), bom: false };
+    pub const UTF8: Self = Self { kind: Kind::Known(UTF_8), bom: false, kept: false };
 
     pub fn by_name(name: &str) -> Option<Self> {
         let kind = match name.to_ascii_uppercase().as_str() {
@@ -63,7 +77,7 @@ impl Charset {
             "UTF-32BE" => Kind::Utf32 { big: true },
             _ => Kind::Known(Encoding::for_label(name.as_bytes())?),
         };
-        Some(Self { kind, bom: !matches!(kind, Kind::Known(_)) })
+        Some(Self { kind, bom: !matches!(kind, Kind::Known(_)), kept: false })
     }
 
     pub fn offered() -> impl Iterator<Item = Self> {
@@ -121,7 +135,7 @@ impl Charset {
     /// Finds out how `bytes` are written. `None`: this is no text. `home` is the country of the
     /// person's system as a domain ("ru"): it settles short texts that could be several things.
     pub fn detect(bytes: &[u8], home: Option<&str>) -> Option<Self> {
-        let marked = |kind| Some(Self { kind, bom: true });
+        let marked = |kind| Some(Self { kind, bom: true, kept: false });
         match bytes {
             [0xEF, 0xBB, 0xBF, ..] => return marked(Kind::Known(UTF_8)),
             [0xFF, 0xFE, 0, 0, ..] if bytes.len().is_multiple_of(4) => return marked(Kind::Utf32 { big: false }),
@@ -131,23 +145,20 @@ impl Charset {
             _ => {}
         }
         if let Some(big) = looks_like_utf16(bytes) {
-            return Some(Self { kind: Kind::Utf16 { big }, bom: false });
+            return Some(Self { kind: Kind::Utf16 { big }, bom: false, kept: false });
         }
         let sample = &bytes[..bytes.len().min(64 * 1024)];
         if is_binary(sample) {
             return None;
         }
-        if std::str::from_utf8(bytes).is_ok() {
+        if std::str::from_utf8(bytes).is_ok() || mostly_utf8(bytes) {
             return Some(Self::UTF8);
         }
         let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
         detector.feed(&bytes[..bytes.len().min(1 << 20)], bytes.len() <= 1 << 20);
         let home = home.filter(|h| h.bytes().all(|b| b.is_ascii_lowercase()));
         let guess = detector.guess(home.map(str::as_bytes), Utf8Detection::Deny);
-        // Almost everything is UTF-8 with a few broken bytes, a log cut in the middle for one.
-        let broken = broken_utf8(sample);
-        let kind = if broken.0 > 0 && broken.0 * 50 < broken.1 { UTF_8 } else { guess };
-        Some(Self { kind: Kind::Known(kind), bom: false })
+        Some(Self { kind: Kind::Known(guess), bom: false, kept: false })
     }
 
     /// Whether the first bytes of a file look like text. Cheap enough for a list of files.
@@ -157,27 +168,21 @@ impl Charset {
             || !is_binary(head)
     }
 
-    /// The text, and whether some bytes meant nothing and became "�".
-    pub fn decode(&self, bytes: Vec<u8>) -> (String, bool) {
+    /// The text. What is no letter is in it too, as signs that go back to the same bytes. Also whether other bytes would
+    /// come out all the same when it is written: some old encodings have two ways to write one letter.
+    pub fn decode(&mut self, mut bytes: Vec<u8>) -> (String, bool) {
         let mark = self.mark();
-        let skip = if !mark.is_empty() && bytes.starts_with(mark) { mark.len() } else { 0 };
+        if !mark.is_empty() && bytes.starts_with(mark) {
+            bytes.drain(..mark.len());
+        }
         match self.kind {
-            Kind::Known(e) if e == UTF_8 && skip == 0 => match String::from_utf8(bytes) {
-                Ok(text) => (text, false),
-                Err(broken) => (String::from_utf8_lossy(broken.as_bytes()).into_owned(), true),
-            },
-            Kind::Known(e) => {
-                let (text, broken) = e.decode_without_bom_handling(&bytes[skip..]);
-                (text.into_owned(), broken)
-            }
-            Kind::Utf16 { big } => {
-                let e = if big { encoding_rs::UTF_16BE } else { encoding_rs::UTF_16LE };
-                let (text, broken) = e.decode_without_bom_handling(&bytes[skip..]);
-                (text.into_owned(), broken)
-            }
+            Kind::Known(e) if e == UTF_8 => (self.read_utf8(bytes), false),
+            Kind::Known(e) => self.read_old(e, &bytes),
+            Kind::Utf16 { big } => (self.read_utf16(&bytes, big), false),
             Kind::Utf32 { big } => {
-                let mut broken = !(bytes.len() - skip).is_multiple_of(4);
-                let letters = bytes[skip..].as_chunks::<4>().0.iter().map(|b| {
+                let (letters, rest) = bytes.as_chunks::<4>();
+                let mut broken = !rest.is_empty();
+                let letters = letters.iter().map(|b| {
                     let code = if big { u32::from_be_bytes(*b) } else { u32::from_le_bytes(*b) };
                     char::from_u32(code).unwrap_or_else(|| {
                         broken = true;
@@ -189,6 +194,115 @@ impl Charset {
             }
         }
     }
+
+    fn read_utf8(&mut self, bytes: Vec<u8>) -> String {
+        let bytes = match String::from_utf8(bytes) {
+            Ok(text) if find_kept(&text).is_none() => return text,
+            Ok(text) => text.into_bytes(),
+            Err(broken) => broken.into_bytes(),
+        };
+        self.kept = true;
+        let own = memchr::memmem::find(&bytes, &KEPT).is_some();
+        let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
+        for chunk in bytes.utf8_chunks() {
+            let mut valid = chunk.valid();
+            while own && let Some(at) = find_kept(valid) {
+                out.push_str(&valid[..at]);
+                out.extend(valid.as_bytes()[at..at + 4].iter().map(|b| sign_of_byte(*b)));
+                valid = &valid[at + 4..];
+            }
+            out.push_str(valid);
+            out.extend(chunk.invalid().iter().map(|b| sign_of_byte(*b)));
+        }
+        out
+    }
+
+    fn read_utf16(&mut self, bytes: &[u8], big: bool) -> String {
+        let encoding = if big { encoding_rs::UTF_16BE } else { encoding_rs::UTF_16LE };
+        let (text, broken) = encoding.decode_without_bom_handling(bytes);
+        if !broken && find_kept(&text).is_none() {
+            return text.into_owned();
+        }
+        self.kept = true;
+        let (units, rest) = bytes.as_chunks::<2>();
+        let units = units.iter().map(|b| if big { u16::from_be_bytes(*b) } else { u16::from_le_bytes(*b) });
+        let mut out = String::with_capacity(text.len());
+        for letter in char::decode_utf16(units) {
+            match letter {
+                Ok(letter) if (letter as u32) < HALF => out.push(letter),
+                Ok(letter) => out.extend(letter.encode_utf16(&mut [0; 2]).iter().map(|unit| sign_of_half(*unit))),
+                Err(half) => out.push(sign_of_half(half.unpaired_surrogate())),
+            }
+        }
+        // The file ends in the middle of a letter.
+        out.extend(rest.iter().map(|b| sign_of_byte(*b)));
+        out
+    }
+
+    fn read_old(&mut self, encoding: &'static Encoding, bytes: &[u8]) -> (String, bool) {
+        let (text, broken) = encoding.decode_without_bom_handling(bytes);
+        let mut text = text.into_owned();
+        if broken {
+            self.kept = true;
+            text.clear();
+            let mut decoder = encoding.new_decoder_without_bom_handling();
+            let mut from = 0;
+            loop {
+                text.reserve((bytes.len() - from).max(4096));
+                let (result, read) = decoder.decode_to_string_without_replacement(&bytes[from..], &mut text, true);
+                from += read;
+                match result {
+                    DecoderResult::InputEmpty => break,
+                    DecoderResult::OutputFull => {}
+                    DecoderResult::Malformed(length, after) => {
+                        let end = from - after as usize;
+                        text.extend(bytes[end - length as usize..end].iter().map(|b| sign_of_byte(*b)));
+                    }
+                }
+            }
+        }
+        // Where every byte is a letter of its own there is one way to write it. Chinese, Japanese and Korean are looked
+        // at closely.
+        let same = encoding.is_single_byte() || self.bytes_of(&text).is_some_and(|back| back == bytes);
+        (text, !same)
+    }
+
+    /// The text as it would be written. None: it has a letter this encoding has no place for.
+    fn bytes_of(&self, text: &str) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(text.len());
+        let mut writer = Writer::new(*self, &mut out);
+        writer.push(text, &mut out);
+        writer.finish(&mut out).is_none().then_some(out)
+    }
+
+    /// For a file whose bytes are no UTF-8 now: signs in the text that stand for bytes go back into it as bytes, even if
+    /// where the text came from has been forgotten since, as it is when a draft is read again.
+    pub fn keeping(self, text: &ropey::Rope, old: impl FnOnce() -> Option<Vec<u8>>) -> Self {
+        let has = !self.kept && self.is_utf8() && text.chunks().any(|chunk| find_kept(chunk).is_some());
+        let kept = self.kept || has && old().is_some_and(|old| std::str::from_utf8(&old).is_err());
+        Self { kept, ..self }
+    }
+}
+
+fn find_kept(text: &str) -> Option<usize> {
+    memchr::memmem::find(text.as_bytes(), &KEPT)
+}
+
+fn sign_of_byte(byte: u8) -> char {
+    char::from_u32(BYTE + byte as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+fn sign_of_half(unit: u16) -> char {
+    char::from_u32(HALF + (unit as u32).saturating_sub(0xD800)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// Whether a letter of the text only stands for bytes that are no letter. To be shown as such.
+pub fn is_no_letter(letter: char) -> bool {
+    matches!(letter as u32, HALF..=LAST_HALF | BYTE..)
+}
+
+fn bytes_of_unit(unit: u16, big: bool) -> [u8; 2] {
+    if big { unit.to_be_bytes() } else { unit.to_le_bytes() }
 }
 
 /// Turns pieces of text into the bytes of a file.
@@ -197,6 +311,8 @@ pub struct Writer {
     encoder: Option<encoding_rs::Encoder>,
     /// A letter this encoding has no place for.
     pub missing: Option<char>,
+    /// The half of a letter the file ended with.
+    rest: Option<u8>,
 }
 
 impl Writer {
@@ -206,14 +322,34 @@ impl Writer {
             Kind::Known(e) if e != UTF_8 => Some(e.new_encoder()),
             _ => None,
         };
-        Self { charset, encoder, missing: None }
+        Self { charset, encoder, missing: None, rest: None }
     }
 
     pub fn push(&mut self, mut text: &str, out: &mut Vec<u8>) {
+        while self.charset.kept
+            && let Some(at) = find_kept(text)
+        {
+            self.letters(&text[..at], out);
+            let sign = text[at..].chars().next().map_or(0, u32::from);
+            match (self.charset.kind, sign) {
+                (Kind::Known(_), BYTE..) => out.push(sign as u8),
+                // Anywhere but at the end it would tear all letters after it apart.
+                (Kind::Utf16 { .. }, BYTE..) => self.rest = Some(sign as u8),
+                (Kind::Utf16 { big }, HALF..=LAST_HALF) => {
+                    out.extend_from_slice(&bytes_of_unit((sign - HALF + 0xD800) as u16, big));
+                }
+                _ => self.letters(&text[at..at + 4], out),
+            }
+            text = &text[at + 4..];
+        }
+        self.letters(text, out);
+    }
+
+    fn letters(&mut self, mut text: &str, out: &mut Vec<u8>) {
         match self.charset.kind {
-            Kind::Utf16 { big } => text.encode_utf16().for_each(|unit| {
-                out.extend_from_slice(&if big { unit.to_be_bytes() } else { unit.to_le_bytes() });
-            }),
+            Kind::Utf16 { big } => {
+                text.encode_utf16().for_each(|unit| out.extend_from_slice(&bytes_of_unit(unit, big)));
+            }
             Kind::Utf32 { big } => text.chars().for_each(|c| {
                 let code = c as u32;
                 out.extend_from_slice(&if big { code.to_be_bytes() } else { code.to_le_bytes() });
@@ -247,6 +383,7 @@ impl Writer {
             let (result, ..) = encoder.encode_from_utf8_to_vec("", out, true);
             debug_assert!(matches!(result, CoderResult::InputEmpty));
         }
+        out.extend(self.rest);
         self.missing
     }
 }
@@ -279,25 +416,35 @@ fn is_binary(sample: &[u8]) -> bool {
     let zeros = memchr::memchr_iter(0, sample).count();
     if zeros > 0 {
         // A log may be padded with a zero here and there; a program or a picture is full of them.
-        let text = std::str::from_utf8(sample).is_ok() || broken_utf8(sample).0 == 0;
+        let text = is_utf8_so_far(sample);
         return !text || zeros * 500 > sample.len();
     }
     let odd = sample.iter().filter(|b| matches!(b, 1..=8 | 14..=26 | 28..=31 | 127)).count();
     odd * 20 > sample.len()
 }
 
-/// How many places are no UTF-8, and how many letters outside ASCII are. The cut at the end of a
-/// sample does not count.
-fn broken_utf8(sample: &[u8]) -> (usize, usize) {
-    let (mut broken, mut letters) = (0, 0);
-    for chunk in sample.utf8_chunks() {
+/// UTF-8, but the last letter may be cut.
+fn is_utf8_so_far(sample: &[u8]) -> bool {
+    std::str::from_utf8(sample).map_or_else(|error| error.error_len().is_none(), |_| true)
+}
+
+/// UTF-8 with a few broken bytes in it, or cut in the middle of a letter like the rest of a log. In the old encodings
+/// hardly any two letters look like UTF-8 by chance. All of the file is looked at: the first broken byte may stand far
+/// down.
+fn mostly_utf8(bytes: &[u8]) -> bool {
+    let cut = bytes.iter().take(3).take_while(|b| matches!(b, 0x80..=0xBF)).count();
+    let (mut broken, mut letters, mut last) = (0, 0, &[][..]);
+    for chunk in bytes[cut..].utf8_chunks() {
         letters += chunk.valid().bytes().filter(|b| *b >= 0xC0).count();
-        broken += !chunk.invalid().is_empty() as usize;
+        last = chunk.invalid();
+        broken += !last.is_empty() as usize;
+        if broken > 1000 && broken * 10 > letters {
+            return false;
+        }
     }
-    if sample.utf8_chunks().last().is_some_and(|c| (1..4).contains(&c.invalid().len())) {
-        broken = broken.saturating_sub(1);
-    }
-    (broken, letters)
+    // Something broken in the last piece is the end of the file.
+    let cut = last.first().is_some_and(|b| *b >= 0xC0) as usize;
+    (broken - cut) * 10 < letters
 }
 
 /// What stands at the end of a line.
@@ -349,20 +496,27 @@ impl LineEnding {
         }
     }
 
-    /// Writes a piece of the text with its line ends as they are in the file.
-    pub fn put(self, text: &str, mut write: impl FnMut(&str)) {
+    /// Writes a piece of the text with its line ends as they are in the file. `after_cr` goes from one piece to the next:
+    /// the last one ended with a CR.
+    pub fn put(self, text: &str, after_cr: &mut bool, mut write: impl FnMut(&str)) {
         let end = match self {
             Self::Lf | Self::Mixed => return write(text),
             Self::CrLf => "\r\n",
             Self::Cr => "\r",
         };
+        // A text that had several kinds until now has some CRs of its own: "\r\n" is one end of a line, not two.
+        let bytes = text.as_bytes();
         let mut from = 0;
-        for at in memchr::memchr_iter(b'\n', text.as_bytes()) {
+        for at in memchr::memchr2_iter(b'\r', b'\n', bytes) {
             write(&text[from..at]);
-            write(end);
+            let before = if at > 0 { bytes[at - 1] == b'\r' } else { *after_cr };
+            if bytes[at] == b'\r' || !before {
+                write(end);
+            }
             from = at + 1;
         }
         write(&text[from..]);
+        *after_cr = bytes.last().map_or(*after_cr, |last| *last == b'\r');
     }
 }
 
@@ -384,6 +538,7 @@ fn without_cr(text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chance::chance;
 
     const PANGRAM: &str = "Съешь же ещё этих мягких французских булок, да выпей чаю.\r\nВторая строка — с тире.\r\n";
 
@@ -406,7 +561,7 @@ mod tests {
             ("UTF-8", "UTF-8"),
         ] {
             let bytes = bytes_of(name, &text);
-            let found = Charset::detect(&bytes, Some("ru")).unwrap();
+            let mut found = Charset::detect(&bytes, Some("ru")).unwrap();
             assert_eq!(found.name(), shown, "{name}");
             assert_eq!(found.decode(bytes).0, text, "{name}");
         }
@@ -420,7 +575,7 @@ mod tests {
             let mut writer = Writer::new(charset, &mut bytes);
             writer.push(PANGRAM, &mut bytes);
             writer.finish(&mut bytes);
-            let found = Charset::detect(&bytes, None).unwrap();
+            let mut found = Charset::detect(&bytes, None).unwrap();
             assert_eq!(found, charset);
             assert_eq!(found.decode(bytes).0, PANGRAM);
         }
@@ -461,8 +616,144 @@ mod tests {
             let (plain, found) = LineEnding::take(text.to_string());
             assert_eq!(found, Some(ending));
             let mut back = String::new();
-            ending.put(&plain, |piece| back.push_str(piece));
+            ending.put(&plain, &mut false, |piece| back.push_str(piece));
             assert_eq!(back, text);
+        }
+    }
+
+    #[test]
+    fn several_kinds_of_line_ends_become_one_kind() {
+        for (ending, wanted) in [(LineEnding::CrLf, "a\r\nb\r\n\r\nc\r\nd"), (LineEnding::Cr, "a\rb\r\rc\rd")] {
+            let text = "a\r\nb\n\nc\rd";
+            for cut in 0..=text.len() {
+                let (mut out, mut after_cr) = (String::new(), false);
+                for piece in [&text[..cut], "", &text[cut..]] {
+                    ending.put(piece, &mut after_cr, |piece| out.push_str(piece));
+                }
+                assert_eq!(out, wanted, "cut at {cut}");
+            }
+        }
+    }
+
+    /// What comes out when a file is read and written again.
+    fn there_and_back(mut charset: Charset, bytes: &[u8]) -> (String, Vec<u8>, bool) {
+        let (text, other) = charset.decode(bytes.to_vec());
+        let (plain, ending) = LineEnding::take(text.clone());
+        let mut out = Vec::new();
+        let mut writer = Writer::new(charset, &mut out);
+        ending.unwrap_or(LineEnding::Lf).put(&plain, &mut false, |piece| writer.push(piece, &mut out));
+        let missing = writer.finish(&mut out);
+        assert!(missing.is_none() || other, "{} cannot be written: {missing:?} {bytes:02X?}", charset.name());
+        (text, out, other)
+    }
+
+    #[test]
+    fn bytes_that_are_no_letters_come_back() {
+        let of = |name: &str| Charset::by_name(name).unwrap();
+        let without = |name: &str| Charset { bom: false, ..of(name) };
+        let samples: [(Charset, &[u8]); 9] = [
+            (Charset::UTF8, b"ab\xFFcd \xD0\x9F\xD1 \xF0\x9F\x98"),
+            // The signs that stand for bytes, written in the file itself.
+            (Charset::UTF8, "a\u{10FF85}\u{10F000}\u{10FFFF}b".as_bytes()),
+            (Charset { bom: true, ..Charset::UTF8 }, b"\xEF\xBB\xBF\xEF\xBB\xBFa\xC0"),
+            // Halves of pairs, the signs themselves, and an odd byte at the end.
+            (without("UTF-16LE"), b"a\0\x00\xD8b\0\x00\xDC\x01\xDC\xFE\xDB\x85\xDFc\0d"),
+            (of("UTF-16BE"), b"\xFE\xFF\xD8\x00\0a\xDB\xFF\xDF\x85\x04"),
+            (of("windows-1253"), b"\xC1\xAA\xD2 \xFF"),
+            (of("windows-1255"), b"\xD9\xDA\xFB\xFC"),
+            (of("Shift_JIS"), b"\x82\xA0\x82 \xFF\x81"),
+            (of("gb18030"), b"\xC4\xE3\x81\x30\x81a\xFF"),
+        ];
+        for (charset, bytes) in samples {
+            let (text, back, other) = there_and_back(charset, bytes);
+            assert_eq!((&back[..], other), (bytes, false), "{} {text:?}", charset.name());
+        }
+        // One letter written in two ways: the other one comes out, and that is told.
+        let (text, back, other) = there_and_back(of("Shift_JIS"), b"\xED\x40\xFA\x5C");
+        assert!(other && !text.contains('\u{FFFD}') && back != b"\xED\x40\xFA\x5C", "{text:?} {back:02X?}");
+    }
+
+    #[test]
+    fn every_byte_of_the_old_encodings_comes_back() {
+        let all: Vec<u8> = (0..=255).collect();
+        for charset in Charset::offered() {
+            let Kind::Known(encoding) = charset.kind else { continue };
+            if encoding.is_single_byte() {
+                assert_eq!(there_and_back(charset, &all).1, all, "{}", charset.name());
+            }
+        }
+    }
+
+    #[test]
+    fn any_file_is_written_as_it_was_read() {
+        let pieces: [&[u8]; 16] = [
+            b"word ",
+            "Привет ".as_bytes(),
+            "😄".as_bytes(),
+            b"\r\n",
+            b"\n",
+            b"\r",
+            b"\0",
+            b"\xFF",
+            b"\xD0",
+            b"\x9F\x98",
+            b"\xEF\xBB\xBF",
+            b"\xCF\xF0\xE8\xE2\xE5\xF2 ",
+            "\u{10FF80}\u{10F123}".as_bytes(),
+            b"\x00\xD8",
+            b"h\0i\0",
+            b"\x1B$B",
+        ];
+        for seed in 1..3000 {
+            let mut next = chance(seed);
+            let mut bytes = Vec::new();
+            for _ in 0..next(12) {
+                // Mostly a few kinds, so that whole files of one encoding come up too.
+                let piece = pieces[next(if seed % 2 == 0 { 6 } else { pieces.len() })];
+                bytes.extend_from_slice(piece);
+                if next(9) == 0 {
+                    bytes.push(next(256) as u8);
+                }
+            }
+            for home in [None, Some("ru")] {
+                if let Some(found) = Charset::detect(&bytes, home) {
+                    let (text, back, other) = there_and_back(found, &bytes);
+                    assert!(other || back == bytes, "{} {bytes:02X?} {text:?}", found.name());
+                }
+            }
+            for charset in Charset::offered() {
+                let charset = charset.as_in(&bytes);
+                let (text, back, other) = there_and_back(charset, &bytes);
+                assert!(other || back == bytes, "{} {bytes:02X?} {text:?}", charset.name());
+                let exact = match charset.kind {
+                    Kind::Known(encoding) => encoding == UTF_8 || encoding.is_single_byte(),
+                    Kind::Utf16 { .. } => true,
+                    Kind::Utf32 { .. } => false,
+                };
+                assert!(!(exact && other), "{} keeps everything: {bytes:02X?}", charset.name());
+            }
+        }
+    }
+
+    #[test]
+    fn a_broken_byte_does_not_make_another_encoding_of_a_text() {
+        let long = "Строка журнала номер один.\n".repeat(4000);
+        let mut far = long.clone().into_bytes();
+        assert!(far.len() > 64 * 1024);
+        far.push(0xFF);
+        far.extend_from_slice("конец\n".as_bytes());
+        let cut = &long.as_bytes()[1..long.len() - 2];
+        let short = &"Привет ми".as_bytes()[..16];
+        let french = ["é été à".as_bytes(), b"\xC3"].concat();
+        for bytes in [&far[..], cut, &long.as_bytes()[..long.len() - 3], short, &french] {
+            assert!(Charset::detect(bytes, Some("ru")).unwrap().is_utf8(), "{} bytes", bytes.len());
+        }
+        // What is really old stays what it is.
+        for name in ["windows-1251", "KOI8-U", "IBM866"] {
+            for text in [PANGRAM.to_string(), PANGRAM.repeat(500), "Моё её ёж, раб.".into()] {
+                let bytes = bytes_of(name, &text.replace('—', "-"));
+                assert!(!Charset::detect(&bytes, Some("ru")).unwrap().is_utf8(), "{name} {text:.20}");
+            }
         }
     }
 }
