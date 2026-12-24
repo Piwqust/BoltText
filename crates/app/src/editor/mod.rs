@@ -3,6 +3,7 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
+pub mod clipboard;
 mod commands;
 mod element;
 mod heights;

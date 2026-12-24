@@ -1920,6 +1920,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "folio-core",
+ "folio-spell",
  "gpui-kit",
  "raw-window-handle",
  "regex",

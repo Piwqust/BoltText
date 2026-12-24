@@ -8,6 +8,8 @@ mod math;
 
 use std::{fmt::Write as _, path::PathBuf};
 
+pub use body::{file_address, for_pandoc};
+
 use crate::syntax::Language;
 
 /// Three looks in one file, each after a line `/*= name */`.
@@ -120,8 +122,8 @@ pub struct Letters {
 /// The sheet a page is printed on. Sizes in millimetres.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Paper {
-    pub width: f32,
-    pub height: f32,
+    /// Width and height; nothing: whatever lies in the printer.
+    pub size: Option<(f32, f32)>,
     /// Top, right, bottom, left.
     pub margins: [f32; 4],
     pub header: Running,
@@ -241,11 +243,11 @@ impl Page {
 impl Paper {
     fn style(&self, page: &Page, out: &mut String) {
         let [top, right, bottom, left] = self.margins;
-        let _ = writeln!(
-            out,
-            "@page {{ size: {}mm {}mm; margin: {top}mm {right}mm {bottom}mm {left}mm;",
-            self.width, self.height
-        );
+        out.push_str("@page {");
+        if let Some((width, height)) = self.size {
+            let _ = write!(out, " size: {width}mm {height}mm;");
+        }
+        let _ = writeln!(out, " margin: {top}mm {right}mm {bottom}mm {left}mm;");
         for (edge, running) in [("top", &self.header), ("bottom", &self.footer)] {
             if running.parts.iter().all(|p| p.trim().is_empty()) {
                 continue;

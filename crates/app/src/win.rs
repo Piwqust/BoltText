@@ -1,6 +1,15 @@
 //! The few things asked of Windows directly.
 
-use std::{ffi::c_void, mem, path::Path, ptr};
+pub mod clipboard;
+pub mod run;
+
+use std::{
+    ffi::c_void,
+    mem,
+    path::Path,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use gpui_kit::Window;
 use raw_window_handle::RawWindowHandle;
@@ -36,6 +45,17 @@ use windows_sys::Win32::{
         },
     },
 };
+
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// From now on no window of this program is to be seen: a check is running.
+pub fn hide_everything() {
+    HIDDEN.store(true, Ordering::Relaxed);
+}
+
+pub fn is_hidden() -> bool {
+    HIDDEN.load(Ordering::Relaxed)
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -93,6 +113,15 @@ pub fn park(hwnd: isize, (w, h): (f32, f32)) {
         let (w, h) = ((w * scale).round() as i32, (h * scale).round() as i32);
         SetWindowPos(hwnd, ptr::null_mut(), -32000, -32000, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
     }
+}
+
+/// Gives a new window a frame that goes with the theme.
+pub fn dress(window: &mut Window, cx: &mut gpui_kit::App) -> isize {
+    use crate::theme::{Look, look};
+    let hwnd = handle(window);
+    dark_frame(hwnd, look(cx).dark);
+    window.observe_global::<Look>(cx, move |_, cx| dark_frame(hwnd, look(cx).dark)).detach();
+    hwnd
 }
 
 /// A picture of the window as a BMP, also when it is parked outside the screen.

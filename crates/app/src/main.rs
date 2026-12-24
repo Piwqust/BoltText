@@ -18,6 +18,7 @@
 extern crate gpui_kit as gpui;
 
 mod commands;
+mod controls;
 mod drive;
 mod editor;
 mod hex;
@@ -40,7 +41,6 @@ use gpui_kit::{
 
 use crate::{
     settings::{Session, Settings},
-    theme::look,
     workspace::{Request, Workspace},
 };
 
@@ -59,6 +59,9 @@ fn main() {
             Some("--offscreen") => offscreen = true,
             _ => files.push(std::path::absolute(&arg).unwrap_or_else(|_| arg.into())),
         }
+    }
+    if offscreen {
+        win::hide_everything();
     }
     let alone = offscreen || data.is_some();
     if !alone && win::hand_over(&win::pipe_name(), &files) {
@@ -130,9 +133,7 @@ fn main() {
                     tick("first frame begins");
                     window.on_next_frame(|_, _| tick("second frame"));
                 });
-                let hwnd = win::handle(window);
-                win::dark_frame(hwnd, look(cx).dark);
-                window.observe_global::<theme::Look>(cx, move |_, cx| win::dark_frame(hwnd, look(cx).dark)).detach();
+                let hwnd = win::dress(window, cx);
                 let closing = workspace.clone();
                 window.on_window_should_close(cx, move |_, cx| {
                     closing.update(cx, |workspace, cx| workspace.finish(cx));

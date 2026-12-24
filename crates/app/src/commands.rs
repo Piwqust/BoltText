@@ -55,6 +55,11 @@ impl Command {
         t(self.english, self.russian)
     }
 
+    /// In English and in Russian.
+    pub fn titles(&self) -> (&'static str, &'static str) {
+        (self.english, self.russian)
+    }
+
     pub fn action(&self) -> Box<dyn Action> {
         (self.make)()
     }

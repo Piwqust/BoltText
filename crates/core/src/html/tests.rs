@@ -12,7 +12,8 @@ fn a_page_has_the_text_and_coloured_code() {
     assert!(page.contains("<table>") && page.contains("<span class=\"k\">let</span>") && page.contains("&lt;"));
     assert!(!page.contains("secret"));
     // Nothing is fetched from anywhere, and nothing in the text runs.
-    assert!(!page.contains("http://") && !page.contains("https://") && page.contains("script-src 'none'"));
+    let addresses = page.replace("http://www.w3.org/2000/svg", "");
+    assert!(!addresses.contains("http://") && !addresses.contains("https://") && page.contains("script-src 'none'"));
 }
 
 #[test]
@@ -133,7 +134,7 @@ fn files_beside_the_text_are_found() {
     let text = "![x](<мои картинки/a b.png>) ![y](мои%20картинки/a%20b.png?raw=true) ![z](https://e.org/a.png)\n\n<img src=\"мои картинки/a b.png\" width=\"20\">\n\n[other](b.md#part) [here](#x) [mail](mailto:a@b.c)";
     let mut body = Body { folder: Some(dir.path().into()), ..Body::default() };
     let html = piece(text, &body);
-    let folder = super::body::file_address(dir.path());
+    let folder = file_address(dir.path());
     assert!(folder.starts_with("file:///"), "{folder}");
     let picture = format!("{folder}/%D0%BC%D0%BE%D0%B8%20%D0%BA%D0%B0%D1%80%D1%82%D0%B8%D0%BD%D0%BA%D0%B8/a%20b.png");
     assert!(html.matches(&picture).count() >= 2, "{html}");
@@ -150,7 +151,7 @@ fn a_sheet_has_its_size_and_its_running_lines() {
     let header =
         Running { parts: ["{title}".into(), String::new(), "{page} / {pages} \"x\"".into()], size: 12.0, line: true };
     let paper =
-        Paper { width: 210.0, height: 297.0, margins: [20.0, 15.0, 20.0, 15.0], header, footer: Running::default() };
+        Paper { size: Some((210.0, 297.0)), margins: [20.0, 15.0, 20.0, 15.0], header, footer: Running::default() };
     let style = Page { title: "Т\\</style>".into(), paper: Some(paper), print_at_once: true, ..Page::default() };
     let page = page("<script>alert(1)</script>", &Body::default(), &style);
     assert!(page.contains("@page { size: 210mm 297mm; margin: 20mm 15mm 20mm 15mm;"), "{page}");
@@ -182,4 +183,13 @@ fn the_looks_and_the_own_style() {
     let page = page("x", &Body::default(), &own);
     assert!(page.contains("prefers-color-scheme: dark") && page.contains("--size: 15px; --leading: 1.4;"), "{page}");
     assert!(page.contains("p { color: red }") && page.matches("</style>").count() == 1, "{page}");
+}
+
+#[test]
+fn pandoc_gets_what_it_knows() {
+    let read = |text: &str| for_pandoc(text, &Marks::default());
+    assert_eq!(read("a ==b *c*== `==d==`\n\n[TOC]\n\nx"), ("a [b *c*]{.mark} `==d==`\n\n\nx".into(), true));
+    assert_eq!(read("+++\na = 1\n+++\nx == y"), ("\nx == y".into(), false));
+    assert_eq!(read("---\ntitle: a\n---\nx").0, "---\ntitle: a\n---\nx");
+    assert_eq!(read("&amp; ==a==").0, "&amp; ==a==", "never a sign in the wrong place");
 }

@@ -4,6 +4,7 @@
 //! ```text
 //! size 1280 820 · open path · do ToggleLive · theme Midnight dark · set text_size 18
 //! click x y [count] [ctrl|shift] [right] · move x y · drag x1 y1 x2 y2 · wheel x y lines
+//! window last (the steps after it go to the window opened last) · window main
 //! key ctrl-f · type some text · wait 300 · shot file.bmp · frames 120 (scrolls and tells how long a frame took)
 //! ```
 
@@ -27,6 +28,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
     // The steps live as long as the program, which ends with them.
     let text: &'static str = Box::leak(text.into_boxed_str());
     cx.spawn(async move |cx: &mut AsyncApp| {
+        let (first, mut window, mut hwnd) = (window, window, hwnd);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let words: Vec<&str> = line.split_whitespace().collect();
             let number = |i: usize| words.get(i).and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
@@ -37,6 +39,11 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
             let mut rest = 50;
             match words[0] {
                 "wait" => rest = number(1) as u64,
+                "window" => {
+                    let other = cx.update(|cx| cx.windows()).into_iter().rfind(|w| *w != first);
+                    window = other.filter(|_| has("last")).unwrap_or(first);
+                    hwnd = window.update(cx, |_, window, _| win::handle(window)).unwrap_or(hwnd);
+                }
                 "size" => drop(window.update(cx, |_, window, _| window.resize(size(px(number(1)), px(number(2)))))),
                 "open" => {
                     let path = PathBuf::from(&line["open ".len()..]);
@@ -78,6 +85,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                             "typewriter" => s.typewriter = on,
                             "wrap" => s.wrap = on,
                             "sidebar" => s.sidebar = on,
+                            "language" => s.language = Some(value.into()),
                             "zoom" => s.interface_zoom = value.parse().expect("a number"),
                             other => println!("what is “{other}”?"),
                         }
@@ -131,7 +139,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
             }
             cx.background_executor().timer(Duration::from_millis(rest)).await;
         }
-        let _ = window.update(cx, |_, _, cx| workspace.update(cx, |workspace, cx| workspace.finish(cx)));
+        let _ = first.update(cx, |_, _, cx| workspace.update(cx, |workspace, cx| workspace.finish(cx)));
         cx.update(|cx| cx.quit());
     })
     .detach();

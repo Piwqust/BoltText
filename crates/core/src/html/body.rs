@@ -41,7 +41,7 @@ pub fn make(text: &str, body: &Body) -> Made {
     if let (Some((language, inside)), true) = (front, body.front_matter) {
         writer.raw(front_matter(language, inside, body));
     }
-    let events = pair_marks(read(text, body), &body.marks);
+    let events = pair_marks(read(text, body), &body.marks, &mut Vec::new());
     writer.headings = headings(&events, body.numbers);
     for (event, range) in events {
         writer.event(event, &text[range]);
@@ -52,6 +52,39 @@ pub fn make(text: &str, body: &Body) -> Made {
         html = html.replace("<table>", "<table border=\"1\" cellpadding=\"6\" style=\"border-collapse: collapse\">");
     }
     Made { html, fonts: writer.math.style() }
+}
+
+/// The text as Pandoc reads it: `==marker==` is `[marker]{.mark}` there. Front matter it does not know goes, and so does
+/// the line `[TOC]`; whether there was one is told.
+pub fn for_pandoc(text: &str, marks: &Marks) -> (String, bool) {
+    let text = other_front_matter(text).1;
+    let text = match text.strip_prefix("+++\n").and_then(|rest| Some(&rest[rest.find("\n+++")? + 4..])) {
+        Some(rest) => rest,
+        None => text,
+    };
+    let body = Body { marks: Marks { sub_sup: false, ..*marks }, ..Body::default() };
+    let mut places = Vec::new();
+    pair_marks(read(text, &body), &body.marks, &mut places);
+    let mut edits: Vec<(usize, &str)> = places.iter().flat_map(|(a, b)| [(*a, "["), (*b, "]{.mark}")]).collect();
+    // An entity before a sign moves it in the source.
+    edits.retain(|(at, _)| text[..].get(*at..*at + 2) == Some("=="));
+    if edits.len() != places.len() * 2 {
+        edits.clear();
+    }
+    edits.sort_unstable();
+    let (mut out, mut done) = (String::with_capacity(text.len() + edits.len() * 8), 0);
+    for (at, with) in edits {
+        out.push_str(&text[done..at]);
+        out.push_str(with);
+        done = at + 2;
+    }
+    out.push_str(&text[done..]);
+    let is_toc = |line: &str| line.trim().eq_ignore_ascii_case("[toc]");
+    let toc = out.lines().any(is_toc);
+    if toc {
+        out = out.lines().filter(|line| !is_toc(line)).collect::<Vec<_>>().join("\n");
+    }
+    (out, toc)
 }
 
 fn options(body: &Body) -> Options {
@@ -124,7 +157,7 @@ const OWN: [Own; 3] = [Own::Marker, Own::Sup, Own::Sub];
 
 /// Pairs `==marker==`, `x^2^` and `H~2~O`. Both signs must stand in the same piece of the text; other marks may stand
 /// between them.
-fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks) -> Vec<Piece<'a>> {
+fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks, places: &mut Vec<(usize, usize)>) -> Vec<Piece<'a>> {
     let wanted: Vec<Own> =
         OWN.into_iter().filter(|own| if *own == Own::Marker { marks.highlight } else { marks.sub_sup }).collect();
     let has = |text: &str| wanted.iter().any(|own| text.contains(own.sign()));
@@ -134,6 +167,8 @@ fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks) -> Vec<Piece<'a>> {
     struct Sign {
         own: Own,
         at: usize,
+        /// Counted from the beginning of the source, if nothing in the piece is written differently there.
+        source: usize,
         inside: usize,
         opens: bool,
         closes: bool,
@@ -179,6 +214,7 @@ fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks) -> Vec<Piece<'a>> {
                     signs.push(Sign {
                         own,
                         at: place,
+                        source: range.start + at,
                         inside: around.last().copied().unwrap_or_default(),
                         opens: after.is_none_or(|c| !c.is_whitespace()),
                         closes: before.is_none_or(|c| !c.is_whitespace()),
@@ -193,7 +229,7 @@ fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks) -> Vec<Piece<'a>> {
     }
     let mut open: [Option<usize>; OWN.len()] = [None; OWN.len()];
     for n in 0..signs.len() {
-        let Sign { own, at, inside, opens, closes } = signs[n];
+        let Sign { own, at, source, inside, opens, closes } = signs[n];
         let slot = &mut open[own as usize];
         let fits = |first: &Sign| {
             // What stands above or below the line is one word.
@@ -208,6 +244,9 @@ fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks) -> Vec<Piece<'a>> {
         match *slot {
             Some(first) if closes && fits(&signs[first]) => {
                 let (start, end) = own.tags();
+                if own == Own::Marker {
+                    places.push((signs[first].source, source));
+                }
                 out[signs[first].at].0 = Event::InlineHtml(start.into());
                 out[at].0 = Event::InlineHtml(end.into());
                 *slot = None;
@@ -798,7 +837,7 @@ fn whole_address(address: &str, folder: Option<&Path>) -> Option<String> {
 }
 
 /// The address of a file as a browser reads it.
-pub(crate) fn file_address(path: &Path) -> String {
+pub fn file_address(path: &Path) -> String {
     let mut clean = PathBuf::new();
     for part in path.components() {
         match part {
