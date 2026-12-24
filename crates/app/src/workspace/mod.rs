@@ -64,7 +64,7 @@ use crate::{
     desk,
     editor::{Editor, EditorEvent},
     hex::HexView,
-    i18n::{self, t},
+    i18n::{self, quoted, t},
     palette::{Choice, Mode, Palette, PaletteEvent, What},
     picture::{self, PictureView},
     settings::{self, Appearance, OpenFile, Rail, Settings, WindowState},
@@ -165,6 +165,8 @@ actions!(
         ShowMarkdownHelp,
         ShowKeys,
         OpenSettingsFile,
+        ShowNews,
+        ReportProblem,
         About,
         ShowMenu,
         KeepTab,
@@ -255,6 +257,8 @@ pub struct Request {
     pub preview: bool,
     /// If there is no such file, it is a new one.
     pub create: bool,
+    /// Shown while the keys stay in the side panel.
+    pub aside: bool,
 }
 
 impl Request {
@@ -465,12 +469,10 @@ impl Workspace {
         let (file, heading) =
             address.split_once('#').map_or((address.as_str(), None), |(f, h)| (f, Some(h.to_string())));
         if file.is_empty() {
-            // A heading of this text, by its name as GitHub writes it.
-            let wanted = heading.unwrap_or_default();
-            let line = editor
-                .read(cx)
-                .doc()
-                .and_then(|d| d.headings.iter().find(|h| html::anchor(&h.title) == wanted).map(|h| h.line));
+            let wanted = desk::plain(&heading.unwrap_or_default());
+            let line = editor.read(cx).doc().and_then(|doc| {
+                line_of(doc.headings.iter().map(|heading| (heading.title.as_str(), heading.line)), &wanted)
+            });
             if let Some(line) = line {
                 editor.update(cx, |editor, cx| editor.go_to(line, 0, cx));
             }
@@ -485,7 +487,8 @@ impl Workspace {
             None => self.go_to_file(path, nowhere, window, cx),
             Some(there) => {
                 // Windows would tell that computer who is asking, just to see whether the file is there.
-                let title = format!("{} «{there}»?", t("Open a file from the computer", "Открыть файл с компьютера"));
+                let name = quoted(&there);
+                let title = format!("{} {name}?", t("Open a file from the computer", "Открыть файл с компьютера"));
                 let body = format!(
                     "{}\n{}",
                     path.display(),
@@ -517,6 +520,23 @@ impl Workspace {
     }
 }
 
+/// The line of the heading a link names as GitHub does, and as an exported page does. The second of one name is `name-1`.
+fn line_of<'a>(headings: impl IntoIterator<Item = (&'a str, usize)>, wanted: &str) -> Option<usize> {
+    let wanted = wanted.to_lowercase();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    headings.into_iter().find_map(|(title, line)| {
+        let name = html::anchor(title);
+        let mut own = name.clone();
+        while seen.contains_key(&own) {
+            let again = seen.entry(name.clone()).or_default();
+            *again += 1;
+            own = format!("{name}-{again}");
+        }
+        seen.insert(own.clone(), 0);
+        (own == wanted).then_some(line)
+    })
+}
+
 /// Whether an address goes to the program of the person that opens addresses. Only these kinds do: others may start
 /// something.
 fn is_for_browser(address: &str) -> bool {
@@ -529,11 +549,16 @@ fn is_device(path: &Path) -> bool {
     path.to_string_lossy().replace('/', "\\").starts_with(r"\\.\")
 }
 
-/// The computer in the network a path leads to: `server` of `\\server\folder\file`.
+/// The computer in the network a path leads to: `server` of `\\server\folder\file`. Only Windows has such paths.
 fn computer_of(path: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
     let path = path.to_string_lossy().replace('/', "\\");
     let rest = match path.strip_prefix(r"\\?\") {
-        Some(long) => long.strip_prefix(r"UNC\")?,
+        // Only a long way to write a path with the letter of a disk.
+        Some(long) if long.as_bytes().get(1) == Some(&b':') => return None,
+        Some(long) => long.strip_prefix(r"UNC\").unwrap_or(long),
         None => path.strip_prefix(r"\\")?,
     };
     rest.split('\\').next().filter(|name| !name.is_empty()).map(str::to_lowercase)
@@ -542,6 +567,14 @@ fn computer_of(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_finds_the_heading_it_names() {
+        let headings = [("A", 0), ("Два слова", 2), ("A", 4), ("A-1", 6), ("A", 8)];
+        let line = |wanted: &str| line_of(headings, wanted);
+        assert_eq!((line("a"), line("a-1"), line("a-1-1"), line("a-2")), (Some(0), Some(4), Some(6), Some(8)));
+        assert_eq!((line("два-слова"), line("A"), line("a-3"), line("")), (Some(2), Some(0), None, None));
+    }
 
     #[test]
     fn a_link_starts_no_program() {
@@ -553,6 +586,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_path_tells_which_computer_it_leads_to() {
         let of = |path: &str| computer_of(Path::new(path));
@@ -596,13 +630,32 @@ const TITLE: f32 = 34.0;
 const STATUS: f32 = 25.0;
 /// The strip with the large icons.
 const RAIL: f32 = 42.0;
+/// The text keeps so much when the themes come beside it.
+const LEAST: f32 = 340.0;
+
+/// What stands beside the text just now. The settings only say what is wanted: a narrow window has no room for all.
+#[derive(Clone, Copy)]
+struct Shown {
+    sidebar: bool,
+    contents: bool,
+}
+
+impl Workspace {
+    /// The panel makes room for the themes: they are to be judged by the text.
+    fn has_sidebar(&self, window: &Window, cx: &App) -> bool {
+        let settings = cx.global::<Settings>();
+        let width = f32::from(window.viewport_size().width) / settings.interface_zoom;
+        let left = width - RAIL - settings.sidebar_width - gallery::size(width).1;
+        settings.sidebar && (self.gallery.is_none() || left >= LEAST)
+    }
+}
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx).clone();
         let settings = cx.global::<Settings>().clone();
         let zoom = settings.interface_zoom;
-        let (open, width) = (settings.sidebar, settings.sidebar_width * zoom);
+        let (open, width) = (self.has_sidebar(window, cx), settings.sidebar_width * zoom);
         // The strip of icons stands beside the panel, and by itself only for those who want it there.
         let beside = open || settings.rail == Rail::Always;
         let strip = if beside { RAIL * zoom } else { 0.0 };
@@ -614,9 +667,10 @@ impl Render for Workspace {
         let room = window_width - strip - if open { width } else { 0.0 };
         // Where they would leave too little of it they lie over it.
         let beside_themes = room - gallery.as_ref().map_or(0.0, |g| g.1);
-        let room = if beside_themes >= 340.0 * zoom { beside_themes } else { room };
+        let room = if beside_themes >= LEAST * zoom { beside_themes } else { room };
         // The contents give way before the text has to.
         let contents = settings.toc && self.contents.read(cx).has_any(cx) && room - settings.toc_width * zoom > 480.0;
+        let shown = Shown { sidebar: open, contents };
         let contents = contents.then(|| self.contents_column(cx).into_any_element());
         let (left, right) = if settings.toc_right { (None, contents) } else { (contents, None) };
         let root = div()
@@ -674,9 +728,9 @@ impl Render for Workspace {
                 }
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths.paths(), window, cx)))
-            .child(self.side_of_window(&settings, cx))
+            .child(self.side_of_window(shown, &settings, cx))
             .child(sheet)
-            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(cx)))
+            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(shown, cx)))
             .children(
                 self.viewer
                     .as_ref()

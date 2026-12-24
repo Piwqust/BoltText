@@ -135,10 +135,10 @@ impl Render for FindBar {
         let (error, finding) = (editor.find_error.clone(), editor.is_finding());
         let empty = self.text.read(cx).value().is_empty();
         let told = match (&error, now, count) {
-            (Some(_), ..) => t("mistake in the expression", "ошибка в выражении").to_string(),
+            (Some(_), ..) => t("invalid pattern", "ошибка в выражении").to_string(),
             _ if empty => String::new(),
-            _ if finding => t("looking…", "ищу…").to_string(),
-            (_, _, 0) => t("nothing", "ничего").to_string(),
+            _ if finding => t("searching…", "ищу…").to_string(),
+            (_, _, 0) => t("no matches", "не найдено").to_string(),
             (_, Some(now), count) => format!("{} / {}", i18n::grouped(now + 1), i18n::grouped(count)),
             (_, None, count) => i18n::grouped(count),
         };

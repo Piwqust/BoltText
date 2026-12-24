@@ -7,7 +7,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use super::*;
 use crate::{
     commands,
-    settings::{Appearance, LastLine},
+    settings::LastLine,
     ui::{file_icon, place_of},
 };
 
@@ -231,6 +231,16 @@ impl Workspace {
         }
     }
 
+    /// Shows the light or the dark themes, for the settings: their window has no text to try them on.
+    pub fn choose_theme(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gallery.is_none() {
+            self.open_gallery(window, cx);
+        }
+        if let Some((gallery, _)) = &self.gallery {
+            gallery.update(cx, |gallery, cx| gallery.show_half(dark, cx));
+        }
+    }
+
     /// The themes as cards. The window tries on the one under the pointer.
     pub(super) fn open_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.gallery.is_some() {
@@ -286,15 +296,17 @@ impl Workspace {
 
     pub(super) fn choices(&self, mode: Mode, cx: &App) -> Vec<Choice> {
         match mode {
-            Mode::Commands => commands::COMMANDS
-                .iter()
-                .map(|command| Choice {
+            Mode::Commands => {
+                let now = self.now(cx);
+                let choice = |command: &commands::Command| Choice {
                     detail: commands::group_title(command.group()).into(),
                     icon: Some(command.icon),
                     key: commands::shown_key(command, cx),
+                    idle: !now.allows(command),
                     ..Choice::new(command.title(), What::Run(command.action()))
-                })
-                .collect(),
+                };
+                commands::COMMANDS.iter().map(choice).collect()
+            }
             Mode::Files => self.open_choices(cx),
             Mode::Headings => {
                 let Some(doc) = self.editor().and_then(|e| e.read(cx).doc().cloned()) else { return Vec::new() };
@@ -324,9 +336,9 @@ impl Workspace {
             Mode::LastLine => {
                 let now = cx.global::<Settings>().last_line;
                 let rules = [
-                    (LastLine::Keep, t("As it is", "Как есть")),
-                    (LastLine::One, t("One line break", "Один перевод строки")),
-                    (LastLine::None, t("No line break", "Без перевода строки")),
+                    (LastLine::Keep, t("Leave as is", "Оставить как есть")),
+                    (LastLine::One, t("One line break", "Один перенос строки")),
+                    (LastLine::None, t("No line break", "Без переноса строки")),
                 ];
                 let each = |(rule, title)| Choice { current: rule == now, ..Choice::new(title, What::LastLine(rule)) };
                 rules.into_iter().map(each).collect()
@@ -354,16 +366,6 @@ impl Workspace {
             ..Choice::new(name.clone(), What::Font { code, name: name.into() })
         });
         self.set_palette(Mode::Fonts, choices.collect(), window, cx);
-    }
-}
-
-pub(super) fn put_theme(settings: &mut Settings, name: &str, dark: bool) {
-    if dark {
-        settings.dark_theme = name.into();
-        settings.appearance = Appearance::Dark;
-    } else {
-        settings.light_theme = name.into();
-        settings.appearance = Appearance::Light;
     }
 }
 

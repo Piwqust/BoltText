@@ -47,12 +47,21 @@ impl Text {
             breaks: choices.breaks,
             contents: Some(choices.contents()),
             folder: self.folder(),
-            // A page on its way to the printer finds them where they are.
-            pictures_inside: choices.pictures_inside && what == What::Html,
+            pictures_inside: choices.pictures_inside || what != What::Html,
             alerts: self.alerts.clone(),
             ..Body::default()
         };
         html::page(&self.text, &body, &page)
+    }
+
+    /// The page for a browser that is to print it. It may load nothing from anywhere, or whoever sent the text would learn
+    /// that it was printed: images from afar are only frames in the editor, too.
+    fn sheet(&self, choices: &Choices, what: What) -> String {
+        const RULE: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; font-src data:; \
+                            style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+        // Every rule counts: scripts are held back by the one the page has already.
+        let rule = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{RULE}\">\n<title>");
+        self.page(choices, what).replacen("<title>", &rule, 1)
     }
 }
 
@@ -68,14 +77,14 @@ pub fn write_html(text: &Text, choices: &Choices, to: &Path) -> Result<(), Strin
 pub fn write_pdf(text: &Text, choices: &Choices, to: &Path) -> Result<(), String> {
     let Some(edge) = run::edge() else {
         return Err(t(
-            "PDF is made with Microsoft Edge, and it is not on this computer. Export to HTML and print that page to PDF in any browser.",
+            "Making a PDF needs Microsoft Edge, which isn’t installed. Export to HTML and print that page to PDF in any browser.",
             "PDF делает Microsoft Edge, а на этом компьютере его нет. Экспортируйте в HTML и напечатайте страницу в PDF из любого браузера.",
         )
         .into());
     };
     let folder = Temporary::new().map_err(unwritten)?;
     let (page, pdf) = (folder.0.join("page.html"), folder.0.join("page.pdf"));
-    std::fs::write(&page, text.page(choices, What::Pdf)).map_err(unwritten)?;
+    std::fs::write(&page, text.sheet(choices, What::Pdf)).map_err(unwritten)?;
     let mut command = Command::new(edge);
     command
         .args(["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check"])
@@ -84,6 +93,8 @@ pub fn write_pdf(text: &Text, choices: &Choices, to: &Path) -> Result<(), String
             "--disable-sync",
             "--disable-background-networking",
             "--disable-component-update",
+            // No name of a computer leads anywhere.
+            "--host-resolver-rules=MAP * ~NOTFOUND",
         ])
         .arg(format!("--user-data-dir={}", folder.0.join("profile").display()))
         .args(["--no-pdf-header-footer", "--generate-pdf-document-outline"])
@@ -112,7 +123,7 @@ pub fn write_print(text: &Text, choices: &Choices) -> Result<PathBuf, String> {
         }
     }
     let file = folder.join(format!("{}-{}.html", std::process::id(), number()));
-    std::fs::write(&file, text.page(choices, What::Print)).map_err(unwritten)?;
+    std::fs::write(&file, text.sheet(choices, What::Print)).map_err(unwritten)?;
     Ok(file)
 }
 
@@ -181,7 +192,7 @@ mod tests {
         let choices = Choices { front_matter: true, footer: ["".into(), "{page}".into(), "".into()], ..choices };
         let page = text.page(&choices, What::Pdf);
         assert!(page.contains("@page { size: 210mm 297mm;") && page.contains("counter(page)"), "{page}");
-        assert!(page.contains("src=\"file:///") && page.contains("class=\"front\""));
+        assert!(page.contains("data:image/png") && page.contains("class=\"front\""));
         assert!(!page.contains("print, 100") && text.page(&choices, What::Print).contains("setTimeout(print, 100)"));
     }
 
@@ -198,6 +209,9 @@ mod tests {
         let page = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(page.contains("<h1 id=\"a\">A</h1>") && page.contains("setTimeout(print"));
+        // The rule stands before anything it is about.
+        let rule = page.find("default-src 'none'").expect("nothing is loaded from anywhere");
+        assert!(rule < page.find("<style>").unwrap() && rule < page.find("<body>").unwrap());
     }
 
     /// Starts Edge, unseen: `cargo test -- --ignored edge`.

@@ -4,21 +4,22 @@
 use gpui_kit::{
     FontWeight, WindowControlArea,
     assets::IconName,
-    component::{Icon, Sizable as _, switch::Switch},
+    component::{Icon, Sizable as _, switch::Switch, tooltip::Tooltip},
 };
 
 use super::*;
-use crate::{ui::icon, win};
+use crate::{commands, ui::icon, win};
 
 /// The counter at the left and the card under it.
 #[derive(Default)]
 pub struct Counts {
     /// Which number stands in the title.
     which: usize,
-    card: bool,
-    /// The pointer is over the counter or its card.
+    /// The card is open.
+    pub(super) card: bool,
+    /// The pointer is over the counter: a click there closes the card by itself.
     over: bool,
-    waiting: Option<Task<()>>,
+    asking: Option<Task<()>>,
     /// When the file was made and changed.
     dates: Option<(PathBuf, [Option<[u16; 5]>; 2])>,
 }
@@ -42,6 +43,23 @@ const MONTHS_ENGLISH: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "J
 fn date([year, month, day, hour, minute]: [u16; 5]) -> String {
     let month = (month as usize).clamp(1, 12) - 1;
     format!("{day} {} {year}, {hour}:{minute:02}", t(MONTHS_ENGLISH[month], MONTHS[month]))
+}
+
+/// What the name keeps free at the left and at the right, in points. `taken`: how wide it is. `panel`, `themes`: what
+/// stands at the two sides. It is in the middle of the window as long as it has room there, and in the middle of what
+/// is left where it has not: a name is always to be seen.
+fn sides(width: f32, taken: f32, panel: f32, themes: f32) -> (f32, f32) {
+    // The menu and the counter; the three buttons of the window.
+    let (left, right) = (panel.max(190.0), themes.max(150.0));
+    let both = left.max(right);
+    if width - both * 2.0 >= taken {
+        (both, both)
+    } else if width - left - right >= taken.min(120.0) {
+        (left, right)
+    } else {
+        // The line runs over the top of the panel, too.
+        (190.0, right)
+    }
 }
 
 impl Workspace {
@@ -69,6 +87,11 @@ impl Workspace {
                     .when(self.menu.is_some(), |button| button.bg(look.pressed))
                     .child(icon(IconName::Menu, 17.0).text_color(look.soft)),
             )
+            .when(self.menu.is_none(), |button| {
+                let key = commands::by_id("view.menu").map(|c| commands::shown_key(c, cx)).unwrap_or_default();
+                let hint = SharedString::from(format!("{}  {key}", t("Menu", "Меню")));
+                button.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            })
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)));
         bar("title")
             .child(bar("drag").window_control_area(WindowControlArea::Drag))
@@ -88,18 +111,19 @@ impl Workspace {
     fn path_in_title(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let active = window.is_window_active();
-        // It stays in the middle of the window, and off the panel at the left.
         let settings = cx.global::<Settings>();
-        let panel = if settings.sidebar { settings.sidebar_width + RAIL + 10.0 } else { 0.0 };
-        let themes = self
-            .gallery
-            .as_ref()
-            .map_or(0.0, |_| gallery::size(f32::from(window.viewport_size().width) / settings.interface_zoom).1 + 10.0);
-        let beside = panel.max(themes).max(190.0) * settings.interface_zoom;
+        let width = f32::from(window.viewport_size().width) / settings.interface_zoom;
+        let panel = if self.has_sidebar(window, cx) { settings.sidebar_width + RAIL + 10.0 } else { 0.0 };
+        let themes = self.gallery.as_ref().map_or(0.0, |_| gallery::size(width).1 + 10.0);
+        let name = self.active_tab().map(|tab| tab.title(cx)).unwrap_or_default();
+        // The dot before it and as much after it count too.
+        let mut taken = name.chars().count() as f32 * 7.2 + 30.0;
+        let (left, right) = sides(width, taken, panel, themes);
         let layer = div()
             .absolute()
             .inset_0()
-            .px(px(beside))
+            .pl(u(left))
+            .pr(u(right))
             .flex()
             .items_center()
             .justify_center()
@@ -127,13 +151,11 @@ impl Workspace {
             None => Vec::new(),
         };
         // The room beside the counter and the buttons decides how many of them are shown.
-        let room = (f32::from(window.viewport_size().width) - beside * 2.0) / settings.interface_zoom;
-        let name = tab.title(cx);
-        let mut width = name.chars().count() as f32 * 7.2 + 20.0;
+        let room = width - left - right;
         let mut shown = Vec::new();
         for folder in folders.into_iter().rev() {
-            width += folder.chars().count() as f32 * 7.2 + 18.0;
-            if width > room {
+            taken += folder.chars().count() as f32 * 7.2 + 18.0;
+            if taken > room {
                 break;
             }
             shown.insert(0, folder);
@@ -199,11 +221,9 @@ impl Workspace {
                         .text_size(u(12.5))
                         .text_color(if selected { look.accent } else { look.soft })
                         .hover(|counter| counter.bg(look.hover).text_color(look.ink))
-                        .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_counter(*over, cx)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.counts.which += 1;
-                            cx.notify();
-                        }))
+                        .when(self.counts.card, |counter| counter.bg(look.pressed))
+                        .on_hover(cx.listener(|this, over: &bool, _, _| this.counts.over = *over))
+                        .on_click(cx.listener(|this, _, _, cx| this.turn_card(cx)))
                         .child(number),
                 )
                 .when(self.counts.card, |counter| {
@@ -221,28 +241,27 @@ impl Workspace {
         )
     }
 
-    fn over_counter(&mut self, over: bool, cx: &mut Context<Self>) {
-        self.counts.over = over;
+    /// Opens or closes the card with all numbers.
+    fn turn_card(&mut self, cx: &mut Context<Self>) {
+        self.counts.card = !self.counts.card;
+        cx.notify();
         let path = self.active_path(cx);
-        if over && self.counts.dates.as_ref().map(|d| &d.0) != path.as_ref() {
+        if self.counts.dates.as_ref().map(|dates| &dates.0) != path.as_ref() {
             self.counts.dates = None;
         }
-        let wait = Duration::from_millis(if self.counts.card { 180 } else { 420 });
-        self.counts.waiting = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
+        let Some(path) = path.filter(|_| self.counts.card) else { return };
+        self.counts.asking = Some(cx.spawn(async move |this, cx| {
             let file = path.clone();
             let dates = cx.background_spawn(async move {
-                let meta = std::fs::metadata(file.filter(|_| over)?).ok()?;
+                let meta = std::fs::metadata(file).ok()?;
                 Some([meta.created().ok(), meta.modified().ok()].map(|time| time.and_then(win::wall_time)))
             });
-            let dates = dates.await;
-            let _ = this.update(cx, |this, cx| {
-                this.counts.card = this.counts.over;
-                if let (Some(path), Some(dates)) = (path, dates) {
+            if let Some(dates) = dates.await {
+                let _ = this.update(cx, |this, cx| {
                     this.counts.dates = Some((path, dates));
-                }
-                cx.notify();
-            });
+                    cx.notify();
+                });
+            }
         }));
     }
 
@@ -263,6 +282,23 @@ impl Workspace {
         let selected = editor.is_some_and(|e| e.has_selection());
         let minutes = editor.filter(|e| e.is_markdown() && !e.has_selection()).map(|e| e.stats().minutes());
         let bare = |text: String| text.rsplit_once(' ').map_or(text.clone(), |(number, _)| number.to_string());
+        let which = self.counts.which % numbers.len().max(1);
+        // The one with the mark stands in the title; a click chooses another.
+        let numbers = numbers.into_iter().enumerate().map(|(n, (name, value))| {
+            row(name, bare(value))
+                .id(("number", n))
+                .mx(u(-8.0))
+                .px(u(8.0))
+                .rounded(u(6.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(look.hover))
+                .when(n == which, |row| row.text_color(look.accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    (this.counts.which, this.counts.card) = (n, false);
+                    cx.notify();
+                }))
+        });
+        let numbers: Vec<_> = numbers.collect();
         let reading = self.active_tab().is_some_and(|t| t.is_reading(cx));
         let dates = self.counts.dates.as_ref().map(|d| d.1).filter(|_| self.active_path(cx).is_some());
         div()
@@ -278,19 +314,24 @@ impl Workspace {
             .shadow(look.shadow())
             .text_size(u(13.0))
             .text_color(look.ink)
-            .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_counter(*over, cx)))
-            .child(div().pb(u(4.0)).text_size(u(12.0)).text_color(look.soft).child(if selected {
-                t("In the selection", "В выделенном")
-            } else {
-                t("In the text", "В тексте")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.counts.over {
+                    this.counts.card = false;
+                    cx.notify();
+                }
             }))
-            .children(numbers.into_iter().map(|(name, value)| row(name, bare(value))))
-            .children(
-                minutes.map(|minutes| row(t("To read", "Читать"), format!("{} {}", minutes.max(1), t("min", "мин")))),
-            )
+            .child(div().pb(u(4.0)).text_size(u(12.0)).text_color(look.soft).child(if selected {
+                t("Selection", "В выделенном")
+            } else {
+                t("Document", "В документе")
+            }))
+            .children(numbers)
+            .children(minutes.map(|minutes| {
+                row(t("Reading time", "Время чтения"), format!("{} {}", minutes.max(1), t("min", "мин")))
+            }))
             .children(dates.into_iter().flat_map(|[created, modified]| {
                 let mut rows = vec![line().into_any_element()];
-                let named = [(t("Created", "Создан"), created), (t("Changed", "Изменён"), modified)];
+                let named = [(t("Created", "Создан"), created), (t("Modified", "Изменён"), modified)];
                 rows.extend(
                     named.into_iter().filter_map(|(name, time)| Some(row(name, date(time?)).into_any_element())),
                 );
@@ -342,4 +383,22 @@ fn window_buttons(window: &Window, cx: &App) -> impl IntoElement + use<> {
             .child(button("maximize", middle, WindowControlArea::Max))
             .child(button("close-window", IconName::WindowClose, WindowControlArea::Close))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_always_has_room() {
+        // In the middle as long as that is possible.
+        assert_eq!(sides(1240.0, 200.0, 0.0, 0.0), (190.0, 190.0));
+        assert_eq!(sides(1240.0, 200.0, 300.0, 0.0), (300.0, 300.0));
+        for width in [480.0, 620.0, 700.0, 1000.0] {
+            for (panel, themes) in [(0.0, 0.0), (300.0, 0.0), (300.0, 232.0), (560.0, 0.0), (0.0, 232.0)] {
+                let (left, right) = sides(width, 250.0, panel, themes);
+                assert!(width - left - right >= 50.0, "{width} {panel} {themes}: {left} {right}");
+            }
+        }
+    }
 }

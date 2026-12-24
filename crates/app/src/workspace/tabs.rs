@@ -158,9 +158,9 @@ impl Workspace {
         }
         self.show(at, window, cx);
         let id = self.tabs[at].id;
-        let title = format!("{} «{}»?", t("Save changes to", "Сохранить изменения в"), self.tabs[at].title(cx));
-        let body =
-            t("Without saving, what you have written here is lost.", "Если не сохранить, написанное здесь пропадёт.");
+        let name = quoted(&self.tabs[at].title(cx));
+        let title = format!("{} {name}?", t("Save changes to", "Сохранить изменения в"));
+        let body = t("If you don’t save, your changes will be lost.", "Если не сохранить, изменения пропадут.");
         // By then other tabs may have come or gone.
         let place = move |this: &Self| this.tabs.iter().position(|tab| tab.id == id);
         let after = then.clone();
@@ -295,6 +295,7 @@ impl Workspace {
         let look = look(cx).clone();
         let tab = &self.tabs[at];
         let (id, active, changed, title) = (tab.id, at == self.active, tab.is_changed(cx), tab.title(cx));
+        let view = cx.entity().downgrade();
         let path = tab.path(cx);
         let kind = path.as_deref().map_or(FileKind::Markdown, FileKind::of);
         let hint: SharedString = path.map_or_else(|| title.clone(), |p| p.display().to_string().into());
@@ -388,6 +389,16 @@ impl Workspace {
                     div().absolute().bottom_0().left(u(6.0)).right(u(6.0)).h(px(2.0)).rounded_full().bg(look.accent),
                 )
             })
-            .context_menu(menu::tab_menu)
+            .context_menu(move |menu, _, cx| {
+                let known = view.upgrade().and_then(|view| {
+                    let this = view.read(cx);
+                    let at = this.tabs.iter().position(|tab| tab.id == id)?;
+                    Some((this.now_in(at, cx), this.tabs[at].focus(cx)))
+                });
+                match known {
+                    Some((now, focus)) => menu::tab_menu(menu, now, focus, cx),
+                    None => menu,
+                }
+            })
     }
 }

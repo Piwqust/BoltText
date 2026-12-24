@@ -242,7 +242,7 @@ impl Workspace {
         let kept = self.keep(cx);
         self.tell_whether_kept(kept, cx);
         let said =
-            t("What was not saved in the closed window is here now", "Несохранённое из закрытого окна теперь здесь");
+            t("Unsaved tabs from the closed window are here now", "Несохранённые вкладки закрытого окна теперь здесь");
         self.say(said, window, cx);
     }
 

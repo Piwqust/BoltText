@@ -69,6 +69,8 @@ pub struct Choice {
     pub icon: Option<IconName>,
     pub key: SharedString,
     pub current: bool,
+    /// It can do nothing just now.
+    pub idle: bool,
     pub what: What,
 }
 
@@ -80,6 +82,7 @@ impl Choice {
             icon: None,
             key: SharedString::default(),
             current: false,
+            idle: false,
             what,
         }
     }
@@ -122,17 +125,17 @@ pub struct Palette {
 impl Palette {
     pub fn new(mode: Mode, all: Vec<Choice>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = match mode {
-            Mode::Commands => t("What to do?", "Что сделать?"),
+            Mode::Commands => t("Type a command", "Введите команду"),
             Mode::Files => t(
-                "Find a file. > for commands, # for headings, : for a line",
-                "Найти файл. > команды, # заголовки, : строка",
+                "Find a file (> commands, # headings, : line)",
+                "Найти файл (> команды, # заголовки, : строка)",
             ),
             Mode::Recent => t("Recent files and folders", "Недавние файлы и папки"),
             Mode::LastLine => t("How should the file end?", "Чем заканчивать файл?"),
             Mode::Headings => t("Go to a heading", "Перейти к заголовку"),
-            Mode::Line => t("Number of the line", "Номер строки"),
-            Mode::Languages => t("What language is this?", "Какой это язык?"),
-            Mode::Charsets => t("Open again in another encoding", "Открыть заново в другой кодировке"),
+            Mode::Line => t("Line number", "Номер строки"),
+            Mode::Languages => t("Choose a file type", "Выберите тип файла"),
+            Mode::Charsets => t("Reopen with encoding", "Открыть заново в другой кодировке"),
             Mode::Fonts => t("Choose a font", "Выбрать шрифт"),
         };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
@@ -154,7 +157,7 @@ impl Palette {
             _input: subscription,
         };
         this.filter(cx);
-        this.selected = this.shown.iter().position(|(n, _)| this.all[*n].current).unwrap_or(0);
+        this.selected = this.shown.iter().position(|(n, _)| this.all[*n].current).unwrap_or(this.selected);
         this.list.scroll_to_item(this.selected, ScrollStrategy::Center);
         this
     }
@@ -204,10 +207,11 @@ impl Palette {
                     })
                 })
                 .collect();
-            found.sort_by_key(|(score, n, _)| (-score, *n));
+            found.sort_by_key(|(score, n, _)| (self.all[*n].idle, -score, *n));
             self.shown = found.into_iter().map(|(_, n, places)| (n, places)).collect();
         }
-        self.selected = 0;
+        // The first one that can do something.
+        self.selected = self.shown.iter().position(|(n, _)| !self.all[*n].idle).unwrap_or(0);
         self.list.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
@@ -226,6 +230,8 @@ impl Palette {
 
     fn choose(&mut self, at: usize, cx: &mut Context<Self>) {
         match self.shown.get(at) {
+            // It is there to be found, with its key. The field stays open.
+            Some((n, _)) if self.all[*n].idle => {}
             Some((n, _)) => cx.emit(PaletteEvent::Chosen(self.all[*n].what.clone())),
             None => cx.emit(PaletteEvent::Closed),
         }
@@ -248,12 +254,13 @@ impl Palette {
                             .items_center()
                             .gap(u(10.0))
                             .rounded(u(7.0))
-                            .text_color(look.ink)
+                            .text_color(if choice.idle { look.faint } else { look.ink })
                             .when(selected, |row| row.bg(look.pressed))
-                            .when(!selected, |row| row.hover(|row| row.bg(look.hover)))
+                            .when(!selected && !choice.idle, |row| row.hover(|row| row.bg(look.hover)))
                             .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
                             .when_some(choice.icon, |row, name| {
-                                row.child(icon(name, 15.0).text_color(if selected { look.accent } else { look.soft }))
+                                let ink = if selected { look.accent } else { look.soft };
+                                row.child(icon(name, 15.0).text_color(if choice.idle { look.faint } else { ink }))
                             })
                             .child(div().flex_none().max_w(u(380.0)).truncate().child(marked(
                                 choice.title.clone(),
@@ -266,7 +273,7 @@ impl Palette {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(u(12.0))
-                                    .text_color(look.soft)
+                                    .text_color(if choice.idle { look.faint } else { look.soft })
                                     .child(choice.detail.clone()),
                             )
                             .when(choice.current, |row| row.child(icon(IconName::Check, 14.0).text_color(look.accent)))
@@ -275,7 +282,7 @@ impl Palette {
                                     div()
                                         .flex_none()
                                         .text_size(u(12.0))
-                                        .text_color(look.soft)
+                                        .text_color(if choice.idle { look.faint } else { look.soft })
                                         .child(choice.key.clone()),
                                 )
                             }),

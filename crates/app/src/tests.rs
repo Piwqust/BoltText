@@ -571,8 +571,8 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "ctrl-alt-1",
         "ctrl-alt-3",
         "ctrl-shift-0",
-        "ctrl-=",
-        "ctrl--",
+        "ctrl-alt-=",
+        "ctrl-alt--",
         "ctrl-shift-8",
         "ctrl-shift-7",
         "ctrl-shift-9",
@@ -1005,14 +1005,35 @@ async fn saving_all_asks_before_it_writes_over_others(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn of_several_savings_at_once_the_last_text_stays(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "было").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    let (window, editor) = (desk.window, desk.editor());
+    for text in ["раз", "раз два", "раз два три"] {
+        // No other thread gets to work in between: all of them are on their way to the disk together.
+        desk.cx.update(|cx| editor.update(cx, |editor, cx| editor.take_draft(text, cx)));
+        let save = Box::new(workspace::Save);
+        desk.cx.update_window(window, |_, window, cx| window.dispatch_action(save, cx)).unwrap();
+    }
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "раз два три");
+    assert!(!desk.edit(|editor, _| editor.is_changed()));
+    assert!(!desk.with(|workspace, _, _| workspace.has_strip()));
+}
+
+#[gpui_kit::test]
 async fn bytes_that_are_no_text_are_not_lost_without_a_question(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("a.log");
-    let mut bytes = "строка журнала\n".repeat(200).into_bytes();
-    bytes.extend(b"\xD0 cut in the middle\n");
+    let file = dir.path().join("a.txt");
+    // UTF-32, and one of its numbers is no letter.
+    let letters = "\u{FEFF}строка".chars().map(u32::from).chain([0x11_0000, 10]);
+    let bytes: Vec<u8> = letters.flat_map(u32::to_le_bytes).collect();
     std::fs::write(&file, &bytes).unwrap();
     let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
-    assert!(desk.edit(|editor, _| editor.file.damaged), "the sample has bytes that are no letters");
+    assert!(desk.edit(|editor, _| editor.file.damaged), "the sample has bytes that cannot be kept");
     desk.cx.update(|cx| crate::settings::change(cx, |s| s.auto_save = true));
     desk.write("я").press("ctrl-s");
     desk.settle();

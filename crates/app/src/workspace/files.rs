@@ -85,7 +85,9 @@ impl Workspace {
                 if FileKind::of(&path) == FileKind::Image && !request.as_text {
                     let _ = this.update_in(cx, |this, window, cx| {
                         let page = Page::Picture(picture_page(path.clone(), cx));
+                        let keys = this.keys_aside(&request, window, cx);
                         this.add(page, request.preview, window, cx);
+                        this.give_keys(keys, window, cx);
                     });
                     continue;
                 }
@@ -99,7 +101,10 @@ impl Workspace {
                 let opened = cx.background_spawn(read).await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.opening = None;
-                    this.opened(path, opened, &request, window, cx);
+                    // The second of two clicks may have been waiting for the same file.
+                    if !this.show_open(&path, &request, window, cx) {
+                        this.opened(path, opened, &request, window, cx);
+                    }
                 });
             }
         })
@@ -112,11 +117,25 @@ impl Workspace {
         });
         let Some(at) = found else { return false };
         self.tabs[at].preview &= request.preview;
+        let keys = self.keys_aside(request, window, cx);
         self.show(at, window, cx);
+        self.give_keys(keys, window, cx);
         if let (Some((line, column)), Some(editor)) = (request.place, self.editor()) {
             editor.clone().update(cx, |editor, cx| editor.go_to(line, column, cx));
         }
         true
+    }
+
+    /// The side panel, if the keys are in it and are to stay there.
+    fn keys_aside(&self, request: &Request, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let focus = &self.sidebar.read(cx).focus;
+        (request.aside && focus.contains_focused(window, cx)).then(|| focus.clone())
+    }
+
+    fn give_keys(&self, to: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = to {
+            window.focus(&focus, cx);
+        }
     }
 
     fn opened(
@@ -127,6 +146,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let keys = self.keys_aside(request, window, cx);
         match opened {
             Ok(Opened::Text(text)) => {
                 let damaged = text.damaged;
@@ -141,8 +161,8 @@ impl Workspace {
                 self.add(Page::Text(editor), request.preview, window, cx);
                 if damaged {
                     let said = t(
-                        "Some bytes of this file are no text and are shown as �. Saving would lose them.",
-                        "Часть байтов этого файла — не текст, они показаны как �. При сохранении они потеряются.",
+                        "Some bytes in this file can’t be kept as they are. Saving will change them.",
+                        "Часть байтов этого файла не удастся сохранить такими, какие они есть: при сохранении они изменятся.",
                     );
                     self.say(said, window, cx);
                 }
@@ -153,7 +173,7 @@ impl Workspace {
             }
             Err(error) => {
                 let what = if error.kind() == std::io::ErrorKind::NotFound {
-                    t("There is no such file any more", "Такого файла больше нет").to_string()
+                    t("This file no longer exists", "Этого файла больше нет").to_string()
                 } else {
                     format!("{}: {error}", t("Couldn’t open", "Не удалось открыть"))
                 };
@@ -161,6 +181,7 @@ impl Workspace {
                 return self.say(format!("{} — {what}", name_of(&path)), window, cx);
             }
         }
+        self.give_keys(keys, window, cx);
         desk::remember(&path, cx);
     }
 
@@ -315,7 +336,7 @@ impl Workspace {
         let stem = old.rfind('.').filter(|at| *at > 0).unwrap_or(old.len());
         let act: ask::ActWithName = Rc::new(move |this, name, window, cx| {
             if !folder::is_name(&name) {
-                let said = t("Windows does not take this name", "Windows не примет такое имя");
+                let said = t("This name can’t be used", "Такое имя нельзя использовать");
                 return this.say(format!("{said}: {name}"), window, cx);
             }
             let to = path.with_file_name(name);
@@ -346,7 +367,7 @@ impl Workspace {
                 match done {
                     Ok(()) => this.moved(&from, &to, window, cx),
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                        let said = t("There is such a file already", "Такой файл уже есть");
+                        let said = t("This name is already taken there", "Там это имя уже занято");
                         this.say(format!("{said}: {}", name_of(&to)), window, cx);
                     }
                     Err(error) => {
@@ -434,15 +455,14 @@ impl Workspace {
             return self.save_there(editor, path, then, window, cx);
         }
         // Somebody else wrote it meanwhile: his work is not to be lost either.
-        let title = format!(
-            "{} «{}» {}",
-            t("The file", "Файл"),
-            name_of(&path),
-            t("was changed by another program", "изменила другая программа")
-        );
+        let name = quoted(&name_of(&path));
+        let title = match i18n::is_russian() {
+            true => format!("Файл {name} изменила другая программа"),
+            false => format!("{name} was changed by another program"),
+        };
         let body = t(
-            "Saving replaces what was written there with your text.",
-            "Если сохранить, ваш текст заменит то, что туда записали.",
+            "Overwriting replaces what was written there with your text.",
+            "Ваш текст заменит то, что туда записали.",
         );
         // Another text may be in front when the answer comes.
         let theirs = editor.clone();
@@ -451,8 +471,8 @@ impl Workspace {
             this.save_there(editor.clone(), path.clone(), then.clone(), window, cx);
         });
         let answers = vec![
-            (t("Take theirs", "Взять с диска"), Weight::Plain, take),
-            (t("Save mine", "Сохранить моё"), Weight::Main, save),
+            (t("Reload from disk", "Загрузить с диска"), Weight::Plain, take),
+            (t("Overwrite", "Заменить моим"), Weight::Main, save),
         ];
         self.ask(title, body, answers, window, cx);
     }
@@ -469,10 +489,10 @@ impl Workspace {
         if !editor.read(cx).file.damaged {
             return self.write(editor, Saving { path, then, quietly: false }, window, cx);
         }
-        let title = format!("{} «{}»?", t("Save with losses:", "Сохранить с потерями"), name_of(&path));
+        let title = format!("{} {}?", t("Save over", "Сохранить поверх"), quoted(&name_of(&path)));
         let body = t(
-            "Some bytes of this file are no text and are shown as �. Saving writes that sign in their place. A copy leaves the file as it is.",
-            "Часть байтов этого файла — не текст, они показаны как �. Этот знак и запишется вместо них. Копия оставит файл как есть.",
+            "Some bytes in this file can’t be kept as they are: saving will change them. A copy leaves the file alone.",
+            "Часть байтов этого файла не удастся сохранить такими, какие они есть: они изменятся. Копия оставит файл нетронутым.",
         );
         let (text, after) = (editor.clone(), then.clone());
         let anyway: Act = Rc::new(move |this, window, cx| {
@@ -597,7 +617,11 @@ impl Workspace {
         let Saving { path, then, quietly } = saving;
         let error = match error {
             SaveError::Letter(letter) => {
-                let said = format!("{} {} «{letter}»", charset.name(), t("has no letter", "не знает знака"));
+                let letter = quoted(&letter.to_string());
+                let said = match i18n::is_russian() {
+                    true => format!("В {} нет знака {letter}", charset.name()),
+                    false => format!("{} can’t store {letter}", charset.name()),
+                };
                 let text = editor.clone();
                 let act: Act = Rc::new(move |this, window, cx| {
                     text.update(cx, |editor, cx| editor.set_written(Some(Charset::UTF8), None, cx));
@@ -609,7 +633,7 @@ impl Workspace {
                     let strip = Strip { text: said.into(), answer: Some((label, act)) };
                     return self.put_strip_on(editor, Some(strip), cx);
                 }
-                let body = t("In UTF-8 every letter can be written.", "В UTF-8 можно записать любой знак.");
+                let body = t("UTF-8 can store any character.", "В UTF-8 можно записать любой знак.");
                 return self.ask(said, body, vec![(label, Weight::Main, act)], window, cx);
             }
             SaveError::Io(error) => error,
@@ -618,7 +642,7 @@ impl Workspace {
             std::io::ErrorKind::PermissionDenied => t("no permission to write there", "нет прав на запись").to_string(),
             _ => error.to_string(),
         };
-        let said = format!("{} «{}»: {what}", t("Couldn’t save", "Не удалось сохранить"), name_of(&path));
+        let said = format!("{} {}: {what}", t("Couldn’t save", "Не удалось сохранить"), quoted(&name_of(&path)));
         if quietly {
             let act: Act = Rc::new(|this, window, cx| this.save(true, None, window, cx));
             let answer = Some((t("Save as…", "Сохранить как…"), act));
@@ -846,7 +870,7 @@ impl Workspace {
                     "Другая программа изменила этот файл. Ваши правки на месте.",
                 )
                 .into(),
-                answer: Some((t("Take theirs", "Взять с диска"), Rc::new(|this, window, cx| this.reload(window, cx)))),
+                answer: Some((t("Reload from disk", "Загрузить с диска"), Rc::new(|this, window, cx| this.reload(window, cx)))),
             }
         } else {
             return self.reload_editor(editor, None, Some(version), window, cx);
@@ -860,7 +884,7 @@ fn picture_page(path: PathBuf, cx: &mut Context<Workspace>) -> Entity<PictureVie
 }
 
 /// Whether two paths are one file: Windows does not mind capital letters.
-fn same(a: &Path, b: &Path) -> bool {
+pub(super) fn same(a: &Path, b: &Path) -> bool {
     a == b || (cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
 }
 
@@ -926,10 +950,13 @@ fn saved_page(
             if now.is_some() && saved.stamp.is_some() && now != saved.stamp {
                 editor.file.stamp = None;
             }
-            // How it was to be written counts too, though the file does not have it yet.
+            // How it was to be written counts too, though the file does not have it yet. If it is what the file has, the
+            // one found there stays: it knows of bytes that are no letters and go back as they were, under any name.
             let charset = saved.charset.as_deref().and_then(|name| Charset::offered().find(|c| c.name() == name));
             if let Some(charset) = charset {
-                editor.file.charset = charset;
+                if charset.name() != editor.file.charset.name() {
+                    editor.file.charset = charset;
+                }
                 editor.file.charset.bom = saved.bom;
             }
             editor.file.ending = saved.ending.as_deref().and_then(LineEnding::by_name).unwrap_or(editor.file.ending);

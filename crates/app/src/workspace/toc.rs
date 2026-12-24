@@ -45,9 +45,9 @@ impl Contents {
         }
     }
 
-    /// Whether there is anything to list.
+    /// Whether there is anything to choose from: one heading is not worth a column.
     pub fn has_any(&self, cx: &App) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.read(cx).doc().is_some_and(|d| !d.headings.is_empty()))
+        self.editor.as_ref().is_some_and(|e| e.read(cx).doc().is_some_and(|d| d.headings.len() > 1))
     }
 
     pub fn fold_all(&mut self, folded: bool, cx: &mut Context<Self>) {
@@ -257,11 +257,12 @@ impl Workspace {
             .w(px(7.0))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge))
-            .on_drag_move(cx.listener(move |_, event: &DragMoveEvent<Edge>, window, cx| {
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Edge>, window, cx| {
                 let x = f32::from(event.event.position.x);
-                let open = cx.global::<Settings>().clone();
-                let panel = if open.sidebar { open.sidebar_width } else { 0.0 };
-                let strip = if open.sidebar || open.rail == Rail::Always { RAIL } else { 0.0 };
+                let sidebar = this.has_sidebar(window, cx);
+                let open = cx.global::<Settings>();
+                let panel = if sidebar { open.sidebar_width } else { 0.0 };
+                let strip = if sidebar || open.rail == Rail::Always { RAIL } else { 0.0 };
                 let left = (strip + panel) * open.interface_zoom;
                 let width = if right { f32::from(window.viewport_size().width) - x } else { x - left };
                 settings::adjust(cx, |s| s.toc_width = (width / s.interface_zoom).clamp(150.0, 600.0));

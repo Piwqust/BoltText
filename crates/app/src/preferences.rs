@@ -31,12 +31,14 @@ use self::{
 };
 use crate::{
     controls::{self, Fields, WIDTH, choice, row, segments, switch, tall_row},
+    desk,
     glide::Glide,
     i18n::t,
     settings::{self, Settings},
     theme::{self, look, u},
     ui::icon,
     win,
+    workspace::gallery,
 };
 
 const SIZE: (f32, f32) = (960.0, 680.0);
@@ -65,8 +67,8 @@ impl Page {
             Self::Writing => ("Editing", "Редактирование"),
             Self::Files => ("Files", "Файлы"),
             Self::Markdown => ("Markdown", "Markdown"),
-            Self::Pictures => ("Pictures and export", "Картинки и экспорт"),
-            Self::Keys => ("Keys", "Клавиши"),
+            Self::Pictures => ("Images and export", "Картинки и экспорт"),
+            Self::Keys => ("Shortcuts", "Клавиши"),
         }
     }
 
@@ -285,9 +287,7 @@ impl Preferences {
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_path(folder, set, window, cx)));
                 div().flex().gap(u(8.0)).child(field.w(u(WIDTH))).child(choose).into_any_element()
             }
-            Control::Themes { dark } => {
-                return tall_row(name, about, self.themes(*dark, cx), cx).into_any_element();
-            }
+            Control::Themes => return tall_row(name, about, self.themes(cx), cx).into_any_element(),
             Control::Font { code } => self.font_list(*code, window, cx),
             Control::Charset => self.charset_list(window, cx),
             Control::Spelling => self.languages(window, cx),
@@ -347,68 +347,36 @@ impl Preferences {
         .detach();
     }
 
-    /// The themes as small sheets of paper, each in its own colours.
-    fn themes(&self, dark: bool, cx: &mut Context<Self>) -> Div {
+    /// The two themes that are in use. All others are chosen in the window with the text.
+    fn themes(&self, cx: &mut Context<Self>) -> Div {
         let look = look(cx).clone();
         let settings = cx.global::<Settings>();
-        let chosen = if dark { settings.dark_theme.clone() } else { settings.light_theme.clone() };
-        div().flex().flex_wrap().gap(u(12.0)).children(theme::all().filter(|entry| entry.dark == dark).map(|entry| {
-            let now = entry.name == chosen;
-            let bar = |width: f32, colour: gpui_kit::Hsla| div().h(u(4.0)).w(u(width)).rounded_full().bg(colour);
-            let (name, soft) = (entry.name, theme::mix(entry.ink, entry.paper, 0.32));
+        let worn = [(false, settings.light_theme.clone()), (true, settings.dark_theme.clone())];
+        let all = theme::looks();
+        let cards = worn.map(|(dark, name)| {
+            // A name nobody knows stands for the first one.
+            let fits = |entry: &&(&'static str, theme::Look)| entry.1.dark == dark;
+            let entry = all.iter().filter(fits).find(|entry| entry.1.name == name).or_else(|| all.iter().find(fits));
+            let sheet = entry.map(|(title, theirs)| gallery::sheet(title, theirs, false, cx));
+            let caption = if dark { t("Dark", "Тёмная") } else { t("Light", "Светлая") };
             div()
-                .id(entry.name)
+                .id(("theme", dark as usize))
                 .tab_index(0)
-                .cursor_pointer()
+                .w(u(190.0))
                 .flex()
                 .flex_col()
                 .gap(u(6.0))
+                .cursor_pointer()
                 .focus_visible(|card| card.opacity(0.8))
-                .on_click(move |_, _, cx| {
-                    settings::change(cx, |s| {
-                        *(if dark { &mut s.dark_theme } else { &mut s.light_theme }) = name.into()
-                    });
-                })
-                .child(
-                    div()
-                        .p(u(2.0))
-                        .rounded(u(11.0))
-                        .border_2()
-                        .border_color(if now { look.accent } else { gpui_kit::transparent_black() })
-                        .child(
-                            div()
-                                .w(u(136.0))
-                                .h(u(84.0))
-                                .p(u(12.0))
-                                .rounded(u(7.0))
-                                .bg(entry.paper)
-                                .border_1()
-                                .border_color(look.ink.opacity(0.14))
-                                .flex()
-                                .flex_col()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(u(20.0))
-                                        .line_height(u(24.0))
-                                        .font_family(theme::DISPLAY)
-                                        .font_weight(gpui_kit::FontWeight::BOLD)
-                                        .text_color(entry.ink)
-                                        .child(t("Aa", "Аа")),
-                                )
-                                .child(div().flex().flex_col().gap(u(5.0)).child(bar(96.0, soft)).child(
-                                    div().flex().gap(u(5.0)).child(bar(30.0, entry.accent)).child(bar(48.0, soft)),
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(u(12.5))
-                        .text_center()
-                        .text_color(if now { look.ink } else { look.soft })
-                        .child(entry.title),
-                )
-        }))
+                .on_click(cx.listener(move |_, _, window, cx| choose_theme(dark, window, cx)))
+                .children(sheet)
+                .child(div().text_size(u(12.5)).text_center().text_color(look.soft).child(caption))
+        });
+        let now = look.dark;
+        div().flex().flex_wrap().items_center().gap(u(14.0)).children(cards).child(
+            controls::small_button("themes", t("Choose…", "Выбрать…"))
+                .on_click(cx.listener(move |_, _, window, cx| choose_theme(now, window, cx))),
+        )
     }
 
     fn long_list(
@@ -584,7 +552,7 @@ impl Preferences {
     /// Takes the settings of the page back to what they were in the beginning, and can take that back too.
     fn reset_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page;
-        let said = t("This page has been reset", "Страница снова такая, как вначале");
+        let said = t("This page has been reset", "Страница сброшена");
         let notice = Notification::new().message(said);
         let notice = if page == Page::Keys {
             let before = cx.try_global::<crate::commands::Keys>().cloned().unwrap_or_default();
@@ -669,6 +637,18 @@ impl Preferences {
     }
 }
 
+/// The themes are shown beside a text, in the window that was used last.
+fn choose_theme(dark: bool, window: &mut Window, cx: &mut App) {
+    let Some((window, workspace)) = desk::others(window.window_handle(), cx).into_iter().next() else { return };
+    let _ = window.update(cx, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.choose_theme(dark, window, cx));
+        // In checks no window comes to the front.
+        if !win::is_hidden() {
+            window.activate_window();
+        }
+    });
+}
+
 fn undo_button() -> Button {
     Button::new("undo").label(t("Undo", "Вернуть"))
 }
@@ -699,7 +679,7 @@ impl Render for Preferences {
         let query = self.search.read(cx).value().trim().to_string();
         let searching = !query.is_empty();
         let page = self.page;
-        let title = if searching { t("Found", "Нашлось") } else { page.title() };
+        let title = if searching { t("Search results", "Результаты поиска") } else { page.title() };
         let rows = if searching {
             self.found(&query, window, cx)
         } else if page == Page::Keys {
@@ -715,7 +695,7 @@ impl Render for Preferences {
                 .small()
                 .text_size(u(13.0))
                 .text_color(look.soft)
-                .child(t("Reset this page", "Вернуть исходное"))
+                .child(t("Reset this page", "Сбросить страницу"))
                 .on_click(cx.listener(|this, _, window, cx| this.reset_page(window, cx)))
         });
         let close = div()
