@@ -1,70 +1,98 @@
-//! The icon: a sheet with its corner folded and a caret waiting on it. Drawn by code, so every size is sharp.
+//! The icon: a pin stuck in a line of text, which is the caret between two words. Drawn by code, so every size is sharp.
 
 use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, Rect, SpreadMode, Stroke,
-    Transform,
+    Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, Path, PathBuilder, Pixmap, Point, RadialGradient, Shader,
+    SpreadMode, Stroke, Transform,
 };
+
+const INK: (u8, u8, u8) = (0x1B, 0x24, 0x20);
 
 pub fn render(side: u32) -> Pixmap {
     let mut map = Pixmap::new(side, side).expect("an icon has a size");
     let scale = Transform::from_scale(side as f32 / 64.0, side as f32 / 64.0);
+    // At the size of a letter the pin is thicker and the sheet goes to the edge.
     let small = side <= 24;
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
 
-    let sheet = {
-        let (l, t, r, b, round, fold) =
-            if small { (9.0, 3.0, 55.0, 61.0, 9.0, 17.0) } else { (11.0, 4.0, 53.0, 60.0, 8.5, 15.0) };
-        let mut path = PathBuilder::new();
-        path.move_to(l + round, t);
-        path.line_to(r - fold, t);
-        path.line_to(r, t + fold);
-        path.line_to(r, b - round);
-        path.quad_to(r, b, r - round, b);
-        path.line_to(l + round, b);
-        path.quad_to(l, b, l, b - round);
-        path.line_to(l, t + round);
-        path.quad_to(l, t, l + round, t);
-        path.close();
-        (path.finish().expect("the sheet is a shape"), r, t, fold)
-    };
-    let (path, right, top, fold) = sheet;
-    let stops = vec![
-        GradientStop::new(0.0, Color::from_rgba8(0x4C, 0xC0, 0x8B, 255)),
-        GradientStop::new(1.0, Color::from_rgba8(0x14, 0x75, 0x47, 255)),
-    ];
-    paint.shader = LinearGradient::new(
-        Point::from_xy(16.0, 4.0),
-        Point::from_xy(48.0, 60.0),
-        stops,
+    let (edge, round) = if small { (1.0, 15.0) } else { (2.0, 14.5) };
+    paint.shader = across((14.0, 2.0), (42.0, 62.0), [(0.0, 0xFFFFFF), (1.0, 0xF1EBDC)]);
+    map.fill_path(&sheet(edge, round), &paint, FillRule::Winding, scale, None);
+    // White paper on a white desk needs an edge.
+    paint.set_color_rgba8(0x3B, 0x2F, 0x12, if small { 80 } else { 42 });
+    let rim = Stroke { width: if small { 2.4 } else { 1.2 }, ..Stroke::default() };
+    let half = rim.width / 2.0;
+    map.stroke_path(&sheet(edge + half, round - half), &paint, &rim, scale, None);
+
+    // Two words.
+    paint.set_color_rgba8(INK.0, INK.1, INK.2, 217);
+    let mut words = PathBuilder::new();
+    let (y, places, wide) =
+        if small { (44.0, [8.0, 20.0, 44.0, 56.0], 8.0) } else { (41.6, [12.0, 24.4, 39.6, 52.0], 5.4) };
+    for pair in places.chunks(2) {
+        words.move_to(pair[0], y);
+        words.line_to(pair[1], y);
+    }
+    let cap = if small { LineCap::Butt } else { LineCap::Round };
+    let stroke = Stroke { width: wide, line_cap: cap, ..Stroke::default() };
+    map.stroke_path(&words.finish().expect("there are words"), &paint, &stroke, scale, None);
+
+    // The needle.
+    paint.set_color_rgba8(INK.0, INK.1, INK.2, 255);
+    let (top, bottom, end) = if small { (4.8, 2.3, 56.0) } else { (3.7, 1.7, 52.4) };
+    let mut needle = PathBuilder::new();
+    needle.move_to(32.0 - top, 20.0);
+    needle.line_to(32.0 + top, 20.0);
+    needle.line_to(32.0 + bottom, end);
+    needle.cubic_to(32.0 + bottom * 0.9, end + bottom * 1.7, 32.0 - bottom * 0.9, end + bottom * 1.7, 32.0 - bottom, end);
+    needle.close();
+    map.fill_path(&needle.finish().expect("the needle is a shape"), &paint, FillRule::Winding, scale, None);
+
+    // Its head, with the light on it.
+    let (x, y, r) = if small { (32.0, 17.5, 11.0) } else { (32.0, 18.2, 8.8) };
+    let head = PathBuilder::from_circle(x, y, r).expect("the head is round");
+    paint.shader = RadialGradient::new(
+        Point::from_xy(x - r * 0.3, y - r * 0.4),
+        0.0,
+        Point::from_xy(x - r * 0.3, y - r * 0.4),
+        r * 1.6,
+        vec![stop(0.0, 0xFF7A5C), stop(0.55, 0xF0492F), stop(1.0, 0xD4321F)],
         SpreadMode::Pad,
         Transform::identity(),
     )
-    .expect("two colours make a gradient");
-    map.fill_path(&path, &paint, FillRule::Winding, scale, None);
-
-    // The folded corner.
-    let mut corner = PathBuilder::new();
-    corner.move_to(right - fold, top);
-    corner.line_to(right, top + fold);
-    corner.line_to(right - fold + 4.0, top + fold);
-    corner.quad_to(right - fold, top + fold, right - fold, top + fold - 4.0);
-    corner.close();
-    paint.set_color_rgba8(0xC9, 0xF0, 0xDC, 255);
-    map.fill_path(&corner.finish().expect("the corner is a shape"), &paint, FillRule::Winding, scale, None);
-
-    // The caret, and the line it has written.
-    paint.set_color_rgba8(255, 255, 255, 255);
-    let caret = if small { Rect::from_xywh(28.5, 24.0, 7.0, 28.0) } else { Rect::from_xywh(35.0, 25.0, 4.6, 25.0) };
-    map.fill_rect(caret.expect("a caret has a size"), &paint, scale, None);
+    .expect("a gradient of three colours");
+    map.fill_path(&head, &paint, FillRule::Winding, scale, None);
     if !small {
-        let mut lines = PathBuilder::new();
-        for (y, to) in [(29.0, 29.5), (37.5, 29.5), (46.0, 25.5)] {
-            lines.move_to(20.0, y);
-            lines.line_to(to, y);
-        }
-        paint.set_color_rgba8(255, 255, 255, 150);
-        let stroke = Stroke { width: 3.4, line_cap: tiny_skia::LineCap::Round, ..Stroke::default() };
-        map.stroke_path(&lines.finish().expect("there are lines"), &paint, &stroke, scale, None);
+        paint.shader = Shader::SolidColor(Color::from_rgba8(255, 255, 255, 107));
+        let glint = PathBuilder::from_circle(0.0, 0.0, 1.0).expect("a circle");
+        let there = Transform::from_scale(2.6, 1.8).post_rotate(-32.0).post_translate(29.0, 15.1).post_concat(scale);
+        map.fill_path(&glint, &paint, FillRule::Winding, there, None);
     }
     map
+}
+
+/// A square with corners that are round the way the systems round their icons.
+fn sheet(edge: f32, round: f32) -> Path {
+    let (a, b, k) = (edge, 64.0 - edge, round * 0.42);
+    let mut path = PathBuilder::new();
+    path.move_to(a + round, a);
+    path.line_to(b - round, a);
+    path.cubic_to(b - k, a, b, a + k, b, a + round);
+    path.line_to(b, b - round);
+    path.cubic_to(b, b - k, b - k, b, b - round, b);
+    path.line_to(a + round, b);
+    path.cubic_to(a + k, b, a, b - k, a, b - round);
+    path.line_to(a, a + round);
+    path.cubic_to(a, a + k, a + k, a, a + round, a);
+    path.close();
+    path.finish().expect("the sheet is a shape")
+}
+
+fn stop(at: f32, colour: u32) -> GradientStop {
+    let [_, r, g, b] = colour.to_be_bytes();
+    GradientStop::new(at, Color::from_rgba8(r, g, b, 255))
+}
+
+fn across(from: (f32, f32), to: (f32, f32), colours: [(f32, u32); 2]) -> Shader<'static> {
+    let stops = colours.into_iter().map(|(at, colour)| stop(at, colour)).collect();
+    LinearGradient::new(from.into(), to.into(), stops, SpreadMode::Pad, Transform::identity()).expect("two colours")
 }
