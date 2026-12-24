@@ -3,6 +3,7 @@
 //! driver; one that is only hidden is there at once.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Mutex, mpsc},
     time::Duration,
@@ -64,9 +65,15 @@ impl Order {
                         None => place = line,
                     }
                 }
-                "" => {}
+                // Something a later Letterpin may know.
+                _ if word.is_empty() || word.starts_with("--") => {}
                 _ => {
-                    let path = word.strip_prefix("file:///").map_or(word.clone(), |p| p.replace("%20", " "));
+                    let path = match word.strip_prefix("file://") {
+                        // `file:///C:/a.txt` on Windows, `file:///home/a.txt` elsewhere, and `file://server/a.txt`.
+                        Some(path) if path.starts_with('/') => plain(&path[cfg!(windows) as usize..]),
+                        Some(path) => format!("//{}", plain(path)),
+                        None => word,
+                    };
                     let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
                     order.files.push(Request { path, place: place.take(), create: true, ..Request::default() });
                 }
@@ -91,6 +98,19 @@ impl Order {
         }
         lines.join("\n")
     }
+}
+
+/// `a%20b` as `a b`.
+pub fn plain(address: &str) -> String {
+    let bytes = address.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while let Some(byte) = bytes.get(at) {
+        let code = address.get(at + 1..at + 3).filter(|_| *byte == b'%');
+        let code = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+        out.push(code.unwrap_or(*byte));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| address.to_string())
 }
 
 /// The file Letterpin was started for, read while the window is still being made.
@@ -123,9 +143,11 @@ pub struct Desk {
     pub recent: Vec<PathBuf>,
     /// The one used last stands last.
     windows: Vec<Open>,
-    /// The windows of the last time that nobody has asked for yet.
+    /// The windows of the last time that nobody has asked for yet, or that are not there yet.
     asleep: Vec<WindowState>,
     drafts: usize,
+    /// Drafts the session does not speak of yet: they are being written, or their tab is on its way to another window.
+    held: HashSet<String>,
     quitting: bool,
 }
 
@@ -136,20 +158,46 @@ const MOST_RECENT: usize = 40;
 impl Desk {
     pub fn new(folder: PathBuf) -> Self {
         let Session { recent, windows } = Session::load(&folder);
-        Self { folder, recent, windows: Vec::new(), asleep: windows, drafts: 0, quitting: false }
+        Self {
+            folder,
+            recent,
+            windows: Vec::new(),
+            asleep: windows,
+            drafts: 0,
+            held: HashSet::new(),
+            quitting: false,
+        }
     }
 
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    /// A name no draft has had yet.
+    /// A name no draft has yet. Windows gives the numbers of programs again and again, and a draft of an earlier
+    /// Letterpin may still be needed.
     pub fn draft_name(&mut self) -> String {
-        self.drafts += 1;
-        format!("{}-{}.txt", std::process::id(), self.drafts)
+        loop {
+            self.drafts += 1;
+            let name = format!("{}-{}.txt", std::process::id(), self.drafts);
+            if !self.folder.join("drafts").join(&name).exists() {
+                self.held.insert(name.clone());
+                return name;
+            }
+        }
     }
 
-    fn save(&self) {
+    /// These drafts stay until the session speaks of them.
+    pub fn hold(&mut self, drafts: impl IntoIterator<Item = String>) {
+        self.held.extend(drafts);
+    }
+
+    /// Nobody waits for this draft any more.
+    pub fn give_up(&mut self, draft: &str) {
+        self.held.remove(draft);
+    }
+
+    /// Writes down what is open. Whether that lies on the disk now.
+    fn save(&mut self) -> bool {
         let open = self.windows.iter().map(|w| &w.state);
         let mut windows: Vec<WindowState> =
             self.asleep.iter().chain(open).filter(|w| w.is_worth_it()).cloned().collect();
@@ -158,15 +206,22 @@ impl Desk {
             windows.extend(self.windows.last().map(|w| w.state.clone()));
         }
         let session = Session { recent: self.recent.clone(), windows };
-        session.save(&self.folder);
+        if !session.save(&self.folder) {
+            // The old one still counts, and so do its drafts.
+            return false;
+        }
+        let used = session.drafts();
+        self.held.retain(|name| !used.contains(name.as_str()));
         // Drafts nobody needs any more.
-        let used: Vec<&str> =
-            session.windows.iter().flat_map(|w| &w.files).filter_map(|f| f.draft.as_deref()).collect();
         for entry in std::fs::read_dir(self.folder.join("drafts")).into_iter().flatten().flatten() {
-            if !used.contains(&&*entry.file_name().to_string_lossy()) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // One that is being written has its name with something around it until it is whole.
+            let held = self.held.iter().any(|held| name.contains(held.as_str()));
+            if !held && !used.contains(name.as_str()) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
+        true
     }
 
     fn at(&self, window: AnyWindowHandle) -> Option<usize> {
@@ -187,17 +242,18 @@ pub fn remember(path: &Path, cx: &mut App) {
 }
 
 pub fn forget(path: Option<&Path>, cx: &mut App) {
-    cx.global_mut::<Desk>().recent.retain(|p| path.is_some_and(|gone| p != gone));
-    cx.global::<Desk>().save();
+    let desk = cx.global_mut::<Desk>();
+    desk.recent.retain(|p| path.is_some_and(|gone| p != gone));
+    desk.save();
 }
 
-/// Writes down what a window has open.
-pub fn note_down(window: AnyWindowHandle, state: WindowState, cx: &mut App) {
+/// Writes down what a window has open. Whether that lies on the disk now.
+pub fn note_down(window: AnyWindowHandle, state: WindowState, cx: &mut App) -> bool {
     let desk = cx.global_mut::<Desk>();
     if let Some(at) = desk.at(window) {
         desk.windows[at].state = state;
     }
-    desk.save();
+    desk.save()
 }
 
 /// This window is the one in use now.
@@ -227,8 +283,7 @@ pub async fn begin(order: Order, cx: &mut AsyncApp) -> Option<(AnyWindowHandle, 
             let settings = cx.global::<Settings>();
             (settings.startup, PathBuf::from(&settings.startup_folder))
         };
-        let desk = cx.global_mut::<Desk>();
-        let mut states = std::mem::take(&mut desk.asleep);
+        let states = &mut cx.global_mut::<Desk>().asleep;
         if startup != Startup::Last {
             // What was never saved is there whatever the settings say.
             states.iter_mut().for_each(|state| state.files.retain(|f| f.draft.is_some()));
@@ -240,23 +295,37 @@ pub async fn begin(order: Order, cx: &mut AsyncApp) -> Option<(AnyWindowHandle, 
         if startup == Startup::Folder && folder.is_dir() {
             states.last_mut().expect("one at least").folders = vec![folder];
         }
-        states
+        states.clone()
     });
     let last = states.pop()?;
     if order.ready {
         // One window is made, and what was open is read when somebody asks for it.
-        let opened = open_window(WindowState { files: Vec::new(), ..last.clone() }, Vec::new(), false, cx).await;
-        cx.update(|cx| {
-            let desk = cx.global_mut::<Desk>();
-            desk.asleep = states;
-            desk.asleep.push(last);
-        });
-        return opened;
+        return open_window(WindowState { files: Vec::new(), ..last }, Vec::new(), false, cx).await;
     }
     for state in states {
-        open_window(state, Vec::new(), true, cx).await;
+        open_asleep(state, Vec::new(), cx).await;
     }
-    open_window(last, order.files, true, cx).await
+    open_asleep(last, order.files, cx).await
+}
+
+/// Opens the first of the windows that are asleep. Until it is there the session goes on speaking of it.
+async fn open_asleep(
+    state: WindowState,
+    requests: Vec<Request>,
+    cx: &mut AsyncApp,
+) -> Option<(AnyWindowHandle, Entity<Workspace>, isize)> {
+    let opened = open_window(state, requests, true, cx).await;
+    cx.update(|cx| {
+        let asleep = &mut cx.global_mut::<Desk>().asleep;
+        if !asleep.is_empty() {
+            let state = asleep.remove(0);
+            if opened.is_none() {
+                // It could not be opened; its texts are not forgotten.
+                asleep.push(state);
+            }
+        }
+    });
+    opened
 }
 
 /// Opens a window with what it had, and `requests` in front of that.
@@ -337,22 +406,27 @@ pub(crate) fn closing(handle: AnyWindowHandle, window: &mut gpui_kit::Window, cx
     if desk.quitting {
         return true;
     }
-    if seen > 1 {
+    if let Some((other, theirs)) = others(handle, cx).into_iter().next().filter(|_| seen > 1) {
         // The others stay. What was not saved here moves over to them: nothing is lost and nobody is asked.
         let unsaved = workspace.update(cx, |workspace, cx| workspace.give_unsaved(cx));
-        if let Some((other, theirs)) = others(handle, cx).into_iter().next().filter(|_| !unsaved.is_empty()) {
+        let desk = cx.global_mut::<Desk>();
+        desk.hold(unsaved.drafts());
+        desk.windows.retain(|w| w.window != handle);
+        if unsaved.is_empty() {
+            desk.save();
+        } else {
+            // They write down what they have got. Until then the session speaks of this window.
             window.defer(cx, move |_, cx| {
                 let _ = other.update(cx, |_, window, cx| {
                     theirs.update(cx, |theirs, cx| theirs.take_unsaved(unsaved, window, cx));
                 });
             });
         }
-        let desk = cx.global_mut::<Desk>();
-        desk.windows.retain(|w| w.window != handle);
-        desk.save();
         return true;
     }
-    workspace.update(cx, |workspace, cx| workspace.finish(cx));
+    if !workspace.update(cx, |workspace, cx| workspace.may_go(window, cx)) {
+        return false;
+    }
     if !cx.global::<Settings>().stay_ready {
         window.defer(cx, |_, cx| cx.quit());
         return true;
@@ -391,10 +465,9 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     let (front, apart, asleep) = cx.update(|cx| {
         let settings = cx.global::<Settings>();
         let apart = settings.files_in_new_window && !order.files.is_empty();
-        let desk = cx.global_mut::<Desk>();
-        let asleep = std::mem::take(&mut desk.asleep);
+        let desk = cx.global::<Desk>();
         let front = desk.windows.last().map(|w| (w.window, w.hwnd, w.workspace.downgrade(), w.hidden));
-        (front, apart, asleep)
+        (front, apart, desk.asleep.clone())
     });
     let Some((window, hwnd, workspace, hidden)) = front else {
         open_window(WindowState::default(), order.files, true, cx).await;
@@ -404,15 +477,22 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
         open_window(WindowState::default(), order.files, true, cx).await;
         return;
     }
-    if let Some((last, more)) = asleep.split_last() {
+    if let Some((last, more)) = asleep.split_last().filter(|_| hidden) {
         // It was only ready until now: here is what was open last time.
         let (last, files) = (last.clone(), order.files);
+        cx.update(|cx| {
+            let desk = cx.global_mut::<Desk>();
+            desk.asleep.pop();
+            if let Some(at) = desk.at(window) {
+                desk.windows[at].state = last.clone();
+            }
+        });
         let _ = window.update(cx, |_, window, cx| {
             workspace.update(cx, |workspace, cx| workspace.begin_again(last, files, window, cx))
         });
         wake(window, hwnd, workspace, cx).await;
         for state in more {
-            open_window(state.clone(), Vec::new(), true, cx).await;
+            open_asleep(state.clone(), Vec::new(), cx).await;
         }
         return;
     }
@@ -461,16 +541,20 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     tick("awake");
 }
 
-/// Everything is written down, and the program ends.
+/// Everything is written down, and the program ends. Not to be called while a window is being changed: what is in that
+/// window could not be asked for.
 pub fn quit(cx: &mut App) {
-    cx.global_mut::<Desk>().quitting = true;
     let windows: Vec<_> =
         cx.global::<Desk>().windows.iter().map(|w| (w.window, w.workspace.clone(), w.hidden)).collect();
-    for (window, workspace, hidden) in windows {
-        if !hidden {
-            let _ = window.update(cx, |_, _, cx| workspace.update(cx, |workspace, cx| workspace.finish(cx)));
+    for (window, workspace, _) in windows.into_iter().filter(|w| !w.2) {
+        let may_go = window
+            .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.may_go(window, cx)));
+        if matches!(may_go, Ok(false)) {
+            // Something could not be written down. The person is asked about it there.
+            return;
         }
     }
+    cx.global_mut::<Desk>().quitting = true;
     settings::keep(cx);
     cx.quit();
 }
@@ -487,5 +571,18 @@ mod tests {
         assert_eq!(order.files.len(), 2);
         assert_eq!((order.files[0].place, order.files[1].place), (Some((11, 0)), None));
         assert_eq!(Order::read(order.lines().lines().map(String::from)), order);
+    }
+
+    #[test]
+    fn addresses_are_files_and_unknown_words_are_none() {
+        assert_eq!(plain("a%20b%2Fc %D0%B0"), "a b/c а");
+        assert_eq!((plain("100%"), plain("%zz%4"), plain("%FF")), ("100%".into(), "%zz%4".into(), "%FF".into()));
+        let read = |word: &str| Order::read([word.to_string()]).files.first().map(|file| file.path.clone());
+        assert_eq!(read("--some-day"), None);
+        #[cfg(windows)]
+        {
+            assert_eq!(read("file:///C:/%D0%B0%20b.md"), Some(r"C:\а b.md".into()));
+            assert_eq!(read("file://server/folder/a.md"), Some(r"\\server\folder\a.md".into()));
+        }
     }
 }

@@ -34,7 +34,7 @@ impl Part {
             Self::Page => t("Page", "Страница"),
             Self::Style => t("Style", "Оформление"),
             Self::Running => t("Header and footer", "Колонтитулы"),
-            Self::Contents => t("Contents", "Содержание"),
+            Self::Contents => t("Contents", "Оглавление"),
         }
     }
 
@@ -161,16 +161,18 @@ impl Dialog {
         // A whole path may be written into the field too.
         let mut path = self.place.join(self.name.trim().trim_matches('"'));
         if self.name.trim().is_empty() || path.file_name().is_none() || !path.is_absolute() {
-            return Err(t("Give the file a name", "Дайте файлу имя"));
+            return Err(t("Enter a file name", "Дайте файлу имя"));
         }
-        if path.extension().is_none() {
-            path.set_extension(self.ending());
+        // "Report 1.2" has no ending yet, only a number.
+        let written = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if written != self.ending() && !(self.what == What::Html && written == "htm") {
+            path.as_mut_os_string().push(format!(".{}", self.ending()));
         }
         if !path.parent().is_some_and(Path::is_dir) {
             return Err(t("There is no such folder", "Такой папки нет"));
         }
-        if self.text.path.as_ref() == Some(&path) {
-            return Err(t("This is the document itself", "Это сам документ"));
+        if self.text.path.as_deref().is_some_and(|text| files::same(text, &path)) {
+            return Err(t("This would overwrite your document", "Так вы перезапишете сам документ"));
         }
         Ok(path)
     }
@@ -267,25 +269,25 @@ impl Dialog {
         let mut rows = Vec::new();
         if self.what == What::Html {
             let title = self.text.title.clone();
-            let hint = t("Name of the page", "Название страницы");
+            let hint = t("Page title", "Название страницы");
             let field =
                 self.fields.text("title", &title, hint, |this, title, _, _| this.text.title = title, window, cx);
             rows.push(row(
                 t("Title", "Заголовок"),
-                Some(t("Shown on the tab of the browser.", "Виден на вкладке браузера.").into()),
+                Some(t("Shown in the browser tab.", "Виден на вкладке браузера.").into()),
                 field.w(u(WIDTH)),
                 cx,
             ));
             let inside = self.flip("inside", self.choices.pictures_inside, |c, on| c.pictures_inside = on, cx);
             rows.push(row(
-                t("Pictures inside the file", "Картинки внутри файла"),
+                t("Embed images", "Встроить картинки"),
                 Some(t("The page can be sent as one file.", "Страницу можно переслать одним файлом.").into()),
                 inside,
                 cx,
             ));
             let dark = self.flip("dark", self.choices.follows_dark, |c, on| c.follows_dark = on, cx);
             rows.push(row(
-                t("Dark in a dark browser", "Тёмная в тёмном браузере"),
+                t("Follow the reader’s dark mode", "Тёмная, если у читателя тёмная тема"),
                 Some(t("Otherwise the page is always light.", "Иначе страница всегда светлая.").into()),
                 dark,
                 cx,
@@ -346,12 +348,12 @@ impl Dialog {
             this.update(cx, |this, cx| this.change(|c| c.style = Style::ALL[n], cx))
         };
         let styles = Style::ALL.iter().map(|s| s.title().into()).collect();
-        rows.push(row(t("Look", "Вид"), None, segments("look", now, styles, set, cx), cx));
+        rows.push(row(t("Style", "Стиль"), None, segments("look", now, styles, set, cx), cx));
         let own = self.flip("letters", self.choices.own_letters, |c, on| c.own_letters = on, cx);
-        rows.push(row(t("Own font", "Свой шрифт"), None, own, cx));
+        rows.push(row(t("Custom font", "Свой шрифт"), None, own, cx));
         if self.choices.own_letters {
             let (font, size, height) = (self.choices.font.clone(), self.choices.font_size, self.choices.line_height);
-            let hint = t("That of the look", "Как в оформлении");
+            let hint = t("From the style", "Из стиля");
             let font = self.fields.text("font", &font, hint, |d, v, _, _| d.choices.font = v, window, cx);
             rows.push(row(t("Font", "Шрифт"), None, font.w(u(WIDTH)), cx));
             let size = self.fields.number(
@@ -386,7 +388,7 @@ impl Dialog {
                 t("Line breaks as in the text", "Переносы строк как в тексте"),
                 Some(
                     t(
-                        "Otherwise the lines of a paragraph flow together, as Markdown has it.",
+                        "Otherwise the lines of a paragraph flow together, as Markdown does.",
                         "Иначе строки абзаца сливаются, как принято в Markdown.",
                     )
                     .into(),
@@ -420,7 +422,7 @@ impl Dialog {
             rows.push(controls::tall_row(name, None, div().flex().gap(u(8.0)).children(fields), cx));
         }
         let marks = t(
-            "{page} is the number of the sheet, {pages} how many there are, {title} the name, {date} today.",
+            "{page} page number, {pages} total pages, {title} title, {date} today’s date",
             "{page} — номер листа, {pages} — сколько их всего, {title} — название, {date} — сегодняшняя дата.",
         );
         let soft = look(cx).soft;
@@ -428,9 +430,9 @@ impl Dialog {
         let size = self.choices.running_size;
         let range = Range::new(7.0, 20.0, 1.0, "px");
         let size = self.fields.number("running", size, range, |d, v, _, _| d.choices.running_size = v, window, cx);
-        rows.push(row(t("Size of the letters", "Размер букв"), None, size, cx));
+        rows.push(row(t("Text size", "Размер текста"), None, size, cx));
         let line = self.flip("line", self.choices.running_line, |c, on| c.running_line = on, cx);
-        rows.push(row(t("A line between them and the text", "Линия между ними и текстом"), None, line, cx));
+        rows.push(row(t("Separator line", "Линия-разделитель"), None, line, cx));
         rows
     }
 
@@ -441,8 +443,8 @@ impl Dialog {
         let title = self.fields.text("contents", &title, hint, heard, window, cx);
         let first = self.flip("first", self.choices.contents_first_level, |c, on| c.contents_first_level = on, cx);
         let about = t(
-            "The table of contents takes the place of a line [TOC] in the text.",
-            "Содержание встаёт на место строки [TOC] в тексте.",
+            "The contents replace the [TOC] line in the text.",
+            "Оглавление встаёт на место строки [TOC] в тексте.",
         );
         let there = self.text.text.lines().any(|l| l.trim().eq_ignore_ascii_case("[toc]"));
         let missing = t("This text has no such line.", "В этом тексте такой строки нет.");
@@ -451,7 +453,7 @@ impl Dialog {
         vec![
             div().py(u(8.0)).text_size(u(12.5)).line_height(u(18.0)).text_color(soft).child(about),
             row(t("Title", "Заголовок"), None, title.w(u(WIDTH)), cx),
-            row(t("With headings of the first level", "Вместе с заголовками первого уровня"), None, first, cx),
+            row(t("Include level 1 headings", "Вместе с заголовками первого уровня"), None, first, cx),
         ]
     }
 
@@ -462,7 +464,7 @@ impl Dialog {
         let heard = |d: &mut Self, v: String, _: &mut Window, _: &mut Context<Self>| {
             (d.name, d.error) = (v, None);
         };
-        let field = self.fields.text("name", &name, t("Name of the file", "Имя файла"), heard, window, cx);
+        let field = self.fields.text("name", &name, t("File name", "Имя файла"), heard, window, cx);
         let there = self.target().is_ok_and(|path| path.exists());
         let folder = place_of(&self.place.join(if name.trim().is_empty() { "x" } else { name.trim() }));
         let note = |text: &'static str| div().flex_none().text_color(look.yellow).child(text);

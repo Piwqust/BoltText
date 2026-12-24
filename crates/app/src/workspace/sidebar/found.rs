@@ -116,7 +116,9 @@ impl Sidebar {
                         if hits.hits.len() > MANY {
                             this.finding.folded.insert(hits.path.clone());
                         }
-                        this.finding.files.push(hits);
+                        // They come as they are found. The list is the same every time.
+                        let at = this.finding.files.partition_point(|file| file.path < hits.path);
+                        this.finding.files.insert(at, hits);
                     }
                     cx.notify();
                 });
@@ -142,6 +144,13 @@ impl Sidebar {
                         let file = &self.finding.files[number];
                         let folded = self.finding.folded.contains(&file.path);
                         let path = file.path.clone();
+                        // Many files have the same name: the folder tells them apart.
+                        let folder = path.parent().and_then(|folder| {
+                            let root = self.shown().iter().find(|root| folder.starts_with(root))?;
+                            let inside = folder.strip_prefix(root).ok()?.display().to_string();
+                            (!inside.is_empty()).then_some(SharedString::from(inside))
+                        });
+                        let hint: SharedString = path.display().to_string().into();
                         div()
                             .id(("found-file", number))
                             .h(u(ROW))
@@ -159,10 +168,27 @@ impl Sidebar {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(name_of(&file.path)),
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(u(6.0))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(name_of(&file.path)),
+                                    )
+                                    .children(folder.map(|folder| {
+                                        div()
+                                            .flex_1()
+                                            .min_w(u(24.0))
+                                            .truncate()
+                                            .text_size(u(11.5))
+                                            .text_color(look.soft)
+                                            .child(folder)
+                                    })),
                             )
+                            .tooltip(crate::ui::long_hint(hint))
                             .child(
                                 div()
                                     .px(u(6.0))
@@ -262,15 +288,16 @@ impl Sidebar {
             ));
         let empty = finding.query.read(cx).value().trim().is_empty();
         let files = i18n::count(finding.files.len(), ["file", "files"], ["файле", "файлах", "файлах"]);
-        let places = i18n::count(finding.places, ["place", "places"], ["место", "места", "мест"]);
+        let places =
+            i18n::count(finding.places, ["match", "matches"], ["совпадение", "совпадения", "совпадений"]);
         let told: String = match (finding.searching.is_some(), finding.places) {
             _ if self.shown().is_empty() => {
-                t("Open a folder to look through its files.", "Откройте папку, чтобы искать в её файлах.").into()
+                t("Open a folder to search its files.", "Откройте папку, чтобы искать в её файлах.").into()
             }
-            _ if finding.error.is_some() => t("This expression cannot be read", "Выражение записано с ошибкой").into(),
+            _ if finding.error.is_some() => t("Invalid regular expression", "Ошибка в выражении").into(),
             _ if empty => String::new(),
-            (true, 0) => t("Looking…", "Ищу…").into(),
-            (false, 0) => t("Nothing found", "Ничего не нашлось").into(),
+            (true, 0) => t("Searching…", "Ищу…").into(),
+            (false, 0) => t("No matches", "Ничего не нашлось").into(),
             (_, count) if count >= MOST => format!("{} {}", t("The first", "Первые"), i18n::grouped(count)),
             _ => format!("{places} {} {files}", t("in", "в")),
         };
@@ -292,7 +319,7 @@ impl Sidebar {
                 .text_color(look.soft)
                 .tooltip(crate::ui::long_hint(all.join("\n")))
                 .child(icon(IconName::Folder, 12.0).text_color(look.faint))
-                .child(div().flex_none().child(t("in the folder", "в папке")))
+                .child(div().flex_none().child(t("in", "в папке")))
                 .child(div().min_w_0().truncate().text_color(look.ink).child(name))
         });
         div()
@@ -334,5 +361,46 @@ impl Sidebar {
                     )
                     .child(self.finding.glide.layer()),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn what_was_found_stands_in_one_order(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("папка");
+        std::fs::create_dir_all(root.join("глубже")).unwrap();
+        for n in 0..40 {
+            let folder = if n % 3 == 0 { root.join("глубже") } else { root.clone() };
+            std::fs::write(folder.join(format!("{n}.txt")), "одно слово").unwrap();
+        }
+        let mut desk = crate::tests::open(&dir.path().join("data"), &[&root], cx).await;
+        desk.with(|workspace, window, cx| {
+            workspace.sidebar.clone().update(cx, |sidebar, cx| {
+                sidebar.finding.query.update(cx, |query, cx| query.set_value("слово", window, cx));
+                sidebar.search(Duration::ZERO, cx);
+            });
+        });
+        let found = |desk: &mut crate::tests::Desk| {
+            desk.settle();
+            desk.with(|workspace, _, cx| {
+                let finding = &workspace.sidebar.read(cx).finding;
+                finding.files.iter().map(|file| file.path.clone()).collect::<Vec<_>>()
+            })
+        };
+        // They are looked through on other threads.
+        for _ in 0..100 {
+            if found(&mut desk).len() == 40 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let paths = found(&mut desk);
+        assert!(paths.len() == 40 && paths.is_sorted(), "{paths:?}");
     }
 }

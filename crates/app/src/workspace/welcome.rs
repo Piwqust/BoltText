@@ -44,7 +44,7 @@ impl Workspace {
                     div()
                         .mb(u(26.0))
                         .text_color(look.soft)
-                        .child(t("Any text, as it should look.", "Любой текст — таким, каким он должен быть.")),
+                        .child(t("Any text, the way it should look.", "Любой текст, каким он должен быть.")),
                 )
                 .child(
                     line("new-document", IconName::FilePlus, t("New document", "Новый документ"), Box::new(New), cx)
@@ -67,7 +67,7 @@ impl Workspace {
                 .child(
                     line(
                         "all-commands",
-                        IconName::Command,
+                        IconName::ListFilter,
                         t("All commands", "Все команды"),
                         Box::new(ShowCommands),
                         cx,

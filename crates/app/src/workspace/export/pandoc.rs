@@ -10,7 +10,7 @@ use std::{
 use letterpin_core::{file, from_html, html};
 
 use super::make::{Temporary, Text};
-use crate::{i18n::t, win::run};
+use crate::{i18n::t, win::run, workspace::computer_of};
 
 pub const HOME: &str = "https://pandoc.org/installing.html";
 const MOST: Duration = Duration::from_secs(180);
@@ -98,6 +98,45 @@ pub fn writes(pandoc: &Path) -> Vec<&'static Format> {
     FORMATS.iter().filter(|f| known.is_empty() || known.contains(f.id)).collect()
 }
 
+/// Pandoc would fetch every image it is told of, from the internet and from other computers, and whoever sent the text
+/// would learn of it. Those become links, as they are only frames in the editor. Images in tags of HTML are images for
+/// Word and the others too. `HERE` is the computer the text itself lies on.
+const NOTHING_FROM_AFAR: &str = r#"
+local here = "HERE"
+local function computer(address)
+  address = address:gsub("%%(%x%x)", function(code) return string.char(tonumber(code, 16)) end)
+  address = address:gsub("\\", "/"):lower()
+  local path = address:match("^file:///*(//.*)$") or address:match("^file:(//[^/].*)$") or address
+  return path:match("^//%?/unc/([^/]*)") or path:match("^//([^/]*)") or address:match("^%a[%w+.-]+://([^/]*)")
+end
+function Image(image)
+  local there = computer(image.src)
+  if there == nil or there == "" or there == here then return nil end
+  local words = image.caption
+  if #words == 0 then words = { pandoc.Str(image.src) } end
+  return pandoc.Link(words, image.src, image.title)
+end
+local function images_in(raw)
+  local text = raw.text:lower()
+  if raw.format ~= "html" or not (text:find("<img") or text:find("<video") or text:find("<audio")) then return nil end
+  return pandoc.walk_block(pandoc.Div(pandoc.read(raw.text, "html").blocks), { Image = Image }).content
+end
+function RawBlock(raw)
+  return images_in(raw)
+end
+function RawInline(raw)
+  local blocks = images_in(raw)
+  return blocks and pandoc.utils.blocks_to_inlines(blocks)
+end
+function Meta(meta)
+  for _, name in ipairs({ "cover-image", "epub-cover-image", "css", "stylesheet" }) do
+    local address = meta[name] and pandoc.utils.stringify(meta[name]):gsub("\\", "/")
+    if address and address:find("//", 1, true) then meta[name] = nil end
+  end
+  return meta
+end
+"#;
+
 /// Writes the text in another format. What Pandoc has to say about it comes back, five lines at most.
 pub fn write(pandoc: &Path, text: &Text, format: &Format, to: &Path) -> Result<String, String> {
     let on = |on: bool| if on { '+' } else { '-' };
@@ -123,8 +162,12 @@ pub fn write(pandoc: &Path, text: &Text, format: &Format, to: &Path) -> Result<S
     let (source, toc) = source;
     let made = Temporary::new().map_err(|e| e.to_string())?;
     let file = made.0.join(format!("text.{}", format.ending));
+    let here = text.path.as_deref().and_then(computer_of).unwrap_or_default();
+    let filter = made.0.join("images.lua");
+    std::fs::write(&filter, NOTHING_FROM_AFAR.replace("HERE", &here)).map_err(|e| e.to_string())?;
     let mut command = Command::new(pandoc);
     command.args(["-f", &reads, "-t", format.id, "-s", "--wrap=preserve", "-o"]).arg(&file);
+    command.arg("--lua-filter").arg(&filter);
     if toc {
         command.arg("--toc");
     }
@@ -148,14 +191,14 @@ pub fn write(pandoc: &Path, text: &Text, format: &Format, to: &Path) -> Result<S
 }
 
 fn failed(why: &str) -> String {
-    let said = t("Pandoc could not do it", "Pandoc не справился");
+    let said = t("Pandoc failed", "Pandoc сообщил об ошибке");
     if why.trim().is_empty() { said.into() } else { format!("{said}: {}", why.trim()) }
 }
 
 /// A file of another format as Markdown. Pictures out of it go into `media`.
 pub fn read(pandoc: Option<&Path>, path: &Path, media: &Path) -> Result<String, String> {
     let Some(format) = reads(path) else {
-        return Err(t("This kind of file can’t be imported", "Файлы такого вида не импортируются").into());
+        return Err(t("This file type can’t be imported", "Файлы такого вида не импортируются").into());
     };
     if format == "html" {
         let home = crate::i18n::home();
@@ -168,7 +211,12 @@ pub fn read(pandoc: Option<&Path>, path: &Path, media: &Path) -> Result<String, 
     let pandoc = pandoc.ok_or_else(|| missing().to_string())?;
     let mut command = Command::new(pandoc);
     command.args(["-f", format, "-t", "gfm+tex_math_dollars-tex_math_gfm", "--wrap=none"]);
-    command.arg(format!("--extract-media={}", media.display())).arg(path);
+    // Only from formats that hold their images themselves. For the others Pandoc would fetch what they name, wherever it
+    // is.
+    if matches!(format, "docx" | "odt" | "epub" | "rtf") {
+        command.arg(format!("--extract-media={}", media.display()));
+    }
+    command.arg(path);
     if let Some(folder) = path.parent() {
         command.current_dir(folder);
     }
@@ -181,7 +229,7 @@ pub fn read(pandoc: Option<&Path>, path: &Path, media: &Path) -> Result<String, 
 
 pub fn missing() -> &'static str {
     t(
-        "For this Letterpin needs Pandoc, a free converter of documents, and it is not on this computer. Install it from the address below, or show where it is in the settings.",
+        "This needs Pandoc, a free document converter, which isn’t installed. Install it from the address below, or show where it is in the settings.",
         "Для этого нужен Pandoc — бесплатный конвертер документов, а на этом компьютере его нет. Установите его по адресу ниже или укажите в настройках, где он лежит.",
     )
 }
@@ -220,6 +268,30 @@ mod tests {
         assert_eq!(read(None, &file, dir.path()).unwrap(), "# Привет\n\nи **пока**");
         assert!(read(None, &dir.path().join("a.docx"), dir.path()).unwrap_err().contains("Pandoc"));
         assert!(read(None, &dir.path().join("a.png"), dir.path()).is_err());
+    }
+
+    /// Only where Pandoc is installed. The addresses lead nowhere, and nobody is asked for them.
+    #[test]
+    fn pandoc_fetches_nothing() {
+        let Some(pandoc) = find("") else { return };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let text = "![один](https://no.invalid/a.png) ![](<\\\\\\\\no.invalid\\a\\b.png>) ![три](//no.invalid/c.png) \
+                    ![четыре](file://no.invalid/d.png) ![пять](a.png)\n\n\
+                    <p align=\"center\"><img src=\"https://no.invalid/e.png\" alt=\"шесть\"></p>\n\n\
+                    Слово <img src='//no.invalid/f.png'> и <img src=\"a.png\" width=\"20\">.";
+        let text = format!("---\ncover-image: //no.invalid/g.png\n---\n\n{text}");
+        let text = Text { path: Some(dir.path().join("a.md")), ..sample(&text) };
+        let to = dir.path().join("a.rst");
+        write(&pandoc, &text, format_of("rst"), &to).unwrap();
+        let made = std::fs::read_to_string(&to).unwrap();
+        assert_eq!(made.matches("image::").count(), 2, "{made}");
+        assert!(["один", "четыре", "шесть", "a.png"].iter().all(|word| made.contains(word)), "{made}");
+        // What it could not fetch it would name.
+        for id in ["epub", "docx", "odt"] {
+            let said = write(&pandoc, &text, format_of(id), &dir.path().join(format!("a.{id}"))).unwrap();
+            assert!(!said.contains("no.invalid"), "{id}: {said}");
+        }
     }
 
     /// Only where Pandoc is installed: there and back in every format.

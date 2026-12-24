@@ -108,16 +108,16 @@ commands! {
     "file.add-folder" FolderPlus Window [] w::AddFolder, "Add folder…", "Добавить папку…";
     "file.close-folder" Folder Window [] w::CloseFolder, "Close folder", "Закрыть папку";
     "file.quick-open" FileSearch Window ["ctrl-p"] w::FindFile, "Find file…", "Найти файл…";
-    "file.search-recent" RotateCcwClock Window [] w::SearchRecent, "Search recent…", "Искать среди недавних…";
+    "file.search-recent" RotateCcwClock Window [] w::SearchRecent, "Search recent…", "Найти в недавних…";
     "file.clear-recent" Eraser Window [] w::ClearRecent, "Clear recent", "Очистить недавние";
     "file.save" Save Window ["ctrl-s"] w::Save, "Save", "Сохранить";
     "file.save-as" Save Window ["ctrl-shift-s"] w::SaveAs, "Save as…", "Сохранить как…";
     "file.save-all" Save Window ["ctrl-alt-s"] w::SaveAll, "Save all", "Сохранить всё";
     "file.auto-save" Save Window [] w::ToggleAutoSave, "Save automatically", "Автосохранение";
-    "file.reload" RefreshCw Window ["f5"] w::Reload, "Read again from disk", "Прочитать с диска заново";
+    "file.reload" RefreshCw Window ["f5"] w::Reload, "Reload from disk", "Перечитать с диска";
     "file.move" FolderInput Window [] w::MoveFile, "Move to…", "Переместить…";
     "file.rename" PencilLine Window ["f2"] w::RenameFile, "Rename…", "Переименовать…";
-    "file.reveal" ExternalLink Window [] w::RevealFile, "Show in Explorer", "Показать в проводнике";
+    "file.reveal" ExternalLink Window [] w::RevealFile, "Show in folder", "Показать в папке";
     "file.reveal-in-sidebar" FolderTree Window [] w::RevealInSidebar, "Show in side panel", "Показать в боковой панели";
     "file.copy-path" Copy Window [] w::CopyPath, "Copy path", "Скопировать путь";
     "file.import" FileInput Window [] w::Import, "Import…", "Импорт…";
@@ -125,7 +125,7 @@ commands! {
     "file.export-pdf" FileText Window ["ctrl-alt-e"] w::ExportPdf, "Export to PDF…", "Экспорт в PDF…";
     "file.export-pandoc" FileOutput Window [] w::ExportOther, "Export to another format…", "Экспорт в другой формат…";
     "file.print" Printer Window [] w::Print, "Print…", "Печать…";
-    "file.preferences" Settings Window ["ctrl-,"] w::Preferences, "Settings", "Настройки";
+    "file.preferences" Settings Window ["ctrl-,"] w::Preferences, "Settings…", "Настройки…";
     "file.close-tab" X Window ["ctrl-f4" "ctrl-w"] w::CloseTab, "Close tab", "Закрыть вкладку";
     "file.close-other-tabs" X Window [] w::CloseOtherTabs, "Close other tabs", "Закрыть остальные вкладки";
     "file.close-window" X Window ["ctrl-shift-w"] w::CloseWindow, "Close window", "Закрыть окно";
@@ -140,19 +140,19 @@ commands! {
     "edit.copy-html" Copy Markdown [] e::CopyHtml, "Copy as HTML", "Копировать как HTML";
     "edit.paste-plain" ClipboardPaste Text ["ctrl-shift-v"] e::PastePlain, "Paste as plain text", "Вставить как простой текст";
     "edit.select-all" ScanText Text ["ctrl-a"] e::SelectAll, "Select all", "Выделить всё";
-    "edit.duplicate" CopyPlus Markdown ["ctrl-alt-d"] e::DuplicateBlock, "Duplicate paragraph", "Повторить абзац";
+    "edit.duplicate" CopyPlus Markdown ["ctrl-alt-d"] e::DuplicateBlock, "Duplicate paragraph", "Дублировать абзац";
     "edit.create-paragraph" CornerDownLeft Markdown ["ctrl-shift-n"] e::CreateParagraph, "New paragraph below", "Новый абзац ниже";
     "edit.delete-paragraph" Trash Markdown ["ctrl-shift-d"] e::DeleteBlock, "Delete paragraph", "Удалить абзац";
     "edit.find" Search Window ["ctrl-f"] w::Find, "Find", "Найти";
     "edit.find-next" ArrowDown Window ["f3"] w::FindNext, "Find next", "Найти далее";
     "edit.find-previous" ArrowUp Window ["shift-f3"] w::FindPrevious, "Find previous", "Найти ранее";
     "edit.replace" Replace Window ["ctrl-r" "ctrl-h"] w::Replace, "Replace", "Заменить";
-    "edit.find-in-folder" TextSearch Window ["ctrl-shift-f"] w::ShowSearch, "Find in folder", "Найти в папке";
-    "edit.comment" Code Text ["ctrl-/"] e::ToggleComment, "Comment lines", "Закомментировать строки";
+    "edit.find-in-folder" TextSearch Window ["ctrl-shift-f"] w::ShowSearch, "Search in folder", "Найти в папке";
+    "edit.comment" Code Text ["ctrl-/"] e::ToggleComment, "Toggle comment", "Закомментировать или вернуть";
     "edit.line-up" ArrowUp Text ["alt-up"] e::MoveLineUp, "Move line up", "Сдвинуть строку вверх";
     "edit.line-down" ArrowDown Text ["alt-down"] e::MoveLineDown, "Move line down", "Сдвинуть строку вниз";
-    "edit.copy-line-up" CopyPlus Text ["shift-alt-up"] e::CopyLineUp, "Copy line above", "Повторить строку выше";
-    "edit.copy-line-down" CopyPlus Text ["shift-alt-down"] e::CopyLineDown, "Copy line below", "Повторить строку ниже";
+    "edit.copy-line-up" CopyPlus Text ["shift-alt-up"] e::CopyLineUp, "Duplicate line up", "Дублировать строку выше";
+    "edit.copy-line-down" CopyPlus Text ["shift-alt-down"] e::CopyLineDown, "Duplicate line down", "Дублировать строку ниже";
     "edit.delete-line" Trash Code ["ctrl-shift-k"] e::DeleteLine, "Delete line", "Удалить строку";
     "edit.select-word" ScanText Code ["ctrl-d"] e::SelectWord, "Select word", "Выделить слово";
     "edit.select-line" ScanText Code ["ctrl-l"] e::SelectLine, "Select line", "Выделить строку";
@@ -163,8 +163,8 @@ commands! {
     "paragraph.heading-4" Heading4 Markdown ["ctrl-alt-4"] e::Heading4, "Heading 4", "Заголовок 4";
     "paragraph.heading-5" Heading5 Markdown ["ctrl-alt-5"] e::Heading5, "Heading 5", "Заголовок 5";
     "paragraph.heading-6" Heading6 Markdown ["ctrl-alt-6"] e::Heading6, "Heading 6", "Заголовок 6";
-    "paragraph.promote" ArrowUp Markdown ["ctrl-+" "ctrl-="] e::Promote, "Promote heading", "Повысить заголовок";
-    "paragraph.demote" ArrowDown Markdown ["ctrl--"] e::Demote, "Demote heading", "Понизить заголовок";
+    "paragraph.promote" ArrowUp Markdown ["ctrl-alt-="] e::Promote, "Promote heading", "Повысить заголовок";
+    "paragraph.demote" ArrowDown Markdown ["ctrl-alt--"] e::Demote, "Demote heading", "Понизить заголовок";
     "paragraph.table" Table Markdown ["ctrl-shift-t"] e::InsertTable, "Table", "Таблица";
     "paragraph.code" Braces Markdown ["ctrl-shift-k"] e::CodeBlock, "Code block", "Блок кода";
     "paragraph.quote" Quote Markdown ["ctrl-shift-q"] e::Quote, "Quote", "Цитата";
@@ -173,16 +173,16 @@ commands! {
     "paragraph.important" MessageSquareWarning Markdown [] e::AlertImportant, "Important", "Важно";
     "paragraph.warning" TriangleAlert Markdown [] e::AlertWarning, "Warning", "Внимание";
     "paragraph.caution" OctagonAlert Markdown [] e::AlertCaution, "Caution", "Осторожно";
-    "paragraph.math" Sigma Markdown ["ctrl-alt-n"] e::MathBlock, "Formula", "Блок формулы";
+    "paragraph.math" Sigma Markdown ["ctrl-alt-n"] e::MathBlock, "Formula block", "Блок формулы";
     "paragraph.html" CodeXml Markdown ["ctrl-alt-h"] e::HtmlBlock, "HTML block", "Блок HTML";
     "paragraph.ordered-list" ListOrdered Markdown ["ctrl-shift-7"] e::NumberList, "Numbered list", "Нумерованный список";
-    "paragraph.bullet-list" List Markdown ["ctrl-shift-8"] e::BulletList, "Bulleted list", "Список";
+    "paragraph.bullet-list" List Markdown ["ctrl-shift-8"] e::BulletList, "Bulleted list", "Маркированный список";
     "paragraph.task-list" ListTodo Markdown ["ctrl-shift-9" "ctrl-alt-x"] e::TaskList, "Task list", "Список задач";
-    "paragraph.loose-list" ListTree Markdown ["ctrl-alt-l"] e::LooseList, "Loose list", "Список с отступами";
+    "paragraph.loose-list" ListTree Markdown ["ctrl-alt-l"] e::LooseList, "Space between items", "Пустые строки между пунктами";
     "paragraph.plain" Pilcrow Markdown ["ctrl-shift-0"] e::Paragraph, "Paragraph", "Обычный абзац";
-    "paragraph.rule" Minus Markdown ["ctrl-shift-u"] e::InsertRule, "Dividing line", "Разделитель";
+    "paragraph.rule" Minus Markdown ["ctrl-shift-u"] e::InsertRule, "Divider", "Разделитель";
     "paragraph.front-matter" FileSliders Markdown ["ctrl-alt-y"] e::FrontMatter, "Front matter", "Свойства документа";
-    "paragraph.toggle-task" SquareCheckBig Markdown ["ctrl-space"] e::ToggleTask, "Tick the task", "Отметить задачу";
+    "paragraph.toggle-task" SquareCheckBig Markdown ["ctrl-space"] e::ToggleTask, "Check off task", "Отметить задачу";
 
     "format.strong" Bold Markdown ["ctrl-b"] e::Strong, "Bold", "Жирный";
     "format.emphasis" Italic Markdown ["ctrl-i"] e::Emphasis, "Italic", "Курсив";
@@ -191,52 +191,52 @@ commands! {
     "format.subscript" Subscript Markdown [] e::Subscript, "Subscript", "Нижний индекс";
     "format.highlight" Highlighter Markdown ["ctrl-shift-h"] e::Highlight, "Highlight", "Маркер";
     "format.code" Code Markdown ["ctrl-`"] e::InlineCode, "Code", "Код";
-    "format.math" Sigma Markdown ["ctrl-shift-m"] e::InlineMath, "Formula in the text", "Формула в строке";
+    "format.math" Sigma Markdown ["ctrl-shift-m"] e::InlineMath, "Inline formula", "Формула в строке";
     "format.strike" Strikethrough Markdown ["ctrl-d"] e::Strike, "Strikethrough", "Зачёркнутый";
     "format.link" Link Markdown ["ctrl-l"] e::InsertLink, "Link", "Ссылка";
-    "format.image" Image Markdown ["ctrl-shift-i"] e::InsertImage, "Picture", "Картинка";
+    "format.image" Image Markdown ["ctrl-shift-i"] e::InsertImage, "Image", "Картинка";
     "format.clear" RemoveFormatting Markdown ["ctrl-shift-r"] e::ClearFormat, "Clear formatting", "Убрать оформление";
 
     "window.minimize" Minimize Window ["ctrl-m"] w::MinimizeWindow, "Minimize", "Свернуть";
     "window.on-top" Pin Window [] w::ToggleOnTop, "Always on top", "Поверх всех окон";
-    "window.zoom-in" ZoomIn Window [] w::LargerInterface, "Zoom in", "Крупнее";
-    "window.zoom-out" ZoomOut Window [] w::SmallerInterface, "Zoom out", "Мельче";
-    "window.zoom-reset" Maximize Window [] w::NormalInterface, "Normal zoom", "Обычный масштаб";
+    "window.zoom-in" ZoomIn Window [] w::LargerInterface, "Zoom in", "Увеличить интерфейс";
+    "window.zoom-out" ZoomOut Window [] w::SmallerInterface, "Zoom out", "Уменьшить интерфейс";
+    "window.zoom-reset" Maximize Window [] w::NormalInterface, "Reset zoom", "Обычный размер интерфейса";
     "window.full-screen" Maximize Window ["f11"] w::FullScreen, "Full screen", "На весь экран";
 
-    "theme.follow-system" SunMoon Window [] w::FollowSystem, "As in Windows", "Как в Windows";
+    "theme.follow-system" SunMoon Window [] w::FollowSystem, "Follow system", "Как в системе";
     "theme.choose" Palette Window [] w::PickTheme, "Choose a theme…", "Выбрать тему…";
-    "theme.switch" SunMoon Window [] w::ToggleAppearance, "Light or dark", "Светлая или тёмная";
+    "theme.switch" SunMoon Window [] w::ToggleAppearance, "Switch light/dark", "Переключить светлую и тёмную";
 
     "view.menu" Menu Window ["f10"] w::ShowMenu, "Menu", "Меню";
-    "view.commands" Command Window ["f1" "ctrl-shift-p"] w::ShowCommands, "All commands", "Все команды";
+    "view.commands" ListFilter Window ["f1" "ctrl-shift-p"] w::ShowCommands, "All commands", "Все команды";
     "view.reading" BookOpen Window ["ctrl-alt-r"] w::ToggleReading, "Reading mode", "Режим чтения";
-    "view.source" CodeXml Window ["ctrl-e"] w::ToggleLive, "Source code", "Исходник";
-    "view.typewriter" TextCursorInput Window ["ctrl-shift-g"] w::ToggleTypewriter, "Typewriter mode", "Печатная машинка";
+    "view.source" CodeXml Window ["ctrl-e"] w::ToggleLive, "Markdown source", "Исходный текст";
+    "view.typewriter" TextCursorInput Window ["ctrl-shift-g"] w::ToggleTypewriter, "Typewriter mode", "Режим печатной машинки";
     "view.focus" Focus Window ["ctrl-shift-j"] w::ToggleFocusMode, "Focus mode", "Фокус на абзаце";
     "view.sidebar" PanelLeft Window ["ctrl-j"] w::ToggleSidebar, "Side panel", "Боковая панель";
     "view.files" Folder Window ["ctrl-shift-e"] w::ShowFiles, "Files", "Файлы";
     "view.tab-bar" PanelTop Window ["ctrl-shift-b"] w::ToggleTabBar, "Tabs", "Вкладки";
-    "view.toc" TableOfContents Window ["ctrl-k"] w::ToggleToc, "Table of contents", "Оглавление";
-    "view.reload-images" ImageUp Window [] w::ReloadImages, "Load pictures again", "Загрузить картинки заново";
+    "view.toc" TableOfContents Window ["ctrl-k"] w::ToggleToc, "Contents", "Оглавление";
+    "view.reload-images" ImageUp Window [] w::ReloadImages, "Reload images", "Обновить картинки";
     "view.wrap" TextWrap Window ["alt-z"] w::ToggleWrap, "Wrap long lines", "Переносить длинные строки";
     "view.line-numbers" Hash Window [] w::ToggleNumbers, "Line numbers", "Номера строк";
     "view.larger" ALargeSmall Window ["ctrl-+" "ctrl-="] w::Larger, "Larger text", "Текст крупнее";
     "view.smaller" ALargeSmall Window ["ctrl--"] w::Smaller, "Smaller text", "Текст мельче";
-    "view.normal-size" ALargeSmall Window [] w::NormalSize, "Normal text size", "Обычный размер текста";
+    "view.normal-size" ALargeSmall Window [] w::NormalSize, "Reset text size", "Обычный размер текста";
     "view.wider" ChevronsLeftRight Window [] w::Wider, "Wider column", "Колонка шире";
     "view.narrower" ChevronsRightLeft Window [] w::Narrower, "Narrower column", "Колонка уже";
-    "view.fold-outline" ChevronsDownUp Window [] w::FoldOutline, "Fold the contents", "Свернуть оглавление";
-    "view.unfold-outline" ChevronsUpDown Window [] w::UnfoldOutline, "Unfold the contents", "Развернуть оглавление";
+    "view.fold-outline" ChevronsDownUp Window [] w::FoldOutline, "Collapse contents", "Свернуть оглавление";
+    "view.unfold-outline" ChevronsUpDown Window [] w::UnfoldOutline, "Expand contents", "Развернуть оглавление";
     "view.fold" ChevronDown Markdown ["ctrl-shift-["] e::FoldSection, "Fold this section", "Свернуть раздел";
     "view.fold-all" ChevronsDownUp Markdown ["ctrl-alt-["] e::FoldAll, "Fold all sections", "Свернуть все разделы";
     "view.unfold-all" ChevronsUpDown Markdown ["ctrl-alt-]"] e::UnfoldAll, "Unfold all sections", "Развернуть все разделы";
-    "view.direction" ArrowLeftRight Window [] w::ToggleDirection, "Text from right to left", "Текст справа налево";
+    "view.direction" ArrowLeftRight Window [] w::ToggleDirection, "Right-to-left text", "Текст справа налево";
     "view.spelling" SpellCheck Window [] w::ToggleSpelling, "Check spelling", "Проверять правописание";
 
     "tabs.next" ArrowRight Window ["ctrl-pagedown" "ctrl-tab"] w::NextTab, "Next tab", "Следующая вкладка";
     "tabs.previous" ArrowLeft Window ["ctrl-pageup" "ctrl-shift-tab"] w::PreviousTab, "Previous tab", "Предыдущая вкладка";
-    "tabs.keep" Pin Window [] w::KeepTab, "Keep this tab", "Оставить эту вкладку";
+    "tabs.keep" Pin Window [] w::KeepTab, "Keep tab open", "Закрепить вкладку";
     "tabs.close-saved" X Window [] w::CloseSavedTabs, "Close saved tabs", "Закрыть сохранённые вкладки";
     "tabs.close-all" X Window [] w::CloseAllTabs, "Close all tabs", "Закрыть все вкладки";
     "tabs.to-window" AppWindow Window [] w::TabToNewWindow, "Move tab to a new window", "Перенести вкладку в новое окно";
@@ -255,17 +255,19 @@ commands! {
     "go.line" Hash Window ["ctrl-g"] w::GoToLine, "Go to line…", "Перейти к строке…";
     "go.heading" Heading Window ["ctrl-shift-l"] w::GoToHeading, "Go to heading…", "Перейти к заголовку…";
 
-    "text.language" Braces Window [] w::PickLanguage, "Language of the text…", "Язык текста…";
+    "text.language" Braces Window [] w::PickLanguage, "File type…", "Тип файла…";
     "text.encoding" Languages Window [] w::PickCharset, "Encoding…", "Кодировка…";
-    "text.crlf" TextWrap Window [] w::EndingCrlf, "Line ends: CRLF (Windows)", "Концы строк: CRLF (Windows)";
-    "text.lf" TextWrap Window [] w::EndingLf, "Line ends: LF (Linux and Mac)", "Концы строк: LF (Linux и Mac)";
-    "text.trailing-newline" CornerDownLeft Window [] w::PickLastLine, "End of the file…", "Конец файла…";
+    "text.crlf" TextWrap Window [] w::EndingCrlf, "Line endings: CRLF (Windows)", "Концы строк: CRLF (Windows)";
+    "text.lf" TextWrap Window [] w::EndingLf, "Line endings: LF (Linux and Mac)", "Концы строк: LF (Linux и Mac)";
+    "text.trailing-newline" CornerDownLeft Window [] w::PickLastLine, "Final newline…", "Перенос в конце файла…";
     "text.font" Type Window [] w::PickTextFont, "Text font…", "Шрифт текста…";
     "text.code-font" Type Window [] w::PickCodeFont, "Code font…", "Шрифт кода…";
 
     "help.guide" CircleQuestionMark Window [] w::ShowGuide, "How to use Letterpin", "Как пользоваться Letterpin";
-    "help.markdown" FileType Window [] w::ShowMarkdownHelp, "Markdown in one page", "Markdown на одной странице";
+    "help.markdown" FileType Window [] w::ShowMarkdownHelp, "Markdown cheat sheet", "Шпаргалка по Markdown";
     "help.keys" Keyboard Window [] w::ShowKeys, "Keyboard shortcuts", "Сочетания клавиш";
+    "help.news" Sparkles Window [] w::ShowNews, "What’s new", "Что нового";
+    "help.report" MessageSquareWarning Window [] w::ReportProblem, "Report a problem", "Сообщить о проблеме";
     "help.settings-file" FileBraces Window [] w::OpenSettingsFile, "Open the settings file", "Открыть файл настроек";
     "help.about" Info Window [] w::About, "About Letterpin", "О программе";
 }
@@ -278,13 +280,9 @@ pub enum Entry {
     More(&'static str, &'static str, &'static [Entry]),
     /// Files and folders opened lately.
     Recent,
-    /// All light, or all dark themes.
-    Themes {
-        dark: bool,
-    },
 }
 
-use Entry::{Do, Line, More, Recent, Themes};
+use Entry::{Do, Line, More, Recent};
 
 /// The menus in the order MarkText has them.
 pub static MENUS: &[(&str, &[Entry])] = &[
@@ -313,8 +311,6 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("file.import"),
             More("Export", "Экспорт", &[Do("file.export-html"), Do("file.export-pdf"), Do("file.export-pandoc")]),
             Do("file.print"),
-            Line,
-            Do("file.preferences"),
             Line,
             Do("file.close-tab"),
             Do("file.close-window"),
@@ -426,16 +422,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("window.full-screen"),
         ],
     ),
-    (
-        "theme",
-        &[
-            Do("theme.follow-system"),
-            Do("theme.choose"),
-            Line,
-            More("Light themes", "Светлые", &[Themes { dark: false }]),
-            More("Dark themes", "Тёмные", &[Themes { dark: true }]),
-        ],
-    ),
+    ("theme", &[Do("theme.follow-system"), Do("theme.switch"), Do("theme.choose")]),
     (
         "view",
         &[
@@ -461,7 +448,18 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("view.reload-images"),
         ],
     ),
-    ("help", &[Do("help.guide"), Do("help.markdown"), Do("help.keys"), Line, Do("help.about")]),
+    (
+        "help",
+        &[
+            Do("help.guide"),
+            Do("help.markdown"),
+            Do("help.keys"),
+            Line,
+            Do("help.news"),
+            Do("help.report"),
+            Do("help.about"),
+        ],
+    ),
 ];
 
 pub fn by_id(id: &str) -> Option<&'static Command> {
@@ -472,16 +470,44 @@ pub fn by_action(action: &dyn Action) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.action().partial_eq(action))
 }
 
-/// "ctrl-shift-s" as a key press.
-pub fn stroke(key: &str) -> Option<Keystroke> {
-    let os = if cfg!(windows) {
+/// The system the keys are written for.
+pub fn system() -> OperatingSystem {
+    if cfg!(windows) {
         OperatingSystem::Windows
     } else if cfg!(target_os = "macos") {
         OperatingSystem::Mac
     } else {
         OperatingSystem::Linux
-    };
-    Keystroke::parse_with_os(key, os).ok()
+    }
+}
+
+/// "ctrl-shift-s" as a key press.
+pub fn stroke(key: &str) -> Option<Keystroke> {
+    Keystroke::parse_with_os(key, system()).ok()
+}
+
+/// Whether a key moves the cursor or edits the text, see `editor::keys::bind`. A command with it would never be heard, or
+/// one could not write any more.
+pub fn is_fixed(key: &str) -> bool {
+    const FIXED: &[&str] = &[
+        "ctrl-left",
+        "ctrl-right",
+        "ctrl-up",
+        "ctrl-down",
+        "ctrl-home",
+        "ctrl-end",
+        "ctrl-shift-left",
+        "ctrl-shift-right",
+        "ctrl-shift-home",
+        "ctrl-shift-end",
+        "ctrl-backspace",
+        "ctrl-delete",
+        "ctrl-enter",
+        "ctrl-shift-enter",
+        "ctrl-[",
+        "ctrl-]",
+    ];
+    stroke(key).is_some_and(|key| FIXED.iter().any(|fixed| stroke(fixed).as_ref() == Some(&key)))
 }
 
 /// The keys the person has chosen, by the name of the command. An empty list: no key at all.
@@ -597,6 +623,7 @@ mod tests {
         let keys = Keys::default();
         for command in COMMANDS {
             for key in command.keys {
+                assert!(!is_fixed(key), "{} {key}", command.id);
                 assert_eq!(keys.taken(command, key).map(|c| c.id), None, "{} {key}", command.id);
             }
         }

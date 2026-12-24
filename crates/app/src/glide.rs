@@ -12,16 +12,24 @@ use crate::settings::Settings;
 /// How far one line of the wheel goes, in points.
 const LINE: f32 = 30.0;
 
+/// A way that is not at its end.
+#[derive(Clone, Copy, Default)]
+struct Way {
+    left: f32,
+    /// When the last piece of it was gone, and where the list was put then.
+    since: Option<Instant>,
+    at: f32,
+}
+
 #[derive(Clone)]
 pub struct Glide {
     handle: ScrollHandle,
-    /// The way still to go, and when the last piece of it was gone.
-    left: Rc<Cell<(f32, Option<Instant>)>>,
+    way: Rc<Cell<Way>>,
 }
 
 impl Glide {
     pub fn new(handle: &ScrollHandle) -> Self {
-        Self { handle: handle.clone(), left: Rc::default() }
+        Self { handle: handle.clone(), way: Rc::default() }
     }
 
     pub fn of_list(list: &UniformListScrollHandle) -> Self {
@@ -47,36 +55,158 @@ impl Glide {
         y.clamp(-f32::from(self.handle.max_offset().y).max(0.0), 0.0)
     }
 
+    /// What is still to go. Nothing, if somebody else has moved the list since: a key, the bar at the side, a touchpad.
+    fn way(&self) -> Way {
+        let way = self.way.get();
+        let is_ours = (f32::from(self.handle.offset().y) - way.at).abs() < 1.0;
+        if is_ours { way } else { Way::default() }
+    }
+
     fn step(&self, window: &mut Window) {
-        let (left, seen) = self.left.get();
+        let Way { left, since, .. } = self.way();
         if left == 0.0 {
-            return;
+            return self.way.set(Way::default());
         }
-        let passed = seen.map_or(1.0 / 60.0, |seen| seen.elapsed().as_secs_f32()).clamp(0.004, 0.05);
+        let passed = since.map_or(1.0 / 60.0, |since| since.elapsed().as_secs_f32()).clamp(0.004, 0.05);
         let part = if left.abs() < 0.6 { left } else { left * (1.0 - (-passed * 17.0).exp()) };
         let now = self.handle.offset();
-        self.handle.set_offset(point(now.x, px(self.within(f32::from(now.y) + part))));
-        self.left.set(if left == part { (0.0, None) } else { (left - part, Some(Instant::now())) });
+        let at = self.within(f32::from(now.y) + part);
+        self.handle.set_offset(point(now.x, px(at)));
+        // A list that has become shorter ends the way where it ends itself.
+        let is_over = left == part || (at - f32::from(now.y) - part).abs() > 0.01;
+        self.way.set(if is_over { Way::default() } else { Way { left: left - part, since: Some(Instant::now()), at } });
         window.request_animation_frame();
     }
 
     fn listen(self, hitbox: Hitbox, window: &mut Window) {
         let view = window.current_view();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx: &mut App| {
-            let ScrollDelta::Lines(lines) = event.delta else { return };
-            let ours = phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window);
-            if !ours || lines.y == 0.0 || event.modifiers.control || !cx.global::<Settings>().smooth_scrolling {
+            if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                 return;
             }
-            let (now, (left, seen)) = (f32::from(self.handle.offset().y), self.left.get());
+            let ScrollDelta::Lines(lines) = event.delta else {
+                // A touchpad is soft by itself.
+                return self.way.set(Way::default());
+            };
+            if lines.y == 0.0 || event.modifiers.control || !cx.global::<Settings>().smooth_scrolling {
+                return;
+            }
+            let (now, Way { left, since, .. }) = (f32::from(self.handle.offset().y), self.way());
             let way = self.within(now + left + lines.y * LINE) - now;
             if way.abs() < 0.5 {
-                // At its end: whatever is around it may take the wheel.
-                return;
+                self.way.set(Way::default());
+                if left == 0.0 {
+                    // At its end: whatever is around it may take the wheel.
+                    return;
+                }
+            } else {
+                self.way.set(Way { left: way, since: since.or_else(|| Some(Instant::now())), at: now });
             }
-            self.left.set((way, seen.or_else(|| Some(Instant::now()))));
             cx.notify(view);
             cx.stop_propagation();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        AppContext as _, Context, InteractiveElement as _, Modifiers, ParentElement as _, PlatformInput, Render,
+        StatefulInteractiveElement as _, TestAppContext, VisualTestContext, div, test::TestWindowExt as _,
+    };
+
+    use super::*;
+
+    struct Rows {
+        count: usize,
+        scroll: ScrollHandle,
+        glide: Glide,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = (0..self.count).map(|_| div().flex_none().h(px(20.0)));
+            let list = div().id("rows").size_full().flex().flex_col().track_scroll(&self.scroll).overflow_y_scroll();
+            div().relative().w(px(200.0)).h(px(100.0)).child(list.children(rows)).child(self.glide.layer())
+        }
+    }
+
+    fn turn(delta: ScrollDelta, cx: &mut VisualTestContext) {
+        let event = ScrollEvent {
+            position: point(px(50.0), px(50.0)),
+            delta,
+            modifiers: Modifiers::default(),
+            ..ScrollEvent::default()
+        };
+        cx.update(|window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx).propagate);
+        frames(1, cx);
+    }
+
+    fn frames(count: usize, cx: &mut VisualTestContext) {
+        for _ in 0..count {
+            cx.update(|window, cx| window.render_frame(cx));
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_list_goes_where_the_wheel_wants_it(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Settings::default()));
+        let scroll = ScrollHandle::new();
+        let handle = scroll.clone();
+        let (view, cx) = cx.add_window_view(move |_, _| Rows { count: 50, glide: Glide::new(&scroll), scroll });
+        let at = || f32::from(handle.offset().y);
+        frames(2, cx);
+
+        // Softly, and in the end as far as was asked for.
+        turn(ScrollDelta::Lines(point(0.0, -3.0)), cx);
+        assert!(at() < 0.0 && at() > -90.0, "{}", at());
+        frames(200, cx);
+        assert!((at() + 90.0).abs() < 0.01, "{}", at());
+        // Back over the beginning: it stays there.
+        turn(ScrollDelta::Lines(point(0.0, 9.0)), cx);
+        frames(200, cx);
+        assert_eq!(at(), 0.0);
+        // Another turn takes back what is left of the first.
+        turn(ScrollDelta::Lines(point(0.0, -3.0)), cx);
+        turn(ScrollDelta::Lines(point(0.0, 3.0)), cx);
+        frames(200, cx);
+        assert!(at().abs() < 1.0, "{}", at());
+
+        // The list gets shorter on the way.
+        turn(ScrollDelta::Lines(point(0.0, -20.0)), cx);
+        view.update(cx, |rows, cx| {
+            rows.count = 8;
+            cx.notify();
+        });
+        frames(200, cx);
+        assert_eq!(at(), -60.0, "eight rows of 20 in a window of 100");
+
+        // Whoever puts it somewhere else on the way has the last word.
+        view.update(cx, |rows, cx| {
+            rows.count = 50;
+            cx.notify();
+        });
+        frames(2, cx);
+        turn(ScrollDelta::Lines(point(0.0, -9.0)), cx);
+        handle.set_offset(point(px(0.0), px(-400.0)));
+        frames(50, cx);
+        assert_eq!(at(), -400.0);
+
+        // A touchpad moves it by itself, at once.
+        turn(ScrollDelta::Lines(point(0.0, -9.0)), cx);
+        let before = at();
+        turn(ScrollDelta::Pixels(point(px(0.0), px(10.0))), cx);
+        let after = at();
+        assert!((after - before - 10.0).abs() < 0.01, "{before} {after}");
+        frames(50, cx);
+        assert_eq!(at(), after);
+
+        // Without softness it is there at once.
+        cx.update(|_, cx| cx.set_global(Settings { smooth_scrolling: false, ..Settings::default() }));
+        turn(ScrollDelta::Lines(point(0.0, 1.0)), cx);
+        let after = at();
+        frames(50, cx);
+        assert_eq!(at(), after);
     }
 }
