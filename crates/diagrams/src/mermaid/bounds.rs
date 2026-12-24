@@ -202,7 +202,8 @@ mod tests {
     #[test]
     #[ignore = "only tells times"]
     fn how_long_the_largest_ones_take() {
-        let shapes: [(&str, fn(usize) -> (usize, usize)); 4] = [
+        type Shape = fn(usize) -> (usize, usize);
+        let shapes: [(&str, Shape); 4] = [
             ("a chain", |n| (n, n + 1)),
             ("a tree", |n| (n / 3, n + 1)),
             ("a hub", |n| (n % 7, n + 7)),

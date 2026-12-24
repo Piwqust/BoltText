@@ -305,6 +305,6 @@ mod tests {
         speller.speak(vec!["en-US".into()]);
         let (tell, hear) = channel();
         speller.check("wrld wrlld".into(), move |found| tell.send(found).unwrap());
-        assert_eq!(hear.recv().unwrap(), [5..10]);
+        assert_eq!(hear.recv().unwrap(), [std::ops::Range { start: 5, end: 10 }]);
     }
 }

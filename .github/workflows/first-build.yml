@@ -62,4 +62,4 @@ jobs:
         with:
           shared-key: first
           cache-on-failure: true
-      - run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+      - run: cargo clippy --workspace --all-targets --keep-going

@@ -181,9 +181,9 @@ pub fn recolour(body: &str, care: &Care, tools: &Tools) -> String {
         let Some(end) = rest[at..].find('>') else { break };
         let inside = &rest[at + 1..at + end];
         rest = &rest[at + end + 1..];
-        if inside.starts_with('/') {
-            marker &= inside != "/marker";
-            if TAGS.contains(&inside[1..].trim()) {
+        if let Some(ends) = inside.strip_prefix('/') {
+            marker &= ends != "marker";
+            if TAGS.contains(&ends.trim()) {
                 out.push('<');
                 out.push_str(inside);
                 out.push('>');
