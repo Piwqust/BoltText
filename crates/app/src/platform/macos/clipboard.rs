@@ -1,5 +1,8 @@
 //! HTML on the clipboard, which GPUI neither reads nor writes.
 
+// Tests have a clipboard of their own.
+#![cfg_attr(test, allow(dead_code))]
+
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 

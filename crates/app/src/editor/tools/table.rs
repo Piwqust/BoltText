@@ -255,7 +255,6 @@ impl Editor {
                 this.tools.table = Some(Hover { line, row: 0, column, bar: true });
             }))
         };
-        let red = look.red;
         let card = card(look)
             .flex()
             .items_center()
@@ -304,8 +303,7 @@ impl Editor {
                     false,
                     t("Delete column", "Удалить столбец"),
                     Change::DeleteColumn(column),
-                )
-                .hover(move |b| b.bg(red.opacity(0.12))),
+                ),
             );
         let number = line * 1000 + column;
         let card = card.with_animation(
@@ -330,7 +328,6 @@ impl Editor {
             row(id, Some(name), title, SharedString::default(), look)
                 .on_click(cx.listener(move |this, _, _, cx| this.alter(line, change, cx)))
         };
-        let red = look.red;
         let rows = match (part.row, part.column) {
             (Some(row), _) => [
                 item("above", IconName::BetweenHorizontalStart, t("Row above", "Строка выше"), Change::NewRow(row)),
@@ -368,7 +365,7 @@ impl Editor {
             .child(first)
             .child(second)
             .child(super::line(look))
-            .child(last.hover(move |r| r.bg(red.opacity(0.1)).text_color(red)))
+            .child(last)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.tools.open = None;
                 cx.notify();

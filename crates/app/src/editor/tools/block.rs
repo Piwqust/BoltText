@@ -302,7 +302,6 @@ impl Editor {
                 .on_click(cx.listener(move |this, _, window, cx| act(this, lines.clone(), window, cx)))
         };
         let none = SharedString::default;
-        let red = look.red;
         let card = card(look)
             .id("menu")
             .w(u(236.0))
@@ -366,8 +365,7 @@ impl Editor {
                         e.with_block(&lines, false, cx);
                         e.delete_block(cx);
                     },
-                )
-                .hover(move |r| r.bg(red.opacity(0.1)).text_color(red)),
+                ),
             )
             .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 // The handle closes its menu by itself.

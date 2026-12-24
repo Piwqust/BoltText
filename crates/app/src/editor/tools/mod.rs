@@ -477,9 +477,15 @@ fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
+/// Whatever has the bin for its picture turns red under the pointer.
+fn throws_away(name: &IconName) -> bool {
+    matches!(name, IconName::Trash)
+}
+
 /// A small button with a picture. `on`: what it does is in force already.
 fn button(id: impl Into<ElementId>, name: IconName, on: bool, look: &Look) -> Stateful<Div> {
-    let (hover, pressed) = (look.hover, look.pressed);
+    let hover = if throws_away(&name) { look.red.opacity(0.12) } else { look.hover };
+    let pressed = look.pressed;
     div()
         .id(id)
         .size(u(28.0))
@@ -504,7 +510,8 @@ fn command_button(id: &'static str, on: bool, look: &Look, cx: &App) -> Stateful
 
 /// A line of a menu.
 fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: SharedString, look: &Look) -> Stateful<Div> {
-    let (hover, pressed) = (look.hover, look.pressed);
+    let (hover, pressed, red) = (look.hover, look.pressed, look.red);
+    let away = name.as_ref().is_some_and(throws_away);
     div()
         .id(id)
         .h(u(30.0))
@@ -513,7 +520,7 @@ fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: Share
         .items_center()
         .gap(u(10.0))
         .rounded(u(6.0))
-        .hover(move |r| r.bg(hover))
+        .hover(move |r| if away { r.bg(red.opacity(0.1)).text_color(red) } else { r.bg(hover) })
         .active(move |r| r.bg(pressed))
         .when_some(name, |r, name| r.child(icon(name, 14.0).text_color(look.soft)))
         .child(div().flex_1().min_w_0().truncate().child(title.to_string()))

@@ -32,6 +32,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 - Replacing with `$1_new` deleted text.
 - Copied and exported HTML carries no scripts of the document along, and diagrams load nothing by address.
 - Texts and diagrams made to hang the program no longer do.
+- On a Windows without the font Inter everything was in a font of the system, and nothing was bold.
+- Formulas and blocks of HTML no longer lose their places for a moment when many lines above them are deleted.
 
 ## [0.3.0] - 2026-12-24
 

@@ -367,9 +367,9 @@ mod tests {
     fn a_file_goes_to_the_trash() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("bolttext-test.txt");
-        assert!(!recycle(0, &[file.clone()]), "there is none yet");
+        assert!(!recycle(0, std::slice::from_ref(&file)), "there is none yet");
         std::fs::write(&file, "x").unwrap();
         // A computer that nobody has signed in to may have no Trash: then the file has to be there still.
-        assert_eq!(recycle(0, &[file.clone()]), !file.exists());
+        assert_eq!(recycle(0, std::slice::from_ref(&file)), !file.exists());
     }
 }

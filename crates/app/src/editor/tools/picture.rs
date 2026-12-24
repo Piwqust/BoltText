@@ -468,7 +468,6 @@ impl Editor {
                 this.alter_picture(at, |shown| shown.align = (!on).then(|| value.to_string()), cx);
             }))
         };
-        let red = look.red;
         let edited = range.clone();
         let card = card(look)
             .flex()
@@ -498,7 +497,6 @@ impl Editor {
             .child(
                 button("delete", IconName::Trash, false, look)
                     .tooltip(tip(t("Delete image", "Удалить картинку")))
-                    .hover(move |b| b.bg(red.opacity(0.12)))
                     .on_click(cx.listener(|this, _, _, cx| _ = this.picture_key("Delete", cx))),
             );
         all.push(
