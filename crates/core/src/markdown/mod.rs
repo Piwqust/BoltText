@@ -12,7 +12,8 @@ use std::ops::Range;
 
 pub use blocks::{Block, BlockKind, List, ListKind, offset};
 
-pub(crate) use parse::options as parse_options;
+pub(crate) use own::{formulas, front};
+pub(crate) use parse::{address_end, options as parse_options};
 pub use parse::{parse, parse_with};
 
 use ropey::Rope;
@@ -507,7 +508,10 @@ pub fn cells(line: &str, prefix: usize) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::buffer::{Buffer, Doing, Selection};
+    use crate::{
+        buffer::{Buffer, Doing, Selection},
+        chance::chance,
+    };
 
     fn kinds(text: &str) -> Vec<LineKind> {
         parse(text).lines.iter().map(|l| l.kind).collect()
@@ -742,6 +746,149 @@ mod tests {
         let off = Syntax { footnotes: false, alerts: false, ..Syntax::default() };
         assert!(parse_with(text, off).notes.is_empty());
         assert_eq!(parse_with("> [!NOTE]\n> a", off).lines[0].kind, LineKind::Text);
+    }
+
+    #[test]
+    fn a_word_with_a_grid_sign_may_be_a_heading() {
+        let doc = parse("#tag\n===\n\n#\tone\n\n#\n\n####### x\n---\n");
+        let body: Vec<_> = [0, 3, 5, 7].map(|n| (doc.line(n).kind, doc.line(n).body)).to_vec();
+        use LineKind::Heading;
+        assert_eq!(body, [(Heading(1), 0), (Heading(1), 2), (Heading(1), 1), (Heading(2), 0)]);
+    }
+
+    #[test]
+    fn code_ends_where_its_fence_ends() {
+        use LineKind::Code;
+        let part = |text: &str, line: usize| match parse(text).line(line).kind {
+            Code { part, .. } => Some(part),
+            _ => None,
+        };
+        // A shorter fence inside of a longer one is code.
+        assert_eq!(part("````\n```", 1), Some(Part::Body));
+        assert_eq!(part("````\n```\n`````", 2), Some(Part::Close));
+        assert_eq!(part("~~~\n```\n~~~", 1), Some(Part::Body));
+        // The quote ends, and what is not closed in it ends too.
+        assert_eq!(part("> ```\n> a\n\ntext", 1), Some(Part::Body));
+        assert_eq!(part("> ```\n> a\n\ntext", 2), None);
+        assert_eq!(parse("> ```\n> a\n\ntext").codes[0].lines, 0..2);
+    }
+
+    #[test]
+    fn an_address_ends_where_people_mean_it_to() {
+        let of = |text: &str| text[..address_end(text)].to_string();
+        for (text, wanted) in [
+            ("http://a.b/c_(d), e", "http://a.b/c_(d)"),
+            ("http://a.b/c).", "http://a.b/c"),
+            ("http://a.b/(c))»", "http://a.b/(c)"),
+            ("http://a.b/ж!»|x", "http://a.b/ж"),
+            ("www.a.b", "www.a.b"),
+            ("", ""),
+        ] {
+            assert_eq!(of(text), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn any_mixture_of_marks_is_read() {
+        const PIECES: [&str; 72] = [
+            "\n", "\n", "\n", "\n\n", " ", "    ", "\t", "> ", ">", "- ", "* ", "1. ", "10) ", "- [ ] ", "- [x] ", "# ",
+            "## ", "###", "===\n", "---\n", "+++\n", ";;;\n", "```", "```rust\n", "~~~\n", "`", "``", "*", "**", "***",
+            "_", "__", "~", "~~", "==", "^", "$", "$$", "$$\n", "[", "]", "(", ")", "![", "](", "[^я]", "[^я]: ", "[a]: b\n",
+            "[[", "]]", "|", "|-|-|\n", "| a | b |\n", "<", "<b>", "</b>", "<div align=\"center\">", "</div>", "<!--", "-->",
+            "<img src=\"я\" ", "<br/>", "&copy;", "&", "\\", "http://a.b/c(d))", "www.я.рф.", ":smile:", "[TOC]\n",
+            "> [!NOTE]\n", "\r\n", "{\n\"a\": 1\n}\n",
+        ];
+        const WORDS: [&str; 10] = ["слово", "word", "😄", "é", "e\u{301}", "👨‍👩‍👧", "שלום", "\u{202E}abc", "日本", "\u{A0}"];
+        for seed in 1..6000 {
+            let mut next = chance(seed);
+            // Few kinds at a time give deeper nests than all of them together.
+            let some: Vec<&str> = (0..2 + next(10)).map(|_| PIECES[next(PIECES.len())]).collect();
+            let text: String = (0..next(70))
+                .map(|_| if next(3) == 0 { WORDS[next(WORDS.len())] } else { some[next(some.len())] })
+                .collect();
+            let all = Syntax { sub_sup: seed % 3 == 0, html: seed % 5 != 0, math: seed % 7 != 0, ..Syntax::default() };
+            let doc = parse_with(&text, all);
+            check(&doc, &text);
+            for line in 0..doc.lines.len() {
+                let _ = (doc.blocks_at(line), doc.list_at(line), doc.block_of(line));
+                doc.lead(line, text.split('\n').nth(line).unwrap_or_default());
+            }
+            let page = crate::html::piece(&text, &crate::html::Body { numbers: true, ..Default::default() });
+            crate::from_html::markdown(&page);
+            // An edit before the text is read again.
+            let places: Vec<usize> = (0..=text.len()).filter(|at| text.is_char_boundary(*at)).collect();
+            let (a, b) = (places[next(places.len())], places[next(places.len())]);
+            let new = some[next(some.len())];
+            let mut buffer = Buffer::new(Rope::from_str(&text));
+            let nowhere = Selection::caret(0);
+            let change = buffer.edit(a.min(b)..a.max(b), new, nowhere, nowhere, Doing::Other);
+            let mut doc = doc;
+            doc.shift(&[change], buffer.rope());
+            check(&doc, &buffer.rope().to_string());
+        }
+    }
+
+    /// Texts made to take long.
+    #[test]
+    fn nothing_takes_forever() {
+        let many = |piece: &str, count: usize| piece.repeat(count);
+        let texts: [(&str, &dyn Fn(usize) -> String); 27] = [
+            ("[", &|n| many("[", n)),
+            ("[a](", &|n| many("[a](", n)),
+            ("![[", &|n| many("![[", n)),
+            ("*a ", &|n| many("*a ", n)),
+            ("*a\n nested", &|n| many("*a\n", n) + &many("*", n)),
+            ("**a **", &|n| many("**a _b ", n)),
+            ("`", &|n| (1..n / 40).map(|n| "`".repeat(n % 200) + " ").collect()),
+            ("> in one line", &|n| many(">", n / 20)),
+            ("> in lines", &|n| many("> > > a\n", n / 4)),
+            ("- - -", &|n| many("- ", n / 20) + "a"),
+            ("- a", &|n| many("- a\n  - b\n", n / 4)),
+            ("deep list", &|n| (0..n / 200).map(|n| " ".repeat(n * 2) + "- a\n").collect()),
+            ("table", &|n| String::from("|a|b|\n|-|-|\n") + &many("|a|b|\n", n / 4)),
+            ("wide table", &|n| many("|a", n / 4) + "|\n" + &many("|-", n / 4) + "|\n" + &many("|b", n / 4) + "|\n"),
+            ("<", &|n| many("<", n)),
+            ("<a b=x", &|n| String::from("<div>\n") + &many("<a b=x", n / 4)),
+            ("<b> </i>", &|n| many("<b>a", n / 4) + &many("</i>", n / 4)),
+            ("<div>", &|n| many("<div>a</p>", n / 4)),
+            ("<!--", &|n| many("<!-- ", n)),
+            ("$", &|n| many("$a ", n)),
+            ("$$", &|n| many("$$ a\n", n)),
+            ("http://)", &|n| String::from("http://a.b/") + &many(")", n)),
+            ("http://", &|n| many("http://a.b ", n / 4)),
+            (":a", &|n| many(":a", n)),
+            ("==a", &|n| many("==a ", n)),
+            ("notes", &|n| (0..n / 8).map(|n| format!("[^{n}]\n\n[^{n}]: a\n\n")).collect()),
+            ("&", &|n| many("&a", n)),
+        ];
+        let syntax = Syntax { sub_sup: true, ..Syntax::default() };
+        let body = crate::html::Body::default();
+        let mut slow = Vec::new();
+        for (name, text) in texts {
+            let time = |count: usize| {
+                let text = text(count);
+                let least = |work: &dyn Fn()| {
+                    (0..2)
+                        .map(|_| {
+                            let start = std::time::Instant::now();
+                            work();
+                            start.elapsed().as_secs_f64() * 1000.0
+                        })
+                        .fold(f64::MAX, f64::min)
+                };
+                let read = least(&|| drop(parse_with(&text, syntax)));
+                (read, least(&|| drop(crate::html::piece(&text, &body))))
+            };
+            let (small, large) = (time(8_000), time(32_000));
+            println!("{name:12} read {:8.1} {:8.1} ms, as HTML {:8.1} {:8.1} ms", small.0, large.0, small.1, large.1);
+            for (what, small, large) in [("read", small.0, large.0), ("html", small.1, large.1)] {
+                // Four times the text: under eight times the time, unless it is nothing at all.
+                if large > 60.0 && large > small * 9.0 || large > 1500.0 {
+                    slow.push(format!("{name}, {what}: {small:.0} ms, then {large:.0} ms"));
+                }
+            }
+        }
+        assert!(slow.is_empty(), "{slow:#?}");
     }
 
     #[test]

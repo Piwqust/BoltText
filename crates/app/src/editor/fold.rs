@@ -43,10 +43,10 @@ impl Editor {
                 self.folds.lines.push(line);
                 self.folds.lines.sort_unstable();
                 // The caret may not stand where nothing is seen.
-                let ends = self.rope().line_range(line);
+                let end = self.end_of(line);
                 let head = self.rope().line_of(self.selection.head);
                 if section.contains(&head) || section.contains(&self.rope().line_of(self.selection.anchor)) {
-                    self.selection = letterpin_core::Selection::caret(ends.end);
+                    self.selection = letterpin_core::Selection::caret(end);
                     self.touch_here();
                 }
             }
@@ -78,7 +78,7 @@ impl Editor {
         }
         self.refold();
         if let Some(hidden) = self.folds.around(self.caret_line()).cloned() {
-            self.selection = letterpin_core::Selection::caret(self.rope().line_range(hidden.start - 1).end);
+            self.selection = letterpin_core::Selection::caret(self.end_of(hidden.start - 1));
             self.touch_here();
         }
         self.drawn_at = None;

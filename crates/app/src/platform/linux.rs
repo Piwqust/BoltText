@@ -169,7 +169,7 @@ pub fn keep_on_top(hwnd: isize, on: bool) {
     }
 }
 
-/// Moves files and folders into the trash.
+/// Moves files and folders into the trash. False: some are still there, for where there is no trash nothing is deleted.
 pub fn recycle(_: isize, paths: &[PathBuf]) -> bool {
     trash::delete_all(paths).is_ok()
 }

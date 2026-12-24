@@ -231,6 +231,10 @@ impl Editor {
             self.tools.block = None;
             self.tools.table = None;
             self.tools.link = None;
+            // What is in hand stood in the text as it was: its lines may not even be there any more.
+            if self.tools.carry.take().is_some() {
+                self.drag = None;
+            }
         }
         if self.selection.is_empty() {
             (self.tools.bar, self.tools.colours) = (false, false);

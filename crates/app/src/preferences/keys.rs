@@ -3,13 +3,18 @@
 use gpui_kit::Keystroke;
 
 use super::*;
-use crate::commands::{self, COMMANDS, Command, Keys};
+use crate::{
+    commands::{self, COMMANDS, Command, Keys},
+    i18n,
+};
 
 /// What the page says under a command.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Refused {
     /// Another command has this key.
     Taken(String, &'static str),
+    /// It moves the cursor or edits the text wherever one writes.
+    Fixed(String),
     /// It would be in the way of writing.
     Bare(String),
 }
@@ -32,9 +37,12 @@ fn is_bare(stroke: &Keystroke) -> bool {
 
 /// The keys as they were chosen for this command, in place of those before. What stands in the way is told.
 pub fn choose(command: &Command, stroke: &Keystroke, cx: &mut App) -> Result<(), Refused> {
-    let key = stroke.unparse(commands::SYSTEM);
+    let key = stroke.unparse(commands::system());
     if is_bare(stroke) {
         return Err(Refused::Bare(key));
+    }
+    if commands::is_fixed(&key) {
+        return Err(Refused::Fixed(key));
     }
     let mut keys = cx.try_global::<Keys>().cloned().unwrap_or_default();
     if let Some(other) = keys.taken(command, &key) {
@@ -80,7 +88,10 @@ fn put(mut keys: Keys, cx: &mut App) {
     keys.0.retain(|id, keys| commands::by_id(id).is_some_and(|c| c.keys() != *keys));
     let folder = cx.global::<Settings>().folder().to_path_buf();
     let _ = std::fs::create_dir_all(&folder);
-    if let Err(error) = letterpin_core::file::write_whole(&folder.join("keys.json"), keys.write().as_bytes()) {
+    let file = folder.join("keys.json");
+    // Written by hand and with a mistake in it: a copy of it is kept.
+    settings::lay_aside_if_damaged(&file);
+    if let Err(error) = letterpin_core::file::write_whole(&file, keys.write().as_bytes()) {
         eprintln!("Could not write the keys: {error}");
     }
     commands::bind(keys, cx);
@@ -207,7 +218,7 @@ impl Preferences {
                 .border_color(look.accent)
                 .text_size(u(12.5))
                 .text_color(look.accent)
-                .child(t("Press the keys — Esc to leave it", "Нажмите клавиши — Esc, чтобы оставить"))
+                .child(t("Press a shortcut, Esc to cancel", "Нажмите клавиши, Esc — отмена"))
                 .into_any_element()
         } else {
             let none = keys.is_empty();
@@ -235,7 +246,7 @@ impl Preferences {
                     f.child(div().px(u(8.0)).text_size(u(12.5)).text_color(look.faint).child(if own {
                         t("switched off", "отключено")
                     } else {
-                        t("no keys", "нет")
+                        t("none", "нет")
                     }))
                 })
                 .on_click(cx.listener(move |this, _, window, cx| this.record(id, window, cx)))
@@ -249,7 +260,7 @@ impl Preferences {
             .opacity(0.0)
             .group_hover(hover.clone(), |tools| tools.opacity(1.0))
             .when(own && !recording, |tools| {
-                tools.child(small("reset", IconName::Undo2, t("As it was", "Вернуть исходное")).on_click(cx.listener(
+                tools.child(small("reset", IconName::Undo2, t("Reset", "Сбросить")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.recording.refused = reset(command, cx).err().map(|why| (id, why));
                         cx.notify();
@@ -257,7 +268,7 @@ impl Preferences {
                 )))
             })
             .when(!keys.is_empty() && !recording, |tools| {
-                tools.child(small("clear", IconName::X, t("No keys", "Убрать клавиши")).on_click(cx.listener(
+                tools.child(small("clear", IconName::X, t("Remove", "Убрать клавиши")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         clear(command, cx);
                         this.recording.refused = None;
@@ -292,11 +303,17 @@ impl Preferences {
             Refused::Bare(key) => line.child(format!(
                 "{} {}",
                 commands::written(&key),
-                t("is needed for writing: add Ctrl or Alt.", "нужна для набора текста: добавьте Ctrl или Alt.")
+                t("is used for typing. Add Ctrl or Alt.", "нужна для набора текста: добавьте Ctrl или Alt.")
+            )),
+            Refused::Fixed(key) => line.child(format!(
+                "{} {}",
+                commands::written(&key),
+                t("moves the cursor or edits the text.", "двигает курсор или правит текст.")
             )),
             Refused::Taken(key, other) => {
                 let title = commands::by_id(other).map(Command::title).unwrap_or_default();
-                line.child(format!("{} — {} «{title}».", commands::written(&key), t("is taken by", "уже занято:")))
+                let taken = t("is taken by", "уже занято:");
+                line.child(format!("{} — {taken} {}.", commands::written(&key), i18n::quoted(title)))
                     .child(
                         div()
                             .id("other")
@@ -353,6 +370,7 @@ mod tests {
             // Letters are for writing, function keys are not.
             assert_eq!(choose(bold, &stroke("x"), cx), Err(Refused::Bare("x".into())));
             assert_eq!(choose(bold, &stroke("shift-x"), cx), Err(Refused::Bare("shift-x".into())));
+            assert_eq!(choose(bold, &stroke(&key("ctrl-left")), cx), Err(Refused::Fixed(key("ctrl-left"))));
             assert_eq!(choose(bold, &stroke("f9"), cx), Ok(()));
             clear(strike, cx);
             assert!(keys(strike, cx).is_empty());

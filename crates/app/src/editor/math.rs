@@ -283,11 +283,11 @@ fn short(error: &str) -> String {
     } else if line.starts_with("Extra }") || line.ends_with("got '}'") {
         t("one bracket too many: }".into(), "лишняя скобка }".into())
     } else if line.starts_with("Double superscript") {
-        t("two powers in a row".into(), "две степени подряд".into())
+        t("double superscript".into(), "две степени подряд".into())
     } else if line.starts_with("Double subscript") {
-        t("two indices in a row".into(), "два индекса подряд".into())
+        t("double subscript".into(), "два индекса подряд".into())
     } else if let Some(name) = after("Got function '").and_then(|rest| rest.split('\'').next()) {
-        t(format!("{name} lacks an argument"), format!("у {name} не хватает аргумента"))
+        t(format!("{name} is missing an argument"), format!("у {name} не хватает аргумента"))
     } else if line.starts_with("Expected group") {
         t("an argument is missing".into(), "не хватает аргумента".into())
     } else {

@@ -39,7 +39,7 @@ impl Editor {
         match line.kind {
             LineKind::Table { .. } => return self.enter_in_table(&doc, number, cx),
             LineKind::Code { code, part } => return self.enter_in_code(&doc, number, code as usize, part, cx),
-            LineKind::Math(Part::Close) if here == text.len() => {
+            LineKind::Math(Part::Close) if at == self.end_of(number) => {
                 self.new_block_below(&doc, number, cx);
                 return true;
             }
@@ -76,7 +76,7 @@ impl Editor {
                 self.replace(from..start + text.len(), "", Selection::caret(from), Doing::Other, cx);
             } else if here <= body {
                 self.replace(start + prefix..start + prefix, &gap, Selection::caret(at + gap.len()), Doing::Other, cx);
-            } else if matches!(doc.line(number + 1).kind, LineKind::Underline(_)) && here == text.len() {
+            } else if matches!(doc.line(number + 1).kind, LineKind::Underline(_)) && at == self.end_of(number) {
                 let end = self.end_of(number + 1);
                 self.replace(end..end, &gap, Selection::caret(end + gap.len()), Doing::Other, cx);
             } else {
@@ -283,7 +283,7 @@ impl Editor {
                     self.select(Selection::caret(at.min(self.end_of(first))), Bring::Near, cx);
                 }
             }
-            Part::Close if here == text.len() => self.new_block_below(doc, number, cx),
+            Part::Close if at == self.end_of(number) => self.new_block_below(doc, number, cx),
             Part::Body if here >= doc.line(number).prefix as usize => {
                 let prefix = doc.line(number).prefix as usize;
                 let lead = &text[..prefix];
@@ -379,7 +379,7 @@ impl Editor {
     }
 
     /// Where the text of a cell begins.
-    fn cell_start(&self, cell: &Range<usize>) -> usize {
+    pub(super) fn cell_start(&self, cell: &Range<usize>) -> usize {
         let text = self.rope().text(cell.clone());
         if text.trim().is_empty() {
             (cell.start + 1).min(cell.end)
@@ -398,13 +398,69 @@ impl Editor {
         self.cells_of(doc, number).into_iter().find(|c| c.start <= at && at <= c.end)
     }
 
-    /// An empty row below the one with the caret; below the head that is the first row.
-    pub(super) fn new_row(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Where the words of every cell of a row begin and end, for the cells that are shown. Nothing if the line is no row of a
+    /// table that is shown as one.
+    pub(super) fn row_places(&self, number: usize) -> Vec<Range<usize>> {
+        let Some(doc) = self.doc.as_ref().filter(|_| self.is_live()) else { return Vec::new() };
+        let LineKind::Table { table, row: Row::Head | Row::Body(_) } = doc.line(number).kind else { return Vec::new() };
+        let count = doc.tables.get(table as usize).map_or(0, |t| t.aligns.len());
+        self.cells_of(doc, number).iter().take(count).map(|c| self.cell_start(c)..self.cell_end(c)).collect()
+    }
+
+    /// The place in a cell that is meant by one among the bars and spaces of a table: the next one in the direction the
+    /// caret goes, maybe in another line. Any other place is left as it is.
+    pub(super) fn into_cell(&self, at: usize, forward: bool) -> usize {
+        let number = self.rope().line_of(at);
+        let places = self.row_places(number);
+        let (Some(first), Some(last)) = (places.first(), places.last()) else { return at };
+        if places.iter().any(|p| p.start <= at && at <= p.end) {
+            return at;
+        }
+        let near = if forward {
+            places.iter().map(|p| p.start).find(|start| at < *start)
+        } else {
+            places.iter().rev().map(|p| p.end).find(|end| *end < at)
+        };
+        let line = self.rope().line_range(number);
+        match near {
+            Some(near) => near,
+            None if forward && line.end < self.rope().len() => line.end + 1,
+            None if forward => last.end,
+            None if line.start > 0 => line.start - 1,
+            None => first.start,
+        }
+    }
+
+    /// What is written beside a table, before its first bar or behind its last one, would be a cell nobody sees: it
+    /// goes into the nearest one.
+    pub(super) fn enter_cell(&mut self) {
+        let at = self.selection.head;
+        let line = self.caret_line();
+        if !self.selection.is_empty() || !matches!(self.doc.as_ref().map(|d| d.line(line).kind), Some(LineKind::Table { .. }))
+        {
+            return;
+        }
+        let places = self.row_places(line);
+        let (Some(first), Some(last)) = (places.first(), places.last()) else { return };
+        let cells = self.doc.as_ref().map(|doc| self.cells_of(doc, line)).unwrap_or_default();
+        if !cells.iter().take(places.len()).any(|c| c.start <= at && at <= c.end) {
+            self.selection = Selection::caret(if at < first.start { first.start } else { last.end });
+        }
+    }
+
+    /// An empty row below the one with the caret; below the head that is the first row. `above`: before it, but nothing
+    /// stands before the head.
+    pub(super) fn new_row(&mut self, above: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         let number = self.caret_line();
         let LineKind::Table { table, row } = doc.line(number).kind else { return false };
         let columns = doc.tables[table as usize].aligns.len();
-        let after = if row == Row::Head { (number + 1).min(self.rope().line_count() - 1) } else { number };
+        let after = match row {
+            Row::Body(_) if above => number.saturating_sub(1),
+            _ if above => return false,
+            Row::Head => (number + 1).min(self.rope().line_count() - 1),
+            _ => number,
+        };
         let lead = doc.lead(number, &self.text_at(number));
         let end = self.end_of(after);
         let caret = end + 1 + lead.len() + 2;
@@ -434,7 +490,7 @@ impl Editor {
                 n if lines.contains(&n) => number = n,
                 _ if forward => {
                     self.selection = Selection::caret(self.end_of(lines.end - 1));
-                    return self.new_row(cx);
+                    return self.new_row(false, cx);
                 }
                 _ => return true,
             }

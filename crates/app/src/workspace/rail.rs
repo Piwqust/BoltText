@@ -37,7 +37,7 @@ impl Workspace {
     }
 
     /// What lies over the text at the left edge while there is no strip beside it.
-    pub(super) fn coming_rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn coming_rail(&self, shown: Shown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         // A small mark tells where it is.
         let edge = div()
@@ -64,7 +64,7 @@ impl Workspace {
             .border_color(look.line)
             .rounded(u(11.0))
             .shadow(look.shadow())
-            .child(self.rail(false, cx));
+            .child(self.rail(false, shown, cx));
         let motion = Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint());
         edge.pr(u(12.0))
             .child(strip.with_animation("strip-comes", motion, |strip, part| {
@@ -75,13 +75,11 @@ impl Workspace {
 
     /// `under_title`: it goes all the way up, and the line of the title runs over it. Otherwise it is only as tall as its
     /// buttons.
-    pub(super) fn rail(&self, under_title: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn rail(&self, under_title: bool, shown: Shown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
-        let settings = cx.global::<Settings>();
-        let side = settings.sidebar.then(|| self.sidebar.read(cx).side);
-        // Without a heading there are no contents to show, and no button for them.
+        let side = shown.sidebar.then(|| self.sidebar.read(cx).side);
+        // Without headings there are no contents to show, and no button for them.
         let headings = self.contents.read(cx).has_any(cx);
-        let toc = settings.toc && headings;
         let button = |id: &'static str, name: IconName, title: &'static str, on: bool, action: Box<dyn Action>| {
             let key = commands::by_action(&*action).map(|c| commands::shown_key(c, cx)).unwrap_or_default();
             let hint: SharedString = if key.is_empty() { title.into() } else { format!("{title}  {key}").into() };
@@ -122,23 +120,24 @@ impl Workspace {
             .child(button(
                 "rail-search",
                 IconName::Search,
-                t("Find in folder", "Найти в папке"),
+                t("Search in folder", "Найти в папке"),
                 side == Some(sidebar::Side::Search),
                 Box::new(ShowSearch),
             ))
+            .child(match under_title {
+                true => div().flex_1(),
+                false => div().my(u(2.0)).w(u(18.0)).h(px(1.0)).bg(look.line),
+            })
+            // The two above are one choice: what the panel shows. This is a switch of its own.
             .children(headings.then(|| {
                 button(
                     "rail-contents",
                     IconName::TableOfContents,
                     t("Contents", "Оглавление"),
-                    toc,
+                    shown.contents,
                     Box::new(ToggleToc),
                 )
             }))
-            .child(match under_title {
-                true => div().flex_1(),
-                false => div().my(u(2.0)).w(u(18.0)).h(px(1.0)).bg(look.line),
-            })
             .child(button("rail-theme", IconName::Palette, t("Theme", "Тема"), false, Box::new(PickTheme)))
             .child(button(
                 "rail-settings",

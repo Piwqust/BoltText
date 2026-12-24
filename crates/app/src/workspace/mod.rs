@@ -31,8 +31,8 @@ use std::{
 };
 
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId,
+    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
     component::{
         WindowExt as _,
@@ -51,8 +51,6 @@ use letterpin_core::{
     kinds::FileKind,
 };
 
-#[cfg(target_os = "macos")]
-pub use self::ask::put_theme;
 pub use self::menu::bind;
 use self::{
     ask::{Act, Weight},
@@ -66,7 +64,7 @@ use crate::{
     desk,
     editor::{Editor, EditorEvent},
     hex::HexView,
-    i18n::{self, t},
+    i18n::{self, quoted, t},
     palette::{Choice, Mode, Palette, PaletteEvent, What},
     picture::{self, PictureView},
     settings::{self, Appearance, OpenFile, Rail, Settings, WindowState},
@@ -167,6 +165,8 @@ actions!(
         ShowMarkdownHelp,
         ShowKeys,
         OpenSettingsFile,
+        ShowNews,
+        ReportProblem,
         About,
         ShowMenu,
         KeepTab,
@@ -196,6 +196,8 @@ pub struct Tab {
     strip: Option<Strip>,
     /// Saves by itself after a while.
     saving: Option<Task<()>>,
+    /// Its file went from the disk while the text was as it stood there: the version of the text then.
+    lost: Option<u64>,
 }
 
 impl Tab {
@@ -255,6 +257,8 @@ pub struct Request {
     pub preview: bool,
     /// If there is no such file, it is a new one.
     pub create: bool,
+    /// Shown while the keys stay in the side panel.
+    pub aside: bool,
 }
 
 impl Request {
@@ -288,6 +292,12 @@ pub struct Workspace {
     keeping: Option<Task<()>>,
     /// Its texts were let go: what the session says about it is true, not what is here.
     asleep: bool,
+    /// Drafts can't be written, and the person has been told.
+    without_drafts: bool,
+    /// The person has said that what cannot be kept may be lost.
+    may_lose: bool,
+    /// Texts on their way to the disk, and how each is to be saved once more after that.
+    writing: HashMap<EntityId, Option<files::Saving>>,
     /// Stamps a question was already asked about.
     asked: HashMap<PathBuf, Option<Stamp>>,
     on_top: bool,
@@ -308,6 +318,7 @@ impl Workspace {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     desk::used(window.window_handle(), cx);
+                    settings::follow_file(cx);
                     this.look_at_disk(window, cx);
                     this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
                 } else {
@@ -330,7 +341,7 @@ impl Workspace {
                 let going = this.update_in(cx, |this, window, cx| {
                     if window.is_window_active() {
                         this.look_at_disk(window, cx);
-                        this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
+                        this.sidebar.update(cx, |sidebar, cx| sidebar.look_again(cx));
                     }
                 });
                 if going.is_err() {
@@ -359,6 +370,9 @@ impl Workspace {
             opening: None,
             keeping: None,
             asleep: false,
+            without_drafts: false,
+            may_lose: false,
+            writing: HashMap::new(),
             asked: HashMap::new(),
             on_top: false,
             counts: title::Counts::default(),
@@ -391,6 +405,10 @@ impl Workspace {
     }
 
     fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // A file may come from outside while a question is asked. The keys belong to the question.
+        if window.has_active_dialog(cx) || self.palette.is_some() {
+            return;
+        }
         let focus = self.active_tab().map_or(self.focus.clone(), |tab| tab.focus(cx));
         window.focus(&focus, cx);
     }
@@ -441,30 +459,180 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Follows a link of a text. Whoever wrote the text may be a stranger: a link never starts a program. Pages and
+    /// letters go to the browser, a file is opened here and shown, whatever it is.
     fn open_link(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor().cloned() else { return };
-        if address.starts_with("https://") || address.starts_with("http://") || address.starts_with("mailto:") {
+        if is_for_browser(&address) {
             return cx.open_url(&address);
         }
         let (file, heading) =
             address.split_once('#').map_or((address.as_str(), None), |(f, h)| (f, Some(h.to_string())));
         if file.is_empty() {
-            // A heading of this text, by its name as GitHub writes it.
-            let wanted = heading.unwrap_or_default();
-            let line = editor
-                .read(cx)
-                .doc()
-                .and_then(|d| d.headings.iter().find(|h| html::anchor(&h.title) == wanted).map(|h| h.line));
+            let wanted = desk::plain(&heading.unwrap_or_default());
+            let line = editor.read(cx).doc().and_then(|doc| {
+                line_of(doc.headings.iter().map(|heading| (heading.title.as_str(), heading.line)), &wanted)
+            });
             if let Some(line) = line {
                 editor.update(cx, |editor, cx| editor.go_to(line, 0, cx));
             }
             return;
         }
-        match editor.read(cx).local(file).filter(|p| p.exists()) {
-            Some(path) if path.is_dir() => cx.reveal_path(&path),
-            Some(path) => self.open(vec![Request::new(path)], window, cx),
-            None => self.say(format!("{}: {file}", t("There is no such file", "Такого файла нет")), window, cx),
+        let nowhere = format!("{}: {file}", t("There is no such file", "Такого файла нет"));
+        let Some(path) = editor.read(cx).local(file).filter(|path| !is_device(path)) else {
+            return self.say(nowhere, window, cx);
+        };
+        let here = editor.read(cx).file.path.as_deref().and_then(computer_of);
+        match computer_of(&path).filter(|there| here.as_ref() != Some(there)) {
+            None => self.go_to_file(path, nowhere, window, cx),
+            Some(there) => {
+                // Windows would tell that computer who is asking, just to see whether the file is there.
+                let name = quoted(&there);
+                let title = format!("{} {name}?", t("Open a file from the computer", "Открыть файл с компьютера"));
+                let body = format!(
+                    "{}\n{}",
+                    path.display(),
+                    t(
+                        "The link leads into the network, and Windows will introduce you there. Open it if you trust this document.",
+                        "Ссылка ведёт в сеть, и Windows назовёт там ваше имя. Открывайте, если доверяете этому документу.",
+                    )
+                );
+                let act: Act = Rc::new(move |this, window, cx| {
+                    this.go_to_file(path.clone(), nowhere.clone(), window, cx);
+                });
+                self.ask(title, body, vec![(t("Open", "Открыть"), Weight::Danger, act)], window, cx);
+            }
         }
+    }
+
+    /// The disk is asked on another thread: it may be far away.
+    fn go_to_file(&mut self, path: PathBuf, nowhere: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = path.clone();
+            let (there, folder) = cx.background_spawn(async move { (asked.exists(), asked.is_dir()) }).await;
+            let _ = this.update_in(cx, |this, window, cx| match there {
+                false => this.say(nowhere, window, cx),
+                true if folder => cx.reveal_path(&path),
+                true => this.open(vec![Request::new(path)], window, cx),
+            });
+        })
+        .detach();
+    }
+}
+
+/// The line of the heading a link names as GitHub does, and as an exported page does. The second of one name is `name-1`.
+fn line_of<'a>(headings: impl IntoIterator<Item = (&'a str, usize)>, wanted: &str) -> Option<usize> {
+    let wanted = wanted.to_lowercase();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    headings.into_iter().find_map(|(title, line)| {
+        let name = html::anchor(title);
+        let mut own = name.clone();
+        while seen.contains_key(&own) {
+            let again = seen.entry(name.clone()).or_default();
+            *again += 1;
+            own = format!("{name}-{again}");
+        }
+        seen.insert(own.clone(), 0);
+        (own == wanted).then_some(line)
+    })
+}
+
+/// Whether an address goes to the program of the person that opens addresses. Only these kinds do: others may start
+/// something.
+fn is_for_browser(address: &str) -> bool {
+    let kind = |kind: &str| address.get(..kind.len()).is_some_and(|start| start.eq_ignore_ascii_case(kind));
+    kind("https://") || kind("http://") || kind("mailto:")
+}
+
+/// `\\.\` leads to disks, ports and pipes, not to files.
+fn is_device(path: &Path) -> bool {
+    path.to_string_lossy().replace('/', "\\").starts_with(r"\\.\")
+}
+
+/// The computer in the network a path leads to: `server` of `\\server\folder\file`. Only Windows has such paths.
+fn computer_of(path: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let path = path.to_string_lossy().replace('/', "\\");
+    let rest = match path.strip_prefix(r"\\?\") {
+        // Only a long way to write a path with the letter of a disk.
+        Some(long) if long.as_bytes().get(1) == Some(&b':') => return None,
+        Some(long) => long.strip_prefix(r"UNC\").unwrap_or(long),
+        None => path.strip_prefix(r"\\")?,
+    };
+    rest.split('\\').next().filter(|name| !name.is_empty()).map(str::to_lowercase)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn links_go_where_they_lead(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        desk.new_page("# A\n\nтекст\n\n# A\n");
+        desk.settle();
+        desk.with(|this, window, cx| this.open_link("#a-1".into(), window, cx));
+        desk.settle();
+        assert_eq!(desk.text(), "# A\n\nтекст\n\n|# A\n");
+        // Nobody asks another computer for anything before the person has said so.
+        #[cfg(windows)]
+        {
+            desk.with(|this, window, cx| this.open_link("//no.invalid/share/a.md".into(), window, cx));
+            desk.settle();
+            assert!(desk.with(|_, window, cx| window.has_active_dialog(cx)));
+            desk.press("escape");
+            assert_eq!(desk.with(|this, _, _| this.tabs.len()), 1);
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn the_panel_makes_room_for_the_themes(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        // A large interface makes the same window a narrow one.
+        let shown = |desk: &mut crate::tests::Desk, zoom: f32| {
+            desk.with(|this, window, cx| {
+                settings::change(cx, |s| (s.sidebar, s.interface_zoom) = (true, zoom));
+                this.has_sidebar(window, cx)
+            })
+        };
+        assert!(shown(&mut desk, 1.0) && shown(&mut desk, 2.0));
+        desk.with(|this, window, cx| this.open_gallery(window, cx));
+        assert!(shown(&mut desk, 1.0) && !shown(&mut desk, 2.0));
+        desk.with(|this, window, cx| this.close_gallery(window, cx));
+        assert!(shown(&mut desk, 2.0), "it is only out of the way");
+    }
+
+    #[test]
+    fn a_link_finds_the_heading_it_names() {
+        let headings = [("A", 0), ("Два слова", 2), ("A", 4), ("A-1", 6), ("A", 8)];
+        let line = |wanted: &str| line_of(headings, wanted);
+        assert_eq!((line("a"), line("a-1"), line("a-1-1"), line("a-2")), (Some(0), Some(4), Some(6), Some(8)));
+        assert_eq!((line("два-слова"), line("A"), line("a-3"), line("")), (Some(2), Some(0), None, None));
+    }
+
+    #[test]
+    fn a_link_starts_no_program() {
+        for good in ["https://a.b", "HTTP://a.b/c?d=e", "mailto:a@b.c"] {
+            assert!(is_for_browser(good), "{good}");
+        }
+        for bad in ["file:///C:/a.exe", "javascript:alert(1)", "ms-msdt:/id", "C:/a.bat", "a.lnk", "https", "привет"] {
+            assert!(!is_for_browser(bad), "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_tells_which_computer_it_leads_to() {
+        let of = |path: &str| computer_of(Path::new(path));
+        assert_eq!(of(r"\\Server\share\a.md").as_deref(), Some("server"));
+        assert_eq!(of("//server/share/a.md").as_deref(), Some("server"));
+        assert_eq!(of(r"\\?\UNC\server\share\a.md").as_deref(), Some("server"));
+        assert_eq!((of(r"C:\a.md"), of(r"\\?\C:\a.md"), of("a/b.md"), of("/a/b.md")), (None, None, None, None));
+        assert!(is_device(Path::new(r"\\.\COM1")) && is_device(Path::new("//./pipe/x")) && !is_device(Path::new(r"C:\.\a")));
     }
 }
 
@@ -500,13 +668,32 @@ const TITLE: f32 = 34.0;
 const STATUS: f32 = 25.0;
 /// The strip with the large icons.
 const RAIL: f32 = 42.0;
+/// The text keeps so much when the themes come beside it.
+const LEAST: f32 = 340.0;
+
+/// What stands beside the text just now. The settings only say what is wanted: a narrow window has no room for all.
+#[derive(Clone, Copy)]
+struct Shown {
+    sidebar: bool,
+    contents: bool,
+}
+
+impl Workspace {
+    /// The panel makes room for the themes: they are to be judged by the text.
+    fn has_sidebar(&self, window: &Window, cx: &App) -> bool {
+        let settings = cx.global::<Settings>();
+        let width = f32::from(crate::frame::room(window).width) / settings.interface_zoom;
+        let left = width - RAIL - settings.sidebar_width - gallery::size(width).1;
+        settings.sidebar && (self.gallery.is_none() || left >= LEAST)
+    }
+}
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx).clone();
         let settings = cx.global::<Settings>().clone();
         let zoom = settings.interface_zoom;
-        let (open, width) = (settings.sidebar, settings.sidebar_width * zoom);
+        let (open, width) = (self.has_sidebar(window, cx), settings.sidebar_width * zoom);
         // The strip of icons stands beside the panel, and by itself only for those who want it there.
         let beside = open || settings.rail == Rail::Always;
         let strip = if beside { RAIL * zoom } else { 0.0 };
@@ -518,9 +705,10 @@ impl Render for Workspace {
         let room = window_width - strip - if open { width } else { 0.0 };
         // Where they would leave too little of it they lie over it.
         let beside_themes = room - gallery.as_ref().map_or(0.0, |g| g.1);
-        let room = if beside_themes >= 340.0 * zoom { beside_themes } else { room };
+        let room = if beside_themes >= LEAST * zoom { beside_themes } else { room };
         // The contents give way before the text has to.
         let contents = settings.toc && self.contents.read(cx).has_any(cx) && room - settings.toc_width * zoom > 480.0;
+        let shown = Shown { sidebar: open, contents };
         let contents = contents.then(|| self.contents_column(cx).into_any_element());
         let (left, right) = if settings.toc_right { (None, contents) } else { (contents, None) };
         let root = div()
@@ -578,9 +766,9 @@ impl Render for Workspace {
                 }
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths.paths(), window, cx)))
-            .child(self.side_of_window(&settings, cx))
+            .child(self.side_of_window(shown, &settings, cx))
             .child(sheet)
-            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(cx)))
+            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(shown, cx)))
             .children(
                 self.viewer
                     .as_ref()

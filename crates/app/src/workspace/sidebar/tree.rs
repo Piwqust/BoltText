@@ -1,11 +1,14 @@
 //! The folders: their files, opening, making, renaming, moving, copying and throwing away.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Instant, SystemTime},
+};
 
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenu;
 
 use super::*;
-use crate::settings::SortBy;
+use crate::{commands, settings::SortBy, workspace::menu};
 
 actions!(tree, [Up, Down, Fold, Unfold, Press, Rename, Remove, Copy, Cut, Paste, Leave]);
 
@@ -16,7 +19,11 @@ pub(super) struct Tree {
     roots: Vec<PathBuf>,
     folded: HashSet<PathBuf>,
     open: HashSet<PathBuf>,
-    rows: Vec<Row>,
+    rows: Arc<Vec<Row>>,
+    /// The folders the rows come from, as they were when they were read.
+    seen: Arc<Vec<(PathBuf, Option<SystemTime>)>>,
+    /// When they were read, and how long that took.
+    read: (Instant, Duration),
     /// The file in front of the window.
     current: Option<PathBuf>,
     /// The line the keys are about.
@@ -28,6 +35,10 @@ pub(super) struct Tree {
     list: UniformListScrollHandle,
     glide: Glide,
     reading: Option<Task<()>>,
+    /// Finds out whether anything has changed.
+    looking: Option<Task<()>>,
+    /// The menu of a line is open. A hint would lie over it.
+    has_menu: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -93,7 +104,9 @@ impl Tree {
             given,
             folded: HashSet::new(),
             open: HashSet::new(),
-            rows: Vec::new(),
+            rows: Arc::default(),
+            seen: Arc::default(),
+            read: (Instant::now(), Duration::ZERO),
             current: None,
             chosen: None,
             naming: None,
@@ -101,6 +114,8 @@ impl Tree {
             glide: Glide::of_list(&list),
             list,
             reading: None,
+            looking: None,
+            has_menu: false,
         }
     }
 
@@ -177,7 +192,7 @@ impl Sidebar {
         }
         self.tree.current = path.clone();
         if self.tree.aim() {
-            self.tree.rows.clear();
+            self.tree.rows = Arc::default();
             self.refresh(cx);
             if self.side == Side::Search {
                 self.search(Duration::ZERO, cx);
@@ -203,6 +218,22 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// Something in the tree has another path now. What was unfolded stays so.
+    pub fn go_along(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        let new = |path: &PathBuf| match path.strip_prefix(from) {
+            Ok(rest) if rest.as_os_str().is_empty() => to.to_path_buf(),
+            Ok(rest) => to.join(rest),
+            Err(_) => path.clone(),
+        };
+        let tree = &mut self.tree;
+        tree.open = tree.open.iter().map(new).collect();
+        tree.folded = tree.folded.iter().map(new).collect();
+        tree.given = tree.given.iter().map(new).collect();
+        tree.roots = tree.roots.iter().map(new).collect();
+        tree.chosen = tree.chosen.as_ref().map(new);
+        self.refresh(cx);
+    }
+
     fn bring(&self, path: &Path) {
         if let Some(at) = self.tree.rows.iter().position(|r| r.path == path) {
             self.tree.list.scroll_to_item(at, ScrollStrategy::Nearest);
@@ -212,8 +243,14 @@ impl Sidebar {
     /// Reads the open folders anew, on another thread: a disk in the net may take its time.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.tree.roots.is_empty() {
-            self.tree.rows.clear();
+            self.tree.rows = Arc::default();
             return cx.notify();
+        }
+        if self.tree.rows.is_empty() {
+            // A folder with a hundred thousand files takes its time. Its name is there at once.
+            let root = |path: &PathBuf| Row { path: path.clone(), name: name_of(path), depth: 0, kind: Kind::Root };
+            self.tree.rows = Arc::new(self.tree.roots.iter().map(root).collect());
+            cx.notify();
         }
         let settings = cx.global::<Settings>();
         let order = match settings.sort_by {
@@ -223,11 +260,17 @@ impl Sidebar {
         };
         let (descending, excluded) = (settings.sort_descending, settings.excluded.clone());
         let (roots, folded, open) = (self.tree.roots.clone(), self.tree.folded.clone(), self.tree.open.clone());
+        let old = self.tree.rows.clone();
+        self.tree.looking = None;
         self.tree.reading = Some(cx.spawn(async move |this, cx| {
             let work = cx.background_spawn(async move {
+                let begun = Instant::now();
+                let inside = open.iter().filter(|folder| roots.iter().any(|root| folder.starts_with(root)));
+                let seen: Vec<_> = roots.iter().chain(inside).map(|f| (f.clone(), changed_at(f))).collect();
                 let mut rows = Vec::new();
                 for root in roots {
-                    let kind = if root.is_dir() { Kind::Root } else { Kind::Lost };
+                    // Its disk may be gone, or it may be closed to this person.
+                    let kind = if std::fs::read_dir(&root).is_ok() { Kind::Root } else { Kind::Lost };
                     rows.push(Row { path: root.clone(), name: name_of(&root), depth: 0, kind });
                     if kind == Kind::Lost || folded.contains(&root) {
                         continue;
@@ -241,18 +284,44 @@ impl Sidebar {
                         kind: if entry.folder { Kind::Folder } else { Kind::File },
                     }));
                 }
-                rows
+                (seen, (*old != rows).then_some(rows), begun.elapsed())
             });
-            let rows = work.await;
+            let (seen, rows, took) = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.tree.reading = None;
-                if this.tree.rows != rows {
-                    let first = this.tree.rows.is_empty();
-                    this.tree.rows = rows;
+                (this.tree.seen, this.tree.read) = (Arc::new(seen), (Instant::now(), took));
+                if let Some(rows) = rows {
+                    let first = this.tree.rows.iter().all(|row| matches!(row.kind, Kind::Root | Kind::Lost));
+                    this.tree.rows = Arc::new(rows);
                     if let Some(path) = this.tree.current.clone().filter(|_| first) {
                         this.bring(&path);
                     }
                     cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Every few seconds: others may have made or thrown away something. Only the folders themselves are asked, so that
+    /// large ones cost nothing while nothing happens in them, and what is still being read is waited for.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        let tree = &self.tree;
+        if tree.reading.is_some() || tree.looking.is_some() || tree.roots.is_empty() {
+            return;
+        }
+        // The time of a file is not that of its folder.
+        let by_time = cx.global::<Settings>().sort_by == SortBy::Modified;
+        if by_time && tree.read.0.elapsed() > tree.read.1 * 20 {
+            return self.refresh(cx);
+        }
+        let seen = tree.seen.clone();
+        self.tree.looking = Some(cx.spawn(async move |this, cx| {
+            let work = async move { seen.iter().any(|(folder, time)| changed_at(folder) != *time) };
+            let changed = cx.background_spawn(work).await;
+            let _ = this.update(cx, |this, cx| {
+                this.tree.looking = None;
+                if changed {
+                    this.refresh(cx);
                 }
             });
         }));
@@ -288,12 +357,14 @@ impl Sidebar {
         cx.notify();
     }
 
-    fn press(&mut self, path: &Path, clicks: usize, cx: &mut Context<Self>) {
+    /// `into`: the keys go into the text. Otherwise it is only shown, and the keys stay in the tree.
+    fn press(&mut self, path: &Path, clicks: usize, into: bool, cx: &mut Context<Self>) {
         self.tree.chosen = Some(path.to_path_buf());
         match self.row(path).map(|r| r.kind) {
             Some(Kind::File) => {
                 let preview = clicks < 2 && cx.global::<Settings>().preview_tabs;
-                cx.emit(SidebarEvent::Open(Request { preview, ..Request::new(path.to_path_buf()) }));
+                let request = Request { preview, aside: !into, ..Request::new(path.to_path_buf()) };
+                cx.emit(SidebarEvent::Open(request));
             }
             Some(Kind::Folder | Kind::Root) if clicks < 2 => self.turn(path, None, cx),
             Some(Kind::Lost) => self.refresh(cx),
@@ -344,7 +415,7 @@ impl Sidebar {
             return;
         }
         if !folder::is_name(&name) {
-            let said = t("Windows does not take this name", "Windows не примет такое имя");
+            let said = t("This name can’t be used", "Такое имя нельзя использовать");
             return cx.emit(SidebarEvent::Say(format!("{said}: {name}")));
         }
         let done = match naming.what {
@@ -401,6 +472,14 @@ impl Sidebar {
     pub(super) fn folders(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx).clone();
         if self.tree.roots.is_empty() {
+            // The start page beside it has a button for that already.
+            let button = (!self.opened.is_empty()).then(|| {
+                Button::new("choose")
+                    .small()
+                    .outline()
+                    .label(t("Open folder…", "Открыть папку…"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ChooseFolder { add: false })))
+            });
             return div()
                 .flex_1()
                 .px(u(16.0))
@@ -408,18 +487,10 @@ impl Sidebar {
                 .text_color(look.soft)
                 .line_height(u(19.0))
                 .child(t(
-                    "Here are the files that lie beside the open one.",
-                    "Здесь появятся файлы, которые лежат рядом с открытым.",
+                    "Open a file or a folder to see its files here.",
+                    "Откройте файл или папку, и здесь появятся файлы.",
                 ))
-                .child(
-                    div().pt(u(12.0)).child(
-                        Button::new("choose")
-                            .small()
-                            .outline()
-                            .label(t("Open folder…", "Открыть папку…"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ChooseFolder { add: false }))),
-                    ),
-                )
+                .children(button.map(|button| div().pt(u(12.0)).child(button)))
                 .into_any_element();
         }
         // The field for something new is a line of its own, right under its folder.
@@ -452,7 +523,7 @@ impl Sidebar {
             }))
             .on_action(cx.listener(move |this, _: &Press, _, cx| {
                 if let Some(path) = chosen(this) {
-                    this.press(&path, 1, cx);
+                    this.press(&path, 1, true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {
@@ -555,6 +626,7 @@ impl Sidebar {
         let (path, view) = (row.path.clone(), cx.entity().downgrade());
         let menu = MenuOf {
             path: path.clone(),
+            focus: self.focus.clone(),
             kind: row.kind,
             can_paste: self.tree.taken.is_some(),
             passing: self.tree.is_passing(&path),
@@ -620,8 +692,13 @@ impl Sidebar {
                     }),
             )
         });
-        let hint: SharedString = path.display().to_string().into();
-        let (clicked, pressed, carried, target) = (path.clone(), path.clone(), path.clone(), self.folder_of(&path));
+        // Only a name that is cut off needs one, and not over an open menu.
+        let room = cx.global::<Settings>().sidebar_width - 10.0 - depth as f32 * 13.0 - 28.0;
+        let hint = (!self.tree.has_menu && row.name.chars().count() as f32 * 6.6 > room)
+            .then(|| SharedString::from(path.display().to_string()));
+        let above = path.parent().filter(|_| row.kind == Kind::File);
+        let target = above.map_or_else(|| path.clone(), Path::to_path_buf);
+        let (clicked, pressed, carried) = (path.clone(), path.clone(), path.clone());
         let ground = look.accent.opacity(0.14);
         let line = line
             .when(row.kind != Kind::Root && row.kind != Kind::Lost, |line| {
@@ -634,26 +711,25 @@ impl Sidebar {
                     return;
                 }
                 cx.emit(if to.exists() {
-                    let said = t("There is such a name already", "Там уже есть такое имя");
+                    let said = t("This name is already taken there", "Там это имя уже занято");
                     SidebarEvent::Say(format!("{said}: {}", name_of(&to)))
                 } else {
                     SidebarEvent::Move(carried.0.clone(), to)
                 });
             }))
-            .tooltip(crate::ui::long_hint(hint))
+            .when_some(hint, |line, hint| line.tooltip(crate::ui::long_hint(hint)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
                     this.tree.chosen = Some(pressed.clone());
+                    this.tree.has_menu = true;
                     cx.notify();
                 }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                this.press(&clicked, event.click_count(), cx);
-                // A file goes to the front with the caret in it; a folder leaves the keys here.
-                if this.row(&clicked).is_some_and(|r| r.kind != Kind::File) {
-                    this.focus.focus(window, cx);
-                }
+                // One click shows a file, and the keys stay here for the next one. The second goes into the text.
+                this.focus.focus(window, cx);
+                this.press(&clicked, event.click_count(), event.click_count() > 1, cx);
             }))
             .context_menu(move |menu_, window, cx| menu.build(menu_, view.clone(), window, cx));
         Some(line.into_any_element())
@@ -663,22 +739,30 @@ impl Sidebar {
 fn told(name: &str, error: &std::io::Error) -> String {
     match error.kind() {
         std::io::ErrorKind::AlreadyExists => {
-            format!("{}: {name}", t("There is such a name already", "Такое имя уже есть"))
+            format!("{}: {name}", t("This name is already taken", "Это имя уже занято"))
         }
         std::io::ErrorKind::PermissionDenied => {
-            format!("«{name}»: {}", t("no permission to write there", "нет прав на запись"))
+            format!("{}: {}", quoted(name), t("no permission to write there", "нет прав на запись"))
         }
         std::io::ErrorKind::InvalidInput => {
-            format!("«{name}»: {}", t("a folder cannot go into itself", "папку нельзя положить в саму себя"))
+            let said = t("a folder can’t be moved into itself", "папку нельзя положить в саму себя");
+            format!("{}: {said}", quoted(name))
         }
-        _ => format!("«{name}»: {error}"),
+        _ => format!("{}: {error}", quoted(name)),
     }
+}
+
+/// When something came into this folder, or went, the last time.
+fn changed_at(folder: &Path) -> Option<SystemTime> {
+    std::fs::metadata(folder).and_then(|meta| meta.modified()).ok()
 }
 
 /// What the right button offers on a line.
 #[derive(Clone)]
 struct MenuOf {
     path: PathBuf,
+    /// The tree: what has a key there is done there.
+    focus: FocusHandle,
     kind: Kind,
     can_paste: bool,
     /// A folder that is only shown because of the file in front.
@@ -691,11 +775,23 @@ impl MenuOf {
         menu: PopupMenu,
         view: gpui_kit::WeakEntity<Sidebar>,
         _: &mut Window,
-        _: &mut Context<PopupMenu>,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
+        let closed = view.clone();
+        cx.subscribe_self(move |_, _: &gpui_kit::DismissEvent, cx| {
+            let _ = closed.update(cx, |this, cx| {
+                this.tree.has_menu = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        // The same as with the key, which stands beside it.
+        let keyed = |label: &'static str, key: &str, idle: bool, action: Box<dyn gpui_kit::Action>| {
+            menu::row(label, commands::written(key), menu::Mark::None, idle, action, self.focus.clone())
+        };
         let item = |label: &'static str, act: fn(&mut Sidebar, PathBuf, &mut Window, &mut Context<Sidebar>)| {
             let (view, path) = (view.clone(), self.path.clone());
-            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            menu::plain_row(label, false).on_click(move |_, window, cx| {
                 let (view, path) = (view.clone(), path.clone());
                 // After the menu has given the focus back.
                 window.defer(cx, move |window, cx| {
@@ -703,7 +799,7 @@ impl MenuOf {
                 });
             })
         };
-        let reveal = item(t("Show in Explorer", "Показать в проводнике"), |_, path, _, cx| {
+        let reveal = item(t("Show in folder", "Показать в папке"), |_, path, _, cx| {
             cx.reveal_path(&path)
         });
         let copy_path = item(t("Copy path", "Скопировать путь"), |_, path, _, cx| {
@@ -716,6 +812,11 @@ impl MenuOf {
             let again = item(t("Try again", "Попробовать снова"), |this, _, _, cx| this.refresh(cx));
             return menu.item(again).separator().item(copy_path).item(away);
         }
+        let menu = if self.kind == Kind::File {
+            menu.item(keyed(t("Open", "Открыть"), "enter", false, Box::new(Press))).separator()
+        } else {
+            menu
+        };
         let menu = menu
             .item(item(t("New file", "Новый файл"), |this, path, window, cx| {
                 let folder = this.folder_of(&path);
@@ -726,28 +827,108 @@ impl MenuOf {
                 this.name(folder, What::NewFolder, window, cx)
             }))
             .separator();
-        let paste = item(t("Paste", "Вставить"), |this, path, _, cx| {
-            let folder = this.folder_of(&path);
-            this.paste(&folder, cx)
-        })
-        .disabled(!self.can_paste);
+        let paste = keyed(t("Paste", "Вставить"), "ctrl-v", !self.can_paste, Box::new(Paste));
         if self.kind == Kind::Root {
-            let stay = item(t("Keep this folder here", "Закрепить эту папку"), |this, path, _, cx| {
+            let stay = item(t("Pin this folder", "Закрепить эту папку"), |this, path, _, cx| {
                 this.set_roots(vec![path], cx)
             });
             let last = if self.passing { stay } else { away };
             return menu.item(paste).separator().item(copy_path).item(reveal).separator().item(last);
         }
-        menu.item(item(t("Cut", "Вырезать"), |this, path, _, _| this.tree.taken = Some((path, true))))
-            .item(item(t("Copy", "Копировать"), |this, path, _, _| this.tree.taken = Some((path, false))))
+        menu.item(keyed(t("Cut", "Вырезать"), "ctrl-x", false, Box::new(Cut)))
+            .item(keyed(t("Copy", "Копировать"), "ctrl-c", false, Box::new(Copy)))
             .item(paste)
             .separator()
-            .item(item(t("Rename", "Переименовать"), |this, path, window, cx| {
-                this.name(path, What::Rename, window, cx)
-            }))
-            .item(item(t("Delete", "Удалить"), |_, path, _, cx| cx.emit(SidebarEvent::Remove(path))))
+            .item(keyed(t("Rename", "Переименовать"), "f2", false, Box::new(Rename)))
+            .item(keyed(t("Delete", "Удалить"), "delete", false, Box::new(Remove)))
             .separator()
             .item(copy_path)
             .item(reveal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::tests::{Desk, open};
+
+    /// What the pointer does on a line.
+    fn click(desk: &mut Desk, path: &Path, clicks: usize) {
+        desk.with(|workspace, window, cx| {
+            workspace.sidebar.clone().update(cx, |sidebar, cx| {
+                for click in 1..=clicks {
+                    sidebar.focus.focus(window, cx);
+                    sidebar.press(path, click, click > 1, cx);
+                }
+            });
+        });
+        desk.settle();
+        desk.settle();
+    }
+
+    fn keys_are_here(desk: &mut Desk) -> bool {
+        desk.with(|workspace, window, cx| workspace.sidebar.read(cx).focus.contains_focused(window, cx))
+    }
+
+    fn front(desk: &mut Desk) -> String {
+        desk.with(|workspace, _, cx| workspace.active_path(cx).map(|path| name_of(&path).to_string()).unwrap_or_default())
+    }
+
+    #[gpui_kit::test]
+    async fn the_keys_stay_in_the_tree_until_they_are_wanted_in_the_text(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("папка");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["1.txt", "2.txt", "3.txt"] {
+            std::fs::write(root.join(name), "текст").unwrap();
+        }
+        let mut desk = open(&dir.path().join("data"), &[&root], cx).await;
+        desk.cx.update(|cx| crate::settings::change(cx, |s| s.sidebar = true));
+        desk.settle();
+
+        // One click shows a file. The keys are about the line: they change nothing in the text.
+        click(&mut desk, &root.join("1.txt"), 1);
+        assert!(keys_are_here(&mut desk) && front(&mut desk) == "1.txt");
+        desk.write("нет");
+        assert_eq!(desk.text(), "|текст");
+        // Enter goes into the text.
+        desk.press("down enter");
+        desk.settle();
+        assert!(!keys_are_here(&mut desk) && front(&mut desk) == "2.txt");
+        desk.write("да ");
+        assert_eq!(desk.text(), "да |текст");
+        // So does a double click, and the tab stays.
+        click(&mut desk, &root.join("3.txt"), 2);
+        assert!(!keys_are_here(&mut desk) && front(&mut desk) == "3.txt");
+        let tabs = desk.with(|workspace, _, _| workspace.tab_count());
+        click(&mut desk, &root.join("1.txt"), 1);
+        assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), tabs + 1);
+    }
+
+    #[gpui_kit::test]
+    async fn what_was_unfolded_goes_along_with_a_new_name(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("папка");
+        let (from, to) = (root.join("внутри"), root.join("глубже"));
+        std::fs::create_dir_all(from.join("ещё")).unwrap();
+        std::fs::write(from.join("ещё/а.txt"), "а").unwrap();
+        let mut desk = open(&dir.path().join("data"), &[&root], cx).await;
+        let all = |desk: &mut Desk| -> Vec<String> {
+            desk.settle();
+            desk.with(|workspace, _, cx| {
+                workspace.sidebar.read(cx).tree.rows.iter().map(|row| row.name.to_string()).collect()
+            })
+        };
+        desk.with(|workspace, _, cx| {
+            workspace.sidebar.update(cx, |sidebar, cx| sidebar.reveal(&from.join("ещё/а.txt"), cx));
+        });
+        assert_eq!(all(&mut desk), ["папка", "внутри", "ещё", "а.txt"]);
+        std::fs::rename(&from, &to).unwrap();
+        desk.with(|workspace, _, cx| {
+            workspace.sidebar.update(cx, |sidebar, cx| sidebar.go_along(&from, &to, cx));
+        });
+        assert_eq!(all(&mut desk), ["папка", "глубже", "ещё", "а.txt"]);
     }
 }

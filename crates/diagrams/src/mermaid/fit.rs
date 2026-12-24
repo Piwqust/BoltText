@@ -4,9 +4,7 @@
 
 use std::collections::HashMap;
 
-use mermaid_svg::ast::{
-    BlockItem, ClickAction, Diagram, GanttDiagram, MindmapNode, SankeyDiagram, Style, TaskEnd, TaskStart,
-};
+use mermaid_svg::ast::{BlockItem, ClickAction, Diagram, MindmapNode, SankeyDiagram, Style};
 
 use super::{recolour::sure, uml};
 use crate::{
@@ -158,9 +156,12 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) -> Vec<Vec<String>> {
             styles(&mut chart.class_defs);
         }
         Diagram::Gantt(chart) => {
-            calm(chart);
             for section in &mut chart.sections {
                 fit.line(&mut section.name, BOX, false);
+                // It stands right at the edge of its ground.
+                if !section.name.is_empty() {
+                    section.name.insert_str(0, "\u{A0}\u{A0}");
+                }
                 for task in &mut section.tasks {
                     fit.line(&mut task.name, BOX, false);
                     forget(&mut task.click);
@@ -188,6 +189,20 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) -> Vec<Vec<String>> {
             }
         }
         Diagram::Treemap(chart) => styles(&mut chart.class_defs),
+        Diagram::C4(chart) => {
+            // They go into the drawing as they are written.
+            let calm = |colour: &mut Option<String>| *colour = colour.as_deref().and_then(read).map(sure);
+            for one in chart.element_styles.iter_mut().chain(&mut chart.boundary_styles) {
+                let ground = one.bg_color.as_deref().and_then(read);
+                [&mut one.bg_color, &mut one.font_color, &mut one.border_color].into_iter().for_each(calm);
+                if let (Some(ground), None) = (ground, &one.font_color) {
+                    one.font_color = Some(sure(on(ground)));
+                }
+            }
+            for one in &mut chart.rel_styles {
+                [&mut one.text_color, &mut one.line_color].into_iter().for_each(calm);
+            }
+        }
         Diagram::Sankey(chart) => columns(chart, fit.face),
         _ => {}
     }
@@ -225,52 +240,6 @@ fn columns(chart: &mut SankeyDiagram, face: &Face) {
     let gap = f64::from((from + to + 40.0).clamp(180.0, 900.0));
     let bar = chart.node_width.unwrap_or(10.0);
     chart.width = Some(chart.width.unwrap_or(0.0).max(gap * steps + bar));
-}
-
-/// The crate goes through a plan day by day, and a year half typed makes that thousands of years; a week without a working
-/// day never ends.
-fn calm(chart: &mut GanttDiagram) {
-    let full = chart.date_format.as_deref().is_none_or(|format| format.contains("YYYY"));
-    let far = |date: &str| {
-        let numbers = date.split(|letter: char| !letter.is_ascii_digit()).filter(|part| !part.is_empty());
-        let most = numbers.map(|part| part.parse().unwrap_or(u64::MAX)).max().unwrap_or(0);
-        most > 2500 || full && most < 1500
-    };
-    for task in chart.sections.iter_mut().flat_map(|section| &mut section.tasks) {
-        if matches!(&task.start, TaskStart::Date(date) if far(date)) {
-            task.start = TaskStart::AfterPrevious;
-        }
-        match &mut task.end {
-            TaskEnd::Date(date) if far(date) => task.end = TaskEnd::Duration(1.0),
-            TaskEnd::Duration(days) => *days = if days.is_finite() { days.clamp(0.0, 3660.0) } else { 1.0 },
-            _ => {}
-        }
-    }
-    // The labels under the axis are wider than it thinks.
-    if chart.axis_format.is_some() || full {
-        let format = chart.axis_format.get_or_insert("%Y-%m-%d".into());
-        let room = format.matches('%').count();
-        format.extend(std::iter::repeat_n(ROOM, room));
-    }
-    // More marks than anybody could read.
-    if chart.tick_interval.as_ref().is_some_and(|text| text.trim().starts_with('0')) {
-        chart.tick_interval = None;
-    }
-    let days = [("mon", 1), ("tue", 2), ("wed", 4), ("thu", 8), ("fri", 16), ("sat", 32), ("sun", 64)];
-    let mut off = 0;
-    for word in chart.excludes.iter().flat_map(|line| line.split([',', ' '])).map(str::to_lowercase) {
-        off |= days.iter().find(|(day, _)| word.starts_with(day)).map_or(0, |day| day.1);
-        off |= if !word.starts_with("weekend") {
-            0
-        } else if chart.weekend.as_deref() == Some("friday") {
-            48
-        } else {
-            96
-        };
-    }
-    if off == 127 {
-        chart.excludes.clear();
-    }
 }
 
 fn branch(node: &mut MindmapNode, fit: &Fit) {

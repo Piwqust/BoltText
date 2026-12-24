@@ -133,8 +133,8 @@ impl Workspace {
         if found.is_none() && pandoc::reads(&path).is_some_and(|format| format != "html") {
             return self.pandoc_is_missing(window, cx);
         }
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let media = cx.global::<desk::Desk>().folder().join("imported").join(stem);
+        // Two reports may have one name. The images of the first one stay what they are.
+        let media = letterpin_core::folder::free(&cx.global::<desk::Desk>().folder().join("imported"), &name_of(&path));
         self.opening = Some(name_of(&path));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {

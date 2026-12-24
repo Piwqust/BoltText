@@ -22,7 +22,7 @@ impl Workspace {
                 ),
             ),
             Guide::Markdown => (
-                t("Markdown in one page", "Markdown на одной странице"),
+                t("Markdown cheat sheet", "Шпаргалка по Markdown"),
                 t(include_str!("../../assets/guide/markdown.en.md"), include_str!("../../assets/guide/markdown.ru.md")),
             ),
         };
@@ -68,7 +68,7 @@ impl Workspace {
                         env!("CARGO_PKG_VERSION")
                     )))
                     .child(div().pt(u(8.0)).text_center().text_size(u(13.0)).line_height(u(20.0)).child(t(
-                        "An editor for Markdown and any other text. Written in Rust after the example of MarkText.",
+                        "An editor for Markdown and any other text. Written in Rust, inspired by MarkText.",
                         "Редактор для Markdown и любого другого текста. Написан на Rust по образцу MarkText.",
                     )))
                     .child(

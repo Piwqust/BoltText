@@ -1,10 +1,10 @@
-# Markdown in one page
+# Markdown cheat sheet
 
-Put the caret into any paragraph to see how it is written.
+Put the cursor into any paragraph to see how it is written.
 
 ## Text
 
-**Bold**, *italic*, ~~struck through~~, ==marked==, `code`, <u>underlined</u>, x<sup>2</sup>, H<sub>2</sub>O and [a link](https://example.com).
+**Bold**, *italic*, ~~struck through~~, ==highlighted==, `code`, <u>underlined</u>, x<sup>2</sup>, H<sub>2</sub>O and [a link](https://example.com).
 
 An empty line begins a new paragraph. Two spaces at the end of a line  
 break the line inside a paragraph.
@@ -33,7 +33,7 @@ One to six `#` at the beginning of a line:
 > A quote begins with the sign for "greater".
 
 > [!NOTE]
-> A note at the margin. There are TIP, IMPORTANT, WARNING and CAUTION too.
+> A note. There are TIP, IMPORTANT, WARNING and CAUTION too.
 
 ## Code
 
@@ -44,7 +44,7 @@ def hello(name):
 
 ## Table
 
-| Left | Centre | Right |
+| Left | Center | Right |
 | :--- | :---: | ---: |
 | tea | hot | 1.20 |
 | coffee | very hot | 1.80 |
@@ -66,9 +66,9 @@ flowchart LR
     B -->|no| A
 ```
 
-## Pictures, footnotes, a line
+## Images, footnotes, a divider
 
-A picture is written `![caption](path/to/file.png)`.
+An image is written `![caption](path/to/file.png)`.
 
 A footnote stands where it is needed[^1].
 

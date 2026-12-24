@@ -162,7 +162,7 @@ impl Gallery {
         self.try_on(Some(next), Duration::ZERO, cx);
     }
 
-    fn show_half(&mut self, dark: bool, cx: &mut Context<Self>) {
+    pub fn show_half(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.dark = dark;
         self.scroll.set_offset(Default::default());
         let at = self.shown().position(|(_, look)| look.name == self.settled_on());
@@ -174,101 +174,7 @@ impl Gallery {
         let look = look(cx).clone();
         let settled = theirs.name == self.settled_on();
         let on = self.at == Some(at);
-        let dot = |colour: gpui_kit::Hsla| div().size(u(5.0)).rounded_full().bg(colour);
-        let word = |text: &'static str, colour: gpui_kit::Hsla| div().text_color(colour).child(text);
-        let page = div()
-            .h(u(CARD.1))
-            .flex()
-            .overflow_hidden()
-            .rounded(u(8.0))
-            .bg(theirs.paper)
-            .border_1()
-            .border_color(look.ink.opacity(0.13))
-            .child(
-                div()
-                    .w(u(15.0))
-                    .h_full()
-                    .flex_none()
-                    .pt(u(10.0))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(u(5.0))
-                    .bg(theirs.chrome)
-                    .border_r_1()
-                    .border_color(theirs.line)
-                    .child(dot(theirs.accent))
-                    .child(dot(theirs.faint))
-                    .child(dot(theirs.faint)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px(u(12.0))
-                    .pt(u(9.0))
-                    .font_family(UI)
-                    .text_size(u(9.5))
-                    .line_height(u(14.0))
-                    .text_color(theirs.ink)
-                    .child(
-                        div()
-                            .font_family(DISPLAY)
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(u(15.0))
-                            .line_height(u(20.0))
-                            .text_color(theirs.strong)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().min_w_0().truncate().child(title))
-                            .when(settled, |line| line.child(icon(IconName::Check, 13.0).text_color(theirs.accent))),
-                    )
-                    .child(
-                        div()
-                            .mt(u(3.0))
-                            .flex()
-                            .gap(u(3.0))
-                            .child(word(t("Text,", "Текст,"), theirs.ink))
-                            .child(
-                                word(t("a link", "ссылка"), theirs.accent)
-                                    .border_b_1()
-                                    .border_color(theirs.accent.opacity(0.5)),
-                            )
-                            .child(word(t("and", "и"), theirs.ink))
-                            .child(
-                                word(t("a marker", "маркер"), theirs.ink).px(u(2.0)).rounded(u(2.0)).bg(theirs.found),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(u(7.0))
-                            .px(u(7.0))
-                            .py(u(5.0))
-                            .rounded(u(5.0))
-                            .bg(theirs.panel)
-                            .font_family(MONO)
-                            .text_size(u(8.5))
-                            .line_height(u(12.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(u(4.0))
-                                    .child(word("let", theirs.token(Token::Keyword)))
-                                    .child(word("page", theirs.ink))
-                                    .child(word("=", theirs.token(Token::Operator)))
-                                    .child(word("\"Letterpin\"", theirs.token(Token::String))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(u(4.0))
-                                    .child(word("open", theirs.token(Token::Function)))
-                                    .child(word("2026", theirs.token(Token::Number)))
-                                    .child(word("// …", theirs.token(Token::Comment))),
-                            ),
-                    ),
-            );
+        let page = sheet(title, theirs, settled, cx);
         div()
             .id(theirs.name)
             .w(u(CARD.0))
@@ -296,6 +202,106 @@ impl Gallery {
                     .child(page),
             )
     }
+}
+
+/// A theme as a small page in its own colours. `settled`: it is the one that was chosen.
+pub fn sheet(title: &'static str, theirs: &Look, settled: bool, cx: &App) -> gpui_kit::Div {
+    let look = look(cx);
+    let dot = |colour: gpui_kit::Hsla| div().size(u(5.0)).rounded_full().bg(colour);
+    let word = |text: &'static str, colour: gpui_kit::Hsla| div().text_color(colour).child(text);
+    div()
+        .h(u(CARD.1))
+        .flex()
+        .overflow_hidden()
+        .rounded(u(8.0))
+        .bg(theirs.paper)
+        .border_1()
+        .border_color(look.ink.opacity(0.13))
+        .child(
+            div()
+                .w(u(15.0))
+                .h_full()
+                .flex_none()
+                .pt(u(10.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(u(5.0))
+                .bg(theirs.chrome)
+                .border_r_1()
+                .border_color(theirs.line)
+                .child(dot(theirs.accent))
+                .child(dot(theirs.faint))
+                .child(dot(theirs.faint)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(u(12.0))
+                .pt(u(9.0))
+                .font_family(UI)
+                .text_size(u(9.5))
+                .line_height(u(14.0))
+                .text_color(theirs.ink)
+                .child(
+                    div()
+                        .font_family(DISPLAY)
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(u(15.0))
+                        .line_height(u(20.0))
+                        .text_color(theirs.strong)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().min_w_0().truncate().child(title))
+                        .when(settled, |line| line.child(icon(IconName::Check, 13.0).text_color(theirs.accent))),
+                )
+                .child(
+                    div()
+                        .mt(u(3.0))
+                        .flex()
+                        .gap(u(3.0))
+                        .child(word(t("Text,", "Текст,"), theirs.ink))
+                        .child(
+                            word(t("a link", "ссылка"), theirs.accent)
+                                .border_b_1()
+                                .border_color(theirs.accent.opacity(0.5)),
+                        )
+                        .child(word(t("and", "и"), theirs.ink))
+                        .child(
+                            word(t("a marker", "маркер"), theirs.ink).px(u(2.0)).rounded(u(2.0)).bg(theirs.found),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(u(7.0))
+                        .px(u(7.0))
+                        .py(u(5.0))
+                        .rounded(u(5.0))
+                        .bg(theirs.panel)
+                        .font_family(MONO)
+                        .text_size(u(8.5))
+                        .line_height(u(12.0))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(u(4.0))
+                                .child(word("let", theirs.token(Token::Keyword)))
+                                .child(word("page", theirs.ink))
+                                .child(word("=", theirs.token(Token::Operator)))
+                                .child(word("\"Letterpin\"", theirs.token(Token::String))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(u(4.0))
+                                .child(word("open", theirs.token(Token::Function)))
+                                .child(word("2026", theirs.token(Token::Number)))
+                                .child(word("// …", theirs.token(Token::Comment))),
+                        ),
+                ),
+        )
 }
 
 impl Focusable for Gallery {
@@ -411,9 +417,9 @@ impl Render for Gallery {
                     .text_size(u(12.5))
                     .text_color(look.soft)
                     .child(div().min_w_0().truncate().child(if columns > 1 {
-                        t("Light by day, dark by night, as in Windows", "Светлая или тёмная, как сейчас в Windows")
+                        t("Follow the system’s light or dark mode", "Светлая или тёмная, как в системе")
                     } else {
-                        t("As in Windows", "Как в Windows")
+                        t("Follow system", "Как в системе")
                     }))
                     .child(Switch::new("as-windows").small().checked(system).on_click(cx.listener(
                         |this, on: &bool, _, cx| {

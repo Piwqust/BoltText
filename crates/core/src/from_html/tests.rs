@@ -68,6 +68,23 @@ fn lists() {
 }
 
 #[test]
+fn what_a_page_says_is_not_always_sane() {
+    reads! {
+        "<ol start=\"18446744073709551615\"><li>a</li><li>b</li></ol>" => "1. a\n2. b",
+        "<ol start=\"-3\"><li>a</li></ol>" => "1. a",
+        // A line end inside of the word does not hide it.
+        "<a href=\"java&#10;script:x()\">a</a> <a href=\"data:text/html,x\">b</a>" => "a b",
+        "&amp;CounterClockwiseContourIntegral; &amp;; a &amp; b; &amp;#39;" => "\\&CounterClockwiseContourIntegral; &; a & b; \\&#39;",
+    }
+    let start = std::time::Instant::now();
+    let row = "<tr>".to_string() + &"<td colspan=1000 rowspan=1000>a</td>".repeat(3000) + "</tr>";
+    let text = markdown(&format!("<table>{}</table>", row.repeat(3)));
+    assert!(text.matches('a').count() == 9000 && text.len() < 40_000_000, "{}", text.len());
+    markdown(&format!("<p>{}</p>", "&amp;[*_$".repeat(40_000)));
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
+#[test]
 fn code_blocks_know_their_language() {
     reads! {
         "<pre><code class=\"hljs language-rust\">fn a() {\n    b\n}\n</code></pre>" => "```rust\nfn a() {\n    b\n}\n```",

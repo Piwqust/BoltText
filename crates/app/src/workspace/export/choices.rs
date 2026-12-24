@@ -31,7 +31,7 @@ impl Sheet {
             Self::Letter => "US Letter",
             Self::Legal => "US Legal",
             Self::Tabloid => "Tabloid",
-            Self::Own => t("Own size", "Свой размер"),
+            Self::Own => t("Custom", "Свой размер"),
         }
     }
 
@@ -163,7 +163,7 @@ impl Choices {
     }
 
     pub fn contents(&self) -> Contents {
-        let title = self.contents_title.clone().unwrap_or_else(|| t("Contents", "Содержание").into());
+        let title = self.contents_title.clone().unwrap_or_else(|| t("Contents", "Оглавление").into());
         Contents { title, first_level: self.contents_first_level }
     }
 

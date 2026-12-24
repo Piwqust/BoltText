@@ -52,24 +52,25 @@ pub fn path_of(word: &str) -> PathBuf {
     let path = rest.strip_prefix("localhost").filter(|p| p.starts_with('/')).unwrap_or(rest);
     let (raw, mut bytes, mut at) = (path.as_bytes(), Vec::with_capacity(path.len()), 0);
     while at < raw.len() {
-        let code = raw.get(at + 1..at + 3).filter(|_| raw[at] == b'%');
+        let code = raw.get(at + 1..at + 3).filter(|two| raw[at] == b'%' && two.iter().all(u8::is_ascii_hexdigit));
         let code = code.and_then(|two| u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok());
         bytes.push(code.unwrap_or(raw[at]));
         at += if code.is_some() { 3 } else { 1 };
     }
-    of_bytes(bytes)
+    of_bytes(bytes, path)
 }
 
 #[cfg(unix)]
-fn of_bytes(bytes: Vec<u8>) -> PathBuf {
+fn of_bytes(bytes: Vec<u8>, _: &str) -> PathBuf {
     use std::os::unix::ffi::OsStringExt as _;
     std::ffi::OsString::from_vec(bytes).into()
 }
 
-/// `/C:/text.md` is `C:/text.md`, and an address that names another computer leads to its shared folder.
+/// `/C:/text.md` is `C:/text.md`, and an address that names another computer leads to its shared folder. Codes that make no
+/// letters are part of the name.
 #[cfg(windows)]
-fn of_bytes(bytes: Vec<u8>) -> PathBuf {
-    let path = String::from_utf8_lossy(&bytes).into_owned();
+fn of_bytes(bytes: Vec<u8>, raw: &str) -> PathBuf {
+    let path = String::from_utf8(bytes).unwrap_or_else(|_| raw.to_string());
     match path.strip_prefix('/') {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
         Some(_) => path.into(),
@@ -124,7 +125,9 @@ mod tests {
             assert_eq!(path_of("file://localhost/etc/hosts"), Path::new("/etc/hosts"));
         }
         // What is no code stays as it is.
-        assert!(path_of("file:///100%").to_string_lossy().ends_with("100%"));
+        for name in ["100%", "%zz%4", "%+1"] {
+            assert!(path_of(&format!("file:///{name}")).to_string_lossy().ends_with(name));
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
@@ -14,7 +14,6 @@ pub(crate) fn options() -> Options {
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_MATH
         | Options::ENABLE_GFM
         | Options::ENABLE_WIKILINKS
@@ -29,10 +28,14 @@ fn options_of(syntax: Syntax) -> Options {
     options
 }
 
+/// So many marks may stand in one another. Nobody writes more, and a text made to have thousands of them would take all
+/// memory: each is cut up into the lines it goes over.
+const DEEPEST: usize = 32;
+
 /// A marked piece that is still open while its content is read.
 struct Open {
-    /// Its number among the inlines.
-    inline: usize,
+    /// Its number among the inlines. None: it stands too deep.
+    inline: Option<usize>,
     /// Where the last thing inside ended.
     content: usize,
 }
@@ -63,7 +66,10 @@ struct Reader<'a> {
     /// Text without marks that has come so far in one piece.
     run: Range<usize>,
     links: usize,
-    lists: u8,
+    lists: usize,
+    /// The number of each note by its name, and how many are called so far.
+    notes: HashMap<String, usize>,
+    called: u32,
     /// How far the lines of the innermost item are indented, for each line.
     indents: Vec<u16>,
     title: Option<String>,
@@ -79,8 +85,7 @@ pub fn parse(text: &str) -> Doc {
 }
 
 pub fn parse_with(text: &str, syntax: Syntax) -> Doc {
-    let mut starts = vec![0];
-    starts.extend(memchr::memchr_iter(b'\n', text.as_bytes()).map(|at| at + 1));
+    let starts = own::starts_of(text);
     let count = starts.len();
     let own = own::find(text, &starts, syntax);
     let text: &str = &own.covered;
@@ -93,6 +98,8 @@ pub fn parse_with(text: &str, syntax: Syntax) -> Doc {
         run: 0..0,
         links: 0,
         lists: 0,
+        notes: HashMap::new(),
+        called: 0,
         indents: vec![0; count],
         title: None,
         marker: None,
@@ -210,8 +217,8 @@ impl<'a> Reader<'a> {
             Event::FootnoteReference(name) => {
                 let note = self.note(&name);
                 if self.doc.notes[note].number == 0 {
-                    let called = self.doc.notes.iter().filter(|n| n.number > 0).count();
-                    self.doc.notes[note].number = called as u32 + 1;
+                    self.called += 1;
+                    self.doc.notes[note].number = self.called;
                 }
                 self.mark(InlineKind::Footnote(note as u32), range, 0, 0);
             }
@@ -283,15 +290,16 @@ impl<'a> Reader<'a> {
                     }
                     CodeBlockKind::Indented => (false, String::new()),
                 };
-                // An unfinished block goes to the end of the text, with the empty lines there.
                 let mut lines = lines;
-                let last = self.line(lines.end - 1).trim_start_matches([' ', '\t', '>']);
-                let sign = self.text[range.start..].chars().next().unwrap_or('`');
-                let closed = fenced
-                    && lines.len() > 1
-                    && last.starts_with([sign; 3].iter().collect::<String>().as_str())
-                    && last.trim_end().chars().all(|c| c == sign);
-                if fenced && !closed {
+                let last = self.line(lines.end - 1).trim_start_matches([' ', '\t', '>']).trim_end();
+                let opening = &self.text.as_bytes()[range.start..];
+                let sign = opening.first().copied().unwrap_or(b'`');
+                // A shorter row of the same signs is a line of the code.
+                let length = opening.iter().take_while(|b| **b == sign).count();
+                let closed =
+                    fenced && lines.len() > 1 && last.len() >= length.max(3) && last.bytes().all(|b| b == sign);
+                // An unfinished block goes to the end of the text, with the empty lines there.
+                if fenced && !closed && self.text[range.end..].trim_start().is_empty() {
                     lines.end = self.line_of(range.end) + 1;
                 }
                 let (first, end) = (lines.start, lines.end - 1);
@@ -310,7 +318,7 @@ impl<'a> Reader<'a> {
                 self.set(lines.clone(), |_, line| line.kind = LineKind::Html);
                 self.page(lines);
             }
-            Tag::List(_) => self.lists = self.lists.saturating_add(1),
+            Tag::List(_) => self.lists += 1,
             Tag::Item => self.item(range),
             Tag::Table(aligns) => {
                 let table = self.doc.tables.len() as u32;
@@ -380,18 +388,17 @@ impl<'a> Reader<'a> {
             }
             TagEnd::List(_) => self.lists -= 1,
             TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image => {
+                self.links -= matches!(tag, TagEnd::Link | TagEnd::Image) as usize;
                 let Some(open) = self.open.pop() else { return };
-                let inline = &mut self.doc.inlines[open.inline];
-                inline.close = match inline.kind {
-                    InlineKind::Link(_) | InlineKind::Image(_) => {
-                        self.links -= 1;
-                        inline.range.end
-                            - open
-                                .content
-                                .clamp(inline.range.start + inline.open.min(inline.range.len()), inline.range.end)
-                    }
-                    _ => inline.open,
-                };
+                if let Some(inline) = open.inline.map(|at| &mut self.doc.inlines[at]) {
+                    inline.close = match inline.kind {
+                        InlineKind::Link(_) | InlineKind::Image(_) => {
+                            let start = inline.range.start + inline.open.min(inline.range.len());
+                            inline.range.end - open.content.clamp(start, inline.range.end)
+                        }
+                        _ => inline.open,
+                    };
+                }
                 self.seen(&range);
             }
             _ => {}
@@ -399,7 +406,7 @@ impl<'a> Reader<'a> {
     }
 
     fn item(&mut self, range: Range<usize>) {
-        let lists = self.lists;
+        let lists = self.lists.min(255) as u8;
         let lines = self.lines(&range);
         let first = lines.start;
         let from = range.start - self.starts[first];
@@ -429,10 +436,10 @@ impl<'a> Reader<'a> {
     }
 
     fn note(&mut self, name: &str) -> usize {
-        let name = name.to_lowercase();
-        self.doc.notes.iter().position(|n| n.name == name).unwrap_or_else(|| {
-            self.doc.notes.push(Note { name, number: 0, line: None });
-            self.doc.notes.len() - 1
+        let notes = &mut self.doc.notes;
+        *self.notes.entry(name.to_lowercase()).or_insert_with_key(|name| {
+            notes.push(Note { name: name.clone(), number: 0, line: None });
+            notes.len() - 1
         })
     }
 
@@ -452,6 +459,9 @@ impl<'a> Reader<'a> {
             });
             self.mark(InlineKind::Picture(self.doc.pictures.len() as u32 - 1), range, 0, 0);
         } else if let Some(kind) = tag.kind() {
+            if !tag.close && self.halves.len() >= DEEPEST {
+                return self.mark(InlineKind::Html, range, 0, 0);
+            }
             if !tag.close {
                 let kind = match tag.get("href").filter(|_| tag.name == "a") {
                     Some(address) => InlineKind::Link(self.url(address.to_string())),
@@ -534,6 +544,10 @@ impl<'a> Reader<'a> {
                 let line = self.line_of(tag.range.start);
                 if !tag.close {
                     let (align, level) = (tag.align(), tag.level().unwrap_or(0));
+                    if self.around.len() >= DEEPEST {
+                        // Old pages never close their `<p>`.
+                        self.around.remove(0);
+                    }
                     self.around.push(Around { name: tag.name, align, level, line });
                 } else if let Some(at) = self.around.iter().rposition(|a| a.name == tag.name) {
                     let closed = self.around.split_off(at);
@@ -607,7 +621,11 @@ impl<'a> Reader<'a> {
 
     fn begin(&mut self, kind: InlineKind, range: Range<usize>, open: usize) {
         self.is_text(&range);
-        self.open.push(Open { inline: self.doc.inlines.len(), content: range.start + open.min(range.len()) });
+        let inline = (self.open.len() < DEEPEST).then_some(self.doc.inlines.len());
+        self.open.push(Open { inline, content: range.start + open.min(range.len()) });
+        if inline.is_none() {
+            return;
+        }
         self.doc.inlines.push(Inline { kind, full: range.clone(), range, open, close: 0 });
     }
 
@@ -722,21 +740,7 @@ impl<'a> Reader<'a> {
             return;
         }
         let text = &self.text[start..run.end];
-        let mut end =
-            text.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '|')).unwrap_or(text.len());
-        loop {
-            let word = &text[..end];
-            let shut = word.ends_with(')') && word.matches(')').count() > word.matches('(').count();
-            match word.chars().next_back() {
-                Some(last)
-                    if shut
-                        || matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | '~' | '»' | ']') =>
-                {
-                    end -= last.len_utf8()
-                }
-                _ => break,
-            }
-        }
+        let end = address_end(text);
         if end > "https://".len() {
             let url = self.url(format!("{scheme}{}", &text[..end]));
             let range = start..start + end;
@@ -783,11 +787,13 @@ impl<'a> Reader<'a> {
                 // An empty line of a quote.
                 line.kind = LineKind::Blank;
             }
+            // "#tag" over a line of `===` is a heading too, and the `#` belongs to the word.
             if let LineKind::Heading(_) = line.kind
                 && let rest = &text[line.prefix as usize..]
-                && rest.starts_with('#')
+                && let marks = rest.bytes().take_while(|b| *b == b'#').count()
+                && (1..=6).contains(&marks)
+                && rest[marks..].chars().next().is_none_or(char::is_whitespace)
             {
-                let marks = rest.bytes().take_while(|b| *b == b'#').count();
                 let spaces = rest[marks..].len() - rest[marks..].trim_start_matches([' ', '\t']).len();
                 line.body += (marks + spaces) as u32;
                 // `## Title ##`
@@ -850,6 +856,24 @@ impl<'a> Reader<'a> {
         }
         self.doc.inlines = pieces.into_iter().map(|(_, inline)| inline).collect();
     }
+}
+
+/// How much of a text that begins with an address is the address: up to a space, without the signs that end a sentence and
+/// without a `)` that was opened before it.
+pub(crate) fn address_end(text: &str) -> usize {
+    let ends = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '|');
+    let mut end = text.find(ends).unwrap_or(text.len());
+    let count = |sign: u8| text.as_bytes()[..end].iter().filter(|b| **b == sign).count();
+    let (open, mut shut) = (count(b'('), count(b')'));
+    while let Some(last) = text[..end].chars().next_back() {
+        if last == ')' && shut > open {
+            shut -= 1;
+        } else if !".,;:!?'*_~»]".contains(last) {
+            break;
+        }
+        end -= last.len_utf8();
+    }
+    end
 }
 
 /// Where the first `count` signs `>` of a line end, with a space after each.

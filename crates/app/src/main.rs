@@ -65,6 +65,9 @@ Letterpin opens any text file, and Markdown the way it will look.
 
 fn main() {
     tick("main");
+    // Before there is another thread: that one would hear it in place of ours.
+    #[cfg(unix)]
+    let asked_to_end = win::when_asked_to_end();
     let (mut data, mut script, mut offscreen, mut words) = (None, None, false, Vec::new());
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -126,9 +129,23 @@ fn main() {
         theme::apply(cx);
         editor::keys::bind(cx);
         workspace::bind(cx);
-        let keys = std::fs::read_to_string(folder.join("keys.json")).unwrap_or_default();
-        commands::bind(commands::Keys::read(&keys), cx);
+        let (keys, keys_are_damaged) = commands::Keys::load(&folder);
+        commands::bind(keys, cx);
+        let keys_file = folder.join("keys.json");
         cx.set_global(Desk::new(folder));
+        // Whatever ends the program: signing out and shutting down ask nobody.
+        cx.on_app_quit(|cx| {
+            desk::write_down(cx);
+            async {}
+        })
+        .detach();
+        #[cfg(unix)]
+        cx.spawn(async move |cx| {
+            if asked_to_end.recv().await.is_ok() {
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         #[cfg(target_os = "macos")]
         {
             menu_bar::install(cx);
@@ -141,14 +158,24 @@ fn main() {
         tick("keys, session");
         cx.spawn(async move |cx| {
             // On Linux one that only waits has no window.
-            let waits = order.ready && !win::CAN_HIDE;
-            match (desk::begin(order, cx).await, script) {
-                (Some((window, workspace, hwnd)), Some(script)) => {
+            let (ready, waits) = (order.ready, order.ready && !win::CAN_HIDE);
+            if let Some((window, workspace, hwnd)) = desk::begin(order, cx).await {
+                // One that only waits would say it to nobody. The next start says it.
+                if keys_are_damaged && !ready {
+                    settings::lay_aside(&keys_file);
+                    let said = i18n::t(
+                        "There is a mistake in keys.json, so the usual keys work. Your file is kept as keys.damaged.json.",
+                        "В keys.json ошибка, поэтому работают обычные клавиши. Ваш файл сохранён как keys.damaged.json.",
+                    );
+                    let _ = window
+                        .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(said, window, cx)));
+                }
+                if let Some(script) = script {
                     cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                     cx.update(|cx| drive::run(script, window, workspace, hwnd, cx));
                 }
-                (None, _) if !waits => return cx.update(|cx| cx.quit()),
-                _ => {}
+            } else if !waits {
+                return cx.update(|cx| cx.quit());
             }
             while let Ok(text) = hear.recv().await {
                 desk::receive(Order::read(text.lines().map(String::from)), cx).await;

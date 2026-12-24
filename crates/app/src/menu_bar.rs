@@ -9,9 +9,7 @@ use gpui_kit::{Action, Menu, MenuItem, OsAction, SharedString, SystemMenuType, a
 use crate::{
     commands::{self, Entry, Keys, MENUS},
     i18n::t,
-    theme,
     ui::name_of,
-    workspace as w,
 };
 
 actions!(mac, [HideUs, HideOthers, ShowAll]);
@@ -23,13 +21,6 @@ pub struct OpenRecent {
     pub path: PathBuf,
 }
 
-#[derive(Clone, PartialEq, Debug, Action)]
-#[action(namespace = mac, no_json)]
-pub struct PutTheme {
-    pub name: SharedString,
-    pub dark: bool,
-}
-
 /// All that is seen in the bar. It is made anew only when some of this has changed.
 #[derive(Clone, PartialEq, Default)]
 pub struct Facts {
@@ -38,7 +29,6 @@ pub struct Facts {
     /// Switches that are on, by the names of their commands.
     pub on: Vec<&'static str>,
     pub recent: Vec<PathBuf>,
-    pub theme: &'static str,
 }
 
 /// Those that stand under the name of the program.
@@ -94,10 +84,6 @@ fn items(list: &'static [Entry], facts: &Facts) -> Vec<MenuItem> {
             Entry::Recent => {
                 all.extend(facts.recent.iter().map(|p| MenuItem::action(name_of(p), OpenRecent { path: p.clone() })));
             }
-            Entry::Themes { dark } => all.extend(theme::all().filter(|theme| theme.dark == *dark).map(|theme| {
-                let put = PutTheme { name: theme.name.into(), dark: theme.dark };
-                MenuItem::action(theme.title, put).checked(theme.name == facts.theme)
-            })),
         }
     }
     tidy(all)
@@ -144,9 +130,8 @@ mod here {
     use crate::{
         desk::{self, Desk, Order},
         i18n, platform,
-        settings::{self, Appearance, Settings},
-        theme::Look,
-        workspace::Request,
+        settings::{Appearance, Settings},
+        workspace::{self as w, Request},
     };
 
     /// Files that are opened from the Finder, and a click on the icon in the Dock. `quiet`: no window is to come.
@@ -165,10 +150,6 @@ mod here {
         cx.on_action(|open: &OpenRecent, cx| {
             order(Order { files: vec![Request::new(open.path.clone())], ..Order::default() }, cx)
         });
-        cx.on_action(|put: &PutTheme, cx| {
-            let PutTheme { name, dark } = put.clone();
-            settings::change(cx, move |s| w::put_theme(s, &name, dark));
-        });
         // What the window does itself reaches these only if there is none, or if the settings are in front.
         cx.on_action(|_: &w::Quit, cx| desk::quit(cx));
         cx.on_action(|_: &w::NewWindow, cx| order(Order { new_window: true, ..Order::default() }, cx));
@@ -179,16 +160,9 @@ mod here {
         }
         in_a_window!(New Open OpenFolder FindFile SearchRecent Import Preferences ShowKeys ShowCommands PickTheme);
         in_a_window!(ShowGuide ShowMarkdownHelp OpenSettingsFile About ReopenTab);
-        // The menu of the Dock and signing out end the program without asking us.
-        cx.on_app_quit(|cx| {
-            desk::write_down(cx);
-            async {}
-        })
-        .detach();
 
         cx.set_global(Bar(None));
         cx.observe_global::<Settings>(show).detach();
-        cx.observe_global::<Look>(show).detach();
         cx.observe_global::<Keys>(show).detach();
         cx.observe_global::<Desk>(show).detach();
         show(cx);
@@ -231,7 +205,6 @@ mod here {
                 keys: cx.try_global::<Keys>().cloned().unwrap_or_default(),
                 on: switches.into_iter().filter(|(_, on)| *on).map(|(id, _)| id).collect(),
                 recent: cx.global::<Desk>().recent.iter().take(12).cloned().collect(),
-                theme: theme::look(cx).name,
             }
         }
     }
@@ -314,6 +287,5 @@ mod tests {
             assert_eq!(shown.iter().filter(|s| *s == id).count(), 1, "{id}");
         }
         assert!(shown.contains(&"b.md".to_string()));
-        assert!(theme::all().all(|theme| shown.iter().any(|s| s == theme.title)));
     }
 }

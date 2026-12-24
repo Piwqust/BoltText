@@ -10,6 +10,8 @@
 //! - [`html`], [`from_html`]: a text as a page, and back
 
 pub mod buffer;
+#[cfg(test)]
+mod chance;
 pub mod emoji;
 pub mod encoding;
 pub mod file;

@@ -28,12 +28,34 @@ pub(super) fn part_of(line: usize, lines: &Range<usize>) -> Part {
     }
 }
 
+/// The first bytes of all lines.
+pub(super) fn starts_of(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(memchr::memchr_iter(b'\n', text.as_bytes()).map(|at| at + 1)).collect()
+}
+
+fn line_at<'a>(text: &'a str, starts: &[usize], n: usize) -> &'a str {
+    let end = starts.get(n + 1).map_or(text.len(), |next| next - 1);
+    &text[starts[n]..end]
+}
+
+/// The properties at the very beginning: what they are written in, they themselves, and the text after their last line.
+pub(crate) fn front(text: &str) -> Option<(MetaForm, &str, &str)> {
+    if !text.starts_with(['-', '+', ';', '{']) {
+        return None;
+    }
+    let starts = starts_of(text);
+    let line = |n: usize| line_at(text, &starts, n);
+    let found = meta(starts.len(), line)?;
+    let last = found.lines.end - 1;
+    let end = starts[last] + line(last).len();
+    // The brackets belong to an object, the other lines only stand around it.
+    let inside = if text.starts_with('{') { &text[..end] } else { &text[starts[1]..starts[last]] };
+    Some((found.form, inside, &text[end..]))
+}
+
 /// `starts` are the first bytes of all lines.
 pub(super) fn find<'a>(text: &'a str, starts: &[usize], syntax: Syntax) -> Own<'a> {
-    let line = |n: usize| {
-        let end = starts.get(n + 1).map_or(text.len(), |next| next - 1);
-        &text[starts[n]..end]
-    };
+    let line = |n: usize| line_at(text, starts, n);
     let meta = meta(starts.len(), line);
     let first = meta.as_ref().map_or(0, |m| m.lines.end);
     let maths = if syntax.math && memchr::memmem::find(text.as_bytes(), b"$$").is_some() {
@@ -59,18 +81,42 @@ pub(super) fn find<'a>(text: &'a str, starts: &[usize], syntax: Syntax) -> Own<'
         }
     }
     for lines in &maths {
-        let (quotes, most) = begin(line(lines.start));
+        let marks = begin(line(lines.start));
         for n in lines.clone().filter(|n| !line(*n).trim().is_empty()) {
-            let text = line(n);
-            let from = if n == lines.start { most } else { quoted(text, quotes).unwrap_or(0) };
-            let spaces = text[from..].bytes().take_while(|b| *b == b' ').count();
-            let from = if n == lines.start { from } else { from + spaces.min(most.saturating_sub(from)) };
-            cover(n, from, b'x');
+            cover(n, inside_of(line(n), n == lines.start, marks), b'x');
         }
     }
     // Whole lines from some letter on were filled with signs of one byte.
     let covered = String::from_utf8(covered).unwrap_or_else(|_| text.to_string());
     Own { meta, maths, covered: Cow::Owned(covered) }
+}
+
+/// Where a formula begins in one of its lines: behind the signs of the quote and the indent that its first line has.
+fn inside_of(text: &str, is_first: bool, (quotes, most): (usize, usize)) -> usize {
+    if is_first {
+        return most;
+    }
+    let from = quoted(text, quotes).unwrap_or(0);
+    let spaces = text[from..].bytes().take_while(|b| *b == b' ').count();
+    from + spaces.min(most.saturating_sub(from))
+}
+
+/// The formulas that take whole lines, for a text without properties: where each stands and what is written between its
+/// `$$`, without the signs of quotes and lists. And the text with all of them covered up.
+pub(crate) fn formulas(text: &str) -> (Vec<(Range<usize>, String)>, Cow<'_, str>) {
+    let starts = starts_of(text);
+    let line = |n: usize| line_at(text, &starts, n);
+    let own = find(text, &starts, Syntax::default());
+    let formula = |lines: &Range<usize>| {
+        let (last, marks) = (lines.end - 1, begin(line(lines.start)));
+        let of = |n: usize| &line(n)[inside_of(line(n), n == lines.start, marks)..];
+        let whole = lines.clone().map(of).collect::<Vec<_>>().join("\n");
+        let bare = whole.trim();
+        let bare = bare.strip_prefix("$$").unwrap_or(bare);
+        let bare = bare.strip_suffix("$$").unwrap_or(bare).trim();
+        (starts[lines.start] + marks.1..starts[last] + line(last).trim_end().len(), bare.to_string())
+    };
+    (own.maths.iter().map(formula).collect(), own.covered)
 }
 
 fn meta<'a>(count: usize, line: impl Fn(usize) -> &'a str) -> Option<Meta> {

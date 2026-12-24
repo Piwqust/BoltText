@@ -11,7 +11,11 @@ use letterpin_core::{
     markdown::{self, Alert, BlockKind, Doc, Inline, InlineKind, LineKind, ListKind, Row},
 };
 
-use super::{Editor, blocks::Edits};
+use super::{
+    Editor,
+    blocks::Edits,
+    pictures::{bracketed, parenthesed},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -604,18 +608,43 @@ impl Editor {
         range
     }
 
+    /// The lines of the table if several of its cells are selected and nothing outside of it.
+    fn table_of_cells(&self, doc: &Doc) -> Option<Range<usize>> {
+        let lines = self.lines();
+        let LineKind::Table { table, .. } = doc.line(lines.start).kind else { return None };
+        let whole = doc.tables.get(table as usize)?.lines.clone();
+        let selected = self.selection.range();
+        let in_one =
+            self.cells_of(doc, lines.start).iter().any(|c| c.start <= selected.start && selected.end <= c.end);
+        (!selected.is_empty() && !in_one && lines.end <= whole.end).then_some(whole)
+    }
+
+    /// What is written over several cells takes the words out of all of them and goes into the first: the bars between
+    /// them stay. False: no cells are selected.
+    pub(super) fn write_over_cells(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone().filter(|_| self.is_live()) else { return false };
+        if self.table_of_cells(&doc).is_none() {
+            return false;
+        }
+        let start = self.selection.range().start;
+        let cells = self.cells_of(&doc, self.lines().start);
+        let Some(cell) = cells.iter().find(|c| start <= c.end).or(cells.last()) else { return false };
+        let at = start.clamp(self.cell_start(cell), self.cell_end(cell).max(self.cell_start(cell)));
+        let mut edits = Edits::default();
+        self.pieces(&doc).into_iter().for_each(|(_, piece)| edits.cut(piece));
+        self.as_one(cx, |this, cx| {
+            this.edit_lines(edits.done(), cx);
+            this.selection = Selection::caret(at);
+            this.replace(at..at, text, Selection::caret(at + text.len()), Doing::Other, cx);
+        });
+        true
+    }
+
     /// Delete with several cells selected empties them; when they are empty already, their rows go.
     pub(super) fn empty_cells(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone().filter(|_| self.is_live()) else { return false };
         let lines = self.lines();
-        let LineKind::Table { table, .. } = doc.line(lines.start).kind else { return false };
-        let whole = doc.tables[table as usize].lines.clone();
-        let selected = self.selection.range();
-        let in_one =
-            self.cells_of(&doc, lines.start).iter().any(|c| c.start <= selected.start && selected.end <= c.end);
-        if in_one || lines.end > whole.end {
-            return false;
-        }
+        let Some(whole) = self.table_of_cells(&doc) else { return false };
         let pieces = self.pieces(&doc);
         if !pieces.is_empty() {
             let mut edits = Edits::default();
@@ -745,9 +774,10 @@ impl Editor {
         }
         let start = range.start;
         if text.starts_with("https://") || text.starts_with("http://") {
-            return self.replace(range, &format!("[]({text})"), Selection::caret(start + 1), Doing::Other, cx);
+            let link = format!("[]({})", parenthesed(&text));
+            return self.replace(range, &link, Selection::caret(start + 1), Doing::Other, cx);
         }
-        let link = format!("[{text}]()");
+        let link = format!("[{}]()", bracketed(&text));
         // The caret goes where something is missing: the name or the address.
         let caret = if text.is_empty() { start + 1 } else { start + link.len() - 1 };
         self.replace(range, &link, Selection::caret(caret), Doing::Other, cx);

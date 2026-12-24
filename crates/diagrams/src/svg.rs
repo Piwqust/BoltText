@@ -120,7 +120,15 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// More than will be shown is not drawn: a few thousand pauses of a few thousand people would fill the memory.
+    fn is_full(&self) -> bool {
+        self.body.len() > crate::HEAVIEST
+    }
+
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, round: f32, shape: Shape) {
+        if self.is_full() {
+            return;
+        }
         _ = write!(
             self.body,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"",
@@ -136,10 +144,16 @@ impl Canvas {
     }
 
     pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, shape: Shape) {
+        if self.is_full() {
+            return;
+        }
         self.path(&format!("M{} {}L{} {}", num(x1), num(y1), num(x2), num(y2)), shape);
     }
 
     pub fn path(&mut self, d: &str, shape: Shape) {
+        if self.is_full() {
+            return;
+        }
         _ = write!(self.body, "<path d=\"{d}\"");
         if shape.stroke.is_some() {
             self.body.push_str(" stroke-linejoin=\"round\"");
@@ -148,13 +162,16 @@ impl Canvas {
     }
 
     pub fn circle(&mut self, x: f32, y: f32, r: f32, shape: Shape) {
+        if self.is_full() {
+            return;
+        }
         _ = write!(self.body, "<circle cx=\"{}\" cy=\"{}\" r=\"{}\"", num(x), num(y), num(r));
         shape.write(&mut self.body);
     }
 
     /// One line, `y` is its baseline.
     pub fn text(&mut self, x: f32, y: f32, text: &str, set: Type) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || self.is_full() {
             return;
         }
         _ = write!(self.body, "<text x=\"{}\" y=\"{}\" font-size=\"{}\"", num(x), num(y), num(set.size));
@@ -170,6 +187,9 @@ impl Canvas {
     }
 
     pub fn turned(&mut self, x: f32, y: f32, angle: f32, text: &str, set: Type) {
+        if self.is_full() {
+            return;
+        }
         let (x, y) = (num(x), num(y));
         _ = write!(
             self.body,

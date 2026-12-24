@@ -104,6 +104,24 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
     a.max(b) / a.min(b)
 }
 
+/// How strong a mark of `colour` may lie on `paper`: the places found and the one of them that is looked at.
+fn marks(dark: bool, colour: Hsla, paper: Hsla, ink: Hsla, soft: Hsla) -> (Hsla, Hsla) {
+    let steps = |from: u32, to: u32| (from..=to).map(|step| step as f32 / 20.0);
+    if dark {
+        // The brighter the mark, the harder the light letters on it are to read.
+        let read = |share: &f32| {
+            let ground = mix(colour, paper, *share);
+            contrast(ink, ground) >= 4.5 && contrast(soft, ground) >= 3.0
+        };
+        let now = steps(4, 11).rev().find(read).unwrap_or(0.2);
+        return (colour.opacity(now * 0.5), colour.opacity(now));
+    }
+    // On light paper a marker pen is brighter than any ink may be, and yellow paper needs more of it.
+    let pen = hex(0xF9D25B);
+    let seen = steps(8, 20).find(|share| contrast(mix(pen, paper, *share), paper) >= 1.2).unwrap_or(1.0);
+    (pen.opacity(seen), hex(0xF7B733).opacity(0.95))
+}
+
 /// The colour itself, or as much stronger as it takes to be read on this ground.
 fn legible(colour: Hsla, ground: Hsla, least: f32) -> Hsla {
     let far = if contrast(hex(0xFFFFFF), ground) > contrast(hex(0), ground) { hex(0xFFFFFF) } else { hex(0) };
@@ -114,15 +132,18 @@ fn legible(colour: Hsla, ground: Hsla, least: f32) -> Hsla {
 impl Look {
     fn new(s: &Source, version: u64) -> Self {
         let (paper, chrome, panel) = (hex(s.paper), hex(s.chrome), hex(s.panel));
-        // Text stands on the paper and around it, code on its panel. The harder ground counts.
+        // Text stands on the paper and around it, some of it in menus and on panels, and code on its panel. The hardest
+        // ground counts.
         let harder = |a: Hsla, b: Hsla| if contrast(a, hex(s.ink)) < contrast(b, hex(s.ink)) { a } else { b };
-        let (around, code) = (harder(paper, chrome), harder(paper, panel));
-        let ink = legible(hex(s.ink), around, 7.5);
+        let (text, code) = (harder(paper, chrome), harder(paper, panel));
+        let around = harder(harder(text, panel), hex(s.raised));
+        let ink = legible(legible(hex(s.ink), text, 7.5), around, 6.5);
         let soft = legible(hex(s.soft), around, 4.6);
         let accent = legible(hex(s.accent), around, 4.5);
         let on_code = |colour: u32| legible(hex(colour), code, 4.5);
         let far = hex(if s.dark { 0xFFFFFF } else { 0x000000 });
-        let yellow = hex(s.yellow);
+        let named = |colour: u32| legible(hex(colour), around, 4.5);
+        let (found, found_now) = marks(s.dark, hex(s.yellow), paper, ink, soft);
         let mut this = Self {
             name: s.name,
             dark: s.dark,
@@ -133,7 +154,7 @@ impl Look {
             ink,
             strong: mix(far, ink, if s.dark { 0.45 } else { 0.35 }),
             soft,
-            faint: hex(s.faint),
+            faint: legible(hex(s.faint), around, 3.0),
             line: hex(s.line),
             hover: ink.opacity(if s.dark { 0.06 } else { 0.05 }),
             pressed: ink.opacity(if s.dark { 0.11 } else { 0.09 }),
@@ -141,19 +162,18 @@ impl Look {
             on_accent: legible(hex(s.on_accent), accent, 4.5),
             selection: accent.opacity(if s.dark { 0.28 } else { 0.18 }),
             here: ink.opacity(if s.dark { 0.035 } else { 0.03 }),
-            // On light paper a marker pen is brighter than any ink may be.
-            found: if s.dark { yellow.opacity(0.24) } else { hex(0xF9D25B).opacity(0.4) },
-            found_now: if s.dark { yellow.opacity(0.55) } else { hex(0xF9C22E).opacity(0.9) },
-            green: legible(hex(s.green), paper, 4.5),
-            red: legible(hex(s.red), paper, 4.5),
-            yellow,
-            blue: legible(hex(s.blue), paper, 4.5),
-            purple: legible(hex(s.purple), paper, 4.5),
+            found,
+            found_now,
+            green: named(s.green),
+            red: named(s.red),
+            yellow: named(s.yellow),
+            blue: named(s.blue),
+            purple: named(s.purple),
             tokens: [ink; 22],
             version,
         };
         let mut set = |token: Token, colour: Hsla| this.tokens[token as usize] = colour;
-        set(Token::Comment, legible(hex(s.comment), code, 3.0));
+        set(Token::Comment, on_code(s.comment));
         set(Token::Keyword, on_code(s.keyword));
         set(Token::Operator, mix(ink, soft, 0.35));
         set(Token::Punctuation, soft);
@@ -212,7 +232,7 @@ pub struct Entry {
 pub fn all() -> impl Iterator<Item = Entry> {
     SOURCES.iter().map(|s| Entry {
         name: s.name,
-        title: crate::i18n::t(s.name, s.russian),
+        title: title(s),
         dark: s.dark,
         paper: hex(s.paper),
         ink: hex(s.ink),
@@ -222,7 +242,17 @@ pub fn all() -> impl Iterator<Item = Entry> {
 
 /// All of them with every colour, and their names for the person.
 pub fn looks() -> Vec<(&'static str, Look)> {
-    SOURCES.iter().map(|s| (crate::i18n::t(s.name, s.russian), Look::new(s, 0))).collect()
+    SOURCES.iter().map(|s| (title(s), Look::new(s, 0))).collect()
+}
+
+/// What people call it. The settings do without the accent.
+fn title(source: &Source) -> &'static str {
+    let english = match source.name {
+        "Rose Dawn" => "Rosé Pine Dawn",
+        "Rose Pine" => "Rosé Pine",
+        name => name,
+    };
+    crate::i18n::t(english, source.russian)
 }
 
 /// Once, before the first window.
@@ -254,6 +284,7 @@ pub fn apply(cx: &mut App) {
     let zoom = settings.interface_zoom;
     // Windows has a switch of its own for this, which counts too.
     let motion = if settings.animations { ReduceMotionPreference::System } else { ReduceMotionPreference::Reduce };
+    letterpin_diagrams::speak_russian(crate::i18n::is_russian());
     let l = Look::new(source, look(cx).version + 1);
     cx.set_global(l.clone());
     set_reduce_motion_preference(motion, cx);
@@ -314,12 +345,38 @@ mod tests {
     fn every_theme_can_be_read() {
         for source in SOURCES {
             let l = Look::new(source, 0);
+            // What a mark that lets the paper through comes to.
+            let over = |mark: Hsla| mix(Hsla { a: 1.0, ..mark }, l.paper, mark.a);
+            for (what, colour, least) in [
+                ("text", l.ink, 6.4),
+                ("soft text", l.soft, 4.5),
+                ("faint text", l.faint, 2.9),
+                ("accent", l.accent, 4.4),
+                ("green", l.green, 4.4),
+                ("red", l.red, 4.4),
+                ("yellow", l.yellow, 4.4),
+                ("blue", l.blue, 4.4),
+                ("purple", l.purple, 4.4),
+            ] {
+                for (place, ground) in
+                    [("paper", l.paper), ("chrome", l.chrome), ("menu", l.raised), ("panel", l.panel)]
+                {
+                    let got = contrast(colour, ground);
+                    assert!(got >= least, "{}: {what} on {place} {got:.2}", l.name);
+                }
+            }
             for (what, colour, ground, least) in [
-                ("text", l.ink, l.paper, 7.0),
-                ("soft text", l.soft, l.paper, 4.5),
-                ("soft text around", l.soft, l.chrome, 4.5),
-                ("accent", l.accent, l.paper, 4.4),
+                ("text on paper", l.ink, l.paper, 7.0),
                 ("text on accent", l.on_accent, l.accent, 4.4),
+                ("text on a pressed button", l.on_accent, mix(l.ink, l.accent, 0.2), 4.4),
+                ("text in the selection", l.ink, over(l.selection), 4.4),
+                ("soft text in the selection", l.soft, over(l.selection), 2.9),
+                ("text that is found", l.ink, over(l.found), 4.4),
+                ("text that is found now", l.ink, over(l.found_now), 4.4),
+                ("soft text that is found now", l.soft, over(l.found_now), 2.6),
+                ("the selection", over(l.selection), l.paper, 1.2),
+                ("a found place", over(l.found), l.paper, 1.15),
+                ("the found place looked at", over(l.found_now), over(l.found), 1.2),
             ] {
                 let got = contrast(colour, ground);
                 assert!(got >= least, "{}: {what} {got:.2}", l.name);
@@ -336,7 +393,7 @@ mod tests {
                 let got = contrast(l.token(token), l.panel);
                 assert!(got >= 4.4, "{}: {token:?} {got:.2}", l.name);
             }
-            assert!(contrast(l.token(Token::Comment), l.panel) >= 2.9, "{}: comment", l.name);
+            assert!(contrast(l.token(Token::Comment), l.panel) >= 4.4, "{}: comment", l.name);
         }
     }
 }

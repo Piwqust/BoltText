@@ -4,6 +4,10 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write as _},
     path::{Path, PathBuf},
+    sync::{
+        Condvar, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -27,6 +31,29 @@ impl Stamp {
     }
 }
 
+/// Whether a file lies on another computer, and not on the one where the text lies that speaks of it. Such a file is not
+/// even asked for: whoever sent the text would learn who opens it, and Windows would show that computer the password of
+/// the person in cipher.
+pub fn is_far(path: &Path, text: Option<&Path>) -> bool {
+    let there = computer_of(path);
+    there.is_some() && there != text.and_then(computer_of)
+}
+
+/// The other computer a path leads to, as `\\computer\folder` does, or a device. Nothing for a path on this one.
+fn computer_of(path: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let rest = match text.strip_prefix(r"\\?\") {
+        // Only a long way to write a path with a letter of a disk.
+        Some(long) if long.as_bytes().get(1) == Some(&b':') => return None,
+        Some(long) => long.strip_prefix(r"unc\").unwrap_or("?"),
+        None => text.strip_prefix(r"\\")?,
+    };
+    Some(rest.split('\\').next().unwrap_or_default().to_string())
+}
+
 pub enum Opened {
     Text(OpenedText),
     /// No text, or too much of it: to be looked at byte by byte.
@@ -41,7 +68,7 @@ pub struct OpenedText {
     pub ending: LineEnding,
     pub stamp: Stamp,
     pub readonly: bool,
-    /// Some bytes meant nothing in this encoding. Saving would lose them.
+    /// Saving writes some letters with other bytes than they have now: the encoding has two ways to write them.
     pub damaged: bool,
 }
 
@@ -67,12 +94,13 @@ pub fn open(path: &Path, charset: Option<Charset>, home: Option<&str>) -> io::Re
     let mut bytes = Vec::new();
     // The beginning alone tells a film from a text, whatever its size.
     (&mut file).take(64 * 1024).read_to_end(&mut bytes)?;
-    if charset.is_none() && (!Charset::is_text(&bytes) || meta.len() > MOST_TEXT) {
+    if meta.len() > MOST_TEXT || charset.is_none() && !Charset::is_text(&bytes) {
         return Ok(Opened::Bytes { stamp });
     }
-    bytes.reserve_exact((meta.len() as usize).saturating_sub(bytes.len()));
+    // Too little memory is an answer, not the end of the program and of what is open in it.
+    bytes.try_reserve_exact((meta.len() as usize).saturating_sub(bytes.len()))?;
     file.read_to_end(&mut bytes)?;
-    let Some(charset) = charset.map(|c| c.as_in(&bytes)).or_else(|| Charset::detect(&bytes, home)) else {
+    let Some(mut charset) = charset.map(|c| c.as_in(&bytes)).or_else(|| Charset::detect(&bytes, home)) else {
         return Ok(Opened::Bytes { stamp });
     };
     let (text, damaged) = charset.decode(bytes);
@@ -124,67 +152,194 @@ impl std::fmt::Display for SaveError {
 
 /// Writes the text. The old file stays whole until the new one is safely on the disk.
 pub fn save(path: &Path, rope: &Rope, charset: Charset, ending: LineEnding) -> Result<Stamp, SaveError> {
+    let path = &real(path);
+    // From the very beginning: of two savings the later one is to stay.
+    let _turn = Turn::wait_for(path);
+    let charset = charset.keeping(rope, || fs::read(path).ok());
     let mut bytes = Vec::with_capacity(rope.len() + rope.len() / 16 + 4);
     let mut writer = Writer::new(charset, &mut bytes);
+    let mut after_cr = false;
     for chunk in rope.chunks() {
-        ending.put(chunk, |piece| writer.push(piece, &mut bytes));
+        ending.put(chunk, &mut after_cr, |piece| writer.push(piece, &mut bytes));
     }
     if let Some(letter) = writer.finish(&mut bytes) {
         return Err(SaveError::Letter(letter));
     }
-    // What a link leads to is written, not the link.
-    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    write_whole(path, &bytes)?;
+    put(path, &bytes)?;
     Ok(Stamp::of(path)?)
 }
 
-/// Puts `bytes` into a new file next to `path` and swaps the two.
+/// Writes a whole file anew. The old one stays whole until the new one is safely on the disk.
 pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let beside = beside(path);
-    let written = File::create_new(&beside).and_then(|mut file| {
-        file.write_all(bytes)?;
-        file.sync_all()
-    });
+    let path = &real(path);
+    let _turn = Turn::wait_for(path);
+    put(path, bytes)
+}
+
+/// What a link leads to is written, not the link.
+fn real(path: &Path) -> PathBuf {
+    let whole = fs::canonicalize(path).ok();
+    // The file it leads to may not be there yet.
+    let led = || Some(path.parent()?.join(fs::read_link(path).ok()?));
+    whole.or_else(led).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Two savings of one file go one after another.
+struct Turn(PathBuf);
+
+static BUSY: (Mutex<Vec<PathBuf>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+impl Turn {
+    fn wait_for(path: &Path) -> Self {
+        let mut busy = BUSY.0.lock().unwrap_or_else(PoisonError::into_inner);
+        while busy.iter().any(|other| other == path) {
+            busy = BUSY.1.wait(busy).unwrap_or_else(PoisonError::into_inner);
+        }
+        busy.push(path.into());
+        Self(path.into())
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        BUSY.0.lock().unwrap_or_else(PoisonError::into_inner).retain(|path| *path != self.0);
+        BUSY.1.notify_all();
+    }
+}
+
+/// Puts `bytes` into a new file next to `path` and swaps the two.
+fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (beside, mut file) = match new_beside(path) {
+        Ok(made) => made,
+        // A folder where nothing new may appear, though the file itself may be written.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && path.exists() => {
+            return File::options().write(true).open(path).and_then(|file| write_over(&file, bytes));
+        }
+        Err(error) => return Err(error),
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(error) = written {
         let _ = fs::remove_file(&beside);
-        // A folder where nothing new may appear, though the file itself may be written.
-        return if path.exists() && error.kind() == io::ErrorKind::PermissionDenied {
-            fs::write(path, bytes)
-        } else {
-            Err(error)
-        };
+        return Err(error);
     }
-    let swapped = if path.exists() { swap(&beside, path) } else { fs::rename(&beside, path) };
-    if swapped.is_err() {
+    let swapped = if !path.exists() {
+        fs::rename(&beside, path)
+    } else if has_other_names(path) {
+        // A new file would have one name only, and under the others the old text would stay.
+        Err(io::ErrorKind::Other.into())
+    } else {
+        swap(&beside, path)
+    };
+    let Err(error) = swapped else { return Ok(()) };
+    if !path.exists() {
+        // The swap stopped halfway, or there is no way to the folder any more. The text is not thrown away.
+        return fs::rename(&beside, path).map_err(|error| kept_beside(&beside, error));
+    }
+    // Another program holds the file and lets nobody take it away, but maybe write into it.
+    let done = match File::options().write(true).open(path) {
+        Ok(file) => write_over(&file, bytes).map_err(|error| kept_beside(&beside, error)),
+        Err(denied) => {
+            let _ = fs::remove_file(&beside);
+            return Err(if error.kind() == io::ErrorKind::Other { denied } else { error });
+        }
+    };
+    if done.is_ok() {
         let _ = fs::remove_file(&beside);
     }
-    swapped
+    done
 }
 
-fn beside(path: &Path) -> PathBuf {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.{}.letterpin", std::process::id()))
+/// Says where the whole text lies after the file itself could not be written to its end.
+fn kept_beside(beside: &Path, error: io::Error) -> io::Error {
+    io::Error::other(format!("{error} → {}", beside.display()))
 }
 
-/// Windows' own swap keeps the owner, the permissions and the date of creation of the old file.
+/// Writes into the file itself. It has the room for all of it before the first letter of the old text goes.
+fn write_over(mut file: &File, bytes: &[u8]) -> io::Result<()> {
+    let old = file.metadata()?.len();
+    let new = bytes.len() as u64;
+    if new > old
+        && let Err(error) = file.set_len(new)
+    {
+        let _ = file.set_len(old);
+        return Err(error);
+    }
+    file.write_all(bytes)?;
+    file.set_len(new)?;
+    file.sync_all()
+}
+
+/// A new file in the same folder under a name nobody has: there may be one left from a day the power went.
+fn new_beside(path: &Path) -> io::Result<(PathBuf, File)> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    // A long name has no room for more.
+    let name: String = path.file_name().unwrap_or_default().to_string_lossy().chars().take(40).collect();
+    loop {
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let beside = path.with_file_name(format!(".{name}.{}-{number}.letterpin", std::process::id()));
+        match File::create_new(&beside) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|file| (beside, file)),
+        }
+    }
+}
+
+/// Whether the file lies under several names, in this folder or in others.
+#[cfg(windows)]
+fn has_other_names(path: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let Ok(file) = File::open(path) else { return false };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) != 0 && info.nNumberOfLinks > 1 }
+}
+
+#[cfg(unix)]
+fn has_other_names(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| std::os::unix::fs::MetadataExt::nlink(&meta) > 1)
+}
+
+/// Windows' own swap keeps the owner, the permissions and the date of creation of the old file. When it cannot, the
+/// error is that of a file somebody else holds: a plain rename would lose all these.
 #[cfg(windows)]
 fn swap(new: &Path, old: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW};
+    use windows_sys::Win32::{
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, ERROR_UNABLE_TO_REMOVE_REPLACED,
+        },
+        Storage::FileSystem::{REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW},
+    };
     let wide = |path: &Path| path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
     let (old_name, new_name) = (wide(old), wide(new));
-    let done = unsafe {
-        ReplaceFileW(
-            old_name.as_ptr(),
-            new_name.as_ptr(),
-            std::ptr::null(),
-            REPLACEFILE_IGNORE_MERGE_ERRORS,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    // Network folders and some disks cannot do it: a plain rename does.
-    if done != 0 { Ok(()) } else { fs::rename(new, old) }
+    let mut waits = [10, 50, 150].into_iter();
+    loop {
+        let done = unsafe {
+            ReplaceFileW(
+                old_name.as_ptr(),
+                new_name.as_ptr(),
+                std::ptr::null(),
+                REPLACEFILE_IGNORE_MERGE_ERRORS,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if done != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error().unwrap_or(0) as u32 {
+            // The search or the virus scanner of Windows look into a new file for a moment.
+            ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_UNABLE_TO_REMOVE_REPLACED => match waits.next() {
+                Some(wait) => std::thread::sleep(std::time::Duration::from_millis(wait)),
+                None => return Err(error),
+            },
+            ERROR_ACCESS_DENIED => return Err(error),
+            // Network folders and some disks cannot do it: a plain rename does.
+            _ => return fs::rename(new, old),
+        }
+    }
 }
 
 /// A new file in the place of the old one: who owns it, who may read it and what else is noted about it goes along. Where
@@ -274,6 +429,7 @@ impl Bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buffer::{Buffer, Doing, Selection};
 
     fn text(path: &Path) -> OpenedText {
         match open(path, None, Some("ru")).unwrap() {
@@ -302,6 +458,215 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "nothing is left beside the file");
+    }
+
+    /// How many files are in the folder.
+    fn count(dir: &tempfile::TempDir) -> usize {
+        fs::read_dir(dir.path()).unwrap().count()
+    }
+
+    #[test]
+    fn only_what_was_edited_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.log");
+        let zero = [&b"a log\0 "[..], &b"with words ".repeat(60)].concat();
+        let samples: [&[u8]; 6] = [
+            // Broken bytes in the middle and a letter cut at the end.
+            b"\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xD0\xBC\xD0\xB8\xD1\x80 one \xFF two\r\n\xD0\xB4\xD0\xB0\xD0",
+            b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0! \x98\r\n\xDD\xF2\xEE \xF1\xF2\xE0\xF0\xFB\xE9 \xF4\xE0\xE9\xEB.\r\n",
+            b"mixed\r\nends\nhere\rand there\r\n",
+            b"\xFF\xFEh\0i\0\x00\xD8 \0t\0h\0e\0r\0e\0\r\0\n\0",
+            // A zero in a long text does not make a program of it.
+            &zero,
+            b"\xEF\xBB\xBFwith a mark\n",
+        ];
+        for bytes in samples {
+            fs::write(&path, bytes).unwrap();
+            let opened = text(&path);
+            assert!(!opened.damaged);
+            let places = opened.rope.to_string().char_indices().map(|(at, _)| at).collect::<Vec<_>>();
+            for at in places {
+                fs::write(&path, bytes).unwrap();
+                let mut buffer = Buffer::new(opened.rope.clone());
+                let caret = Selection::caret(at);
+                buffer.edit(at..at, "x", caret, Selection::caret(at + 1), Doing::Typing);
+                save(&path, buffer.rope(), opened.charset, opened.ending).unwrap();
+                let new = fs::read(&path).unwrap();
+                let same = |(a, b): &(&u8, &u8)| a == b;
+                let before = bytes.iter().zip(&new).take_while(same).count();
+                let after = bytes.iter().rev().zip(new.iter().rev()).take_while(same).count();
+                let added = new.len() - bytes.len();
+                assert!((1..=2).contains(&added) && before + after >= bytes.len(), "at {at}: {new:02X?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_draft_keeps_the_bytes_of_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, draft) = (dir.path().join("a.txt"), dir.path().join("1.txt"));
+        let bytes = ["Привет, большой мир ".as_bytes(), b"\xFF!"].concat();
+        fs::write(&path, &bytes).unwrap();
+        let opened = text(&path);
+        // A draft is read as plain UTF-8, so it must be that whatever is in the file.
+        save(&draft, &opened.rope, Charset::UTF8, LineEnding::Lf).unwrap();
+        let read = fs::read_to_string(&draft).unwrap();
+        assert_eq!(read, opened.rope.to_string());
+        // Only the name of the encoding is remembered with it.
+        save(&path, &Rope::from_str(&read), Charset::UTF8, LineEnding::Lf).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_file_with_several_line_ends_gets_the_kind_that_is_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "a\r\nb\nc\rd").unwrap();
+        let opened = text(&path);
+        save(&path, &opened.rope, opened.charset, LineEnding::CrLf).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a\r\nb\r\nc\r\nd");
+    }
+
+    #[test]
+    fn a_file_with_two_names_keeps_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (dir.path().join("one.txt"), dir.path().join("two.txt"));
+        fs::write(&one, "a long old text").unwrap();
+        fs::hard_link(&one, &two).unwrap();
+        for new in ["short", "a text longer than the first one was"] {
+            write_whole(&one, new.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&two).unwrap(), new);
+        }
+        assert_eq!(count(&dir), 2, "nothing is left beside the file");
+    }
+
+    #[test]
+    fn a_link_stays_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, link) = (dir.path().join("file.txt"), dir.path().join("link.txt"));
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file("file.txt", &link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink("file.txt", &link);
+        if made.is_err() {
+            // Windows lets only developers make them.
+            return;
+        }
+        for text in ["the file was not there yet", "now it is"] {
+            write_whole(&link, text.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        }
+    }
+
+    #[test]
+    fn a_very_long_name_is_no_hindrance() {
+        let dir = tempfile::tempdir().unwrap();
+        // The most a name may have: 255 letters on Windows, 255 bytes elsewhere.
+        let name = "я".repeat(if cfg!(windows) { 250 } else { 125 }) + ".txt";
+        let path = dir.path().join(name);
+        for text in ["new", "changed"] {
+            write_whole(&path, text.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        assert_eq!(count(&dir), 1);
+    }
+
+    #[test]
+    fn savings_at_the_same_time_do_not_trip_over_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let texts: Vec<String> = (0..12).map(|n| format!("{n} ").repeat(20_000)).collect();
+        std::thread::scope(|all| {
+            for text in &texts {
+                all.spawn(|| save(&path, &Rope::from_str(text), Charset::UTF8, LineEnding::Lf).unwrap());
+            }
+        });
+        assert!(texts.contains(&fs::read_to_string(&path).unwrap()));
+        assert_eq!(count(&dir), 1);
+    }
+
+    #[test]
+    fn what_may_not_be_written_stays_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "old").unwrap();
+        let rights = fs::metadata(&path).unwrap().permissions();
+        let mut only_read = rights.clone();
+        only_read.set_readonly(true);
+        fs::set_permissions(&path, only_read).unwrap();
+        let saved = write_whole(&path, b"new");
+        fs::set_permissions(&path, rights).unwrap();
+        // Elsewhere the folder decides who may replace a file.
+        if cfg!(windows) {
+            assert_eq!(saved.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        }
+        assert_eq!(count(&dir), 1);
+        assert!(write_whole(&dir.path().join("no such folder/a.txt"), b"new").is_err());
+    }
+
+    /// Others who hold a file let us read it, write it or take it away, or not.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const READ: u32 = 1;
+        const WRITE: u32 = 2;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "a rather long old text").unwrap();
+        // Most programs open files like this: they may be written, but not replaced.
+        let held = File::options().read(true).share_mode(READ | WRITE).open(&path).unwrap();
+        write_whole(&path, b"new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        drop(held);
+        let held = File::options().read(true).share_mode(READ).open(&path).unwrap();
+        assert!(write_whole(&path, b"newer").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        drop(held);
+        write_whole(&path, b"newer").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "newer");
+        assert_eq!(count(&dir), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_belongs_to_the_old_file_stays() {
+        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+        const HIDDEN: u32 = 2;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        File::options().write(true).create_new(true).attributes(HIDDEN).open(&path).unwrap();
+        let note = dir.path().join("a.txt:note");
+        let mut stream = File::options().write(true).create(true).truncate(false).open(&note).unwrap();
+        stream.write_all(b"a stream of its own").unwrap();
+        drop(stream);
+        let made = fs::metadata(&path).unwrap().creation_time();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        write_whole(&path, b"new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&note).unwrap(), "a stream of its own");
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!((meta.creation_time(), meta.file_attributes() & HIDDEN), (made, HIDDEN));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn other_computers_are_told_by_the_path() {
+        let of = |path: &str| computer_of(Path::new(path));
+        assert_eq!(of(r"\\Nas\docs\a.png").as_deref(), Some("nas"));
+        assert_eq!(of("//nas/docs/a.png").as_deref(), Some("nas"));
+        assert_eq!(of(r"/\nas/docs").as_deref(), Some("nas"));
+        assert_eq!(of(r"\\?\UNC\nas\docs").as_deref(), Some("nas"));
+        assert_eq!(of(r"\\?\GLOBALROOT\Device\Mup\nas\docs").as_deref(), Some("?"));
+        assert_eq!(of(r"\\.\pipe\a").as_deref(), Some("."));
+        assert_eq!((of(r"C:\a.png"), of(r"\\?\C:\a.png"), of("a.png"), of("/a.png")), (None, None, None, None));
+        // From a text on the same computer it is no news to it.
+        let far = |path: &str, text: &str| is_far(Path::new(path), Some(Path::new(text)));
+        assert!(!far(r"\\nas\a.png", r"\\NAS\docs\a.md") && !far(r"C:\a.png", r"\\nas\docs\a.md"));
+        assert!(far(r"\\nas\a.png", r"\\other\a.md") && far(r"\\nas\a.png", r"C:\a.md"));
+        assert!(is_far(Path::new(r"\\nas\a.png"), None));
     }
 
     #[test]

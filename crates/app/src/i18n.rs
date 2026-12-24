@@ -19,6 +19,11 @@ pub fn t(english: &'static str, russian: &'static str) -> &'static str {
     crate::platform::words::here(if is_russian() { russian } else { english })
 }
 
+/// A name inside a sentence: “name” or «name».
+pub fn quoted(name: &str) -> String {
+    if is_russian() { format!("«{name}»") } else { format!("“{name}”") }
+}
+
 /// `count` with the right form of the word: 1 слово, 2 слова, 5 слов.
 pub fn count(count: usize, english: [&str; 2], russian: [&str; 3]) -> String {
     let word = if !is_russian() {

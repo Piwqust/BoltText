@@ -75,7 +75,8 @@ impl Moment {
 
 /// Milliseconds since 1970 at midnight of a day. Months beyond twelve run into the next year.
 pub fn midnight(year: i64, month: i64, day: i64) -> f64 {
-    let year = (year + (month - 1).div_euclid(12)).clamp(-200_000, 200_000);
+    // A little further than `Moment` goes: whoever counts on from there has to get past the end.
+    let year = year.saturating_add((month - 1).div_euclid(12)).clamp(-300_000, 300_000);
     let month = (month - 1).rem_euclid(12) + 1;
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
@@ -111,7 +112,7 @@ pub fn read(text: &str) -> Option<f64> {
                 let (hours, minutes) =
                     if digits.len() == 4 { (value / 100, value % 100) } else { (value, minutes.parse().unwrap_or(0)) };
                 let way = if sign == Some(b'-') { -1.0 } else { 1.0 };
-                zone = way * (hours * 60 + minutes) as f64 * 60_000.0;
+                zone = way * (hours as f64 * 60.0 + minutes as f64) * 60_000.0;
                 break;
             } else if timed {
                 clock.push(value);
@@ -391,5 +392,9 @@ mod tests {
         assert_eq!(of("2024-01-01", "2024-06-30"), ["2024", "фев", "мар", "апр", "май", "июн"]);
         assert_eq!(of("2000-01-01", "2020-01-01"), ["2000", "2005", "2010", "2015", "2020"]);
         assert!(ticks(-1e300, 1e300, 6, false).len() <= 200);
+        // The last years there are, where a mark may not stand still.
+        assert!(ticks(7e15, 8.6e15, 6, false).len() <= 200);
+        assert!(ticks(-8.6e15, -7e15, 6, false).len() <= 200);
+        assert!(read("10:30+9223372036854775807").is_some_and(f64::is_finite));
     }
 }

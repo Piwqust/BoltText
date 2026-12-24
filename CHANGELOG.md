@@ -8,10 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 ### Changed
 
 - The program is called **Letterpin**. It was Folio before, a name a dozen Markdown editors have already.
+- A new installation begins with the themes Paper and Ink. All 23 were gone through so that every text can be read on every
+  ground.
 
 ### Added
 
 - `letterpin --version` and `letterpin --help`.
+- A diagram can be saved as SVG or PNG from the viewer, an image copied or saved as a copy.
+- Bytes can be selected and copied in files that are not text.
+
+### Fixed
+
+- A file with bytes that are no letters kept a replacement sign for each of them once it was saved. Now they are written back as
+  they were.
+- If Windows broke off while it put the new file in the place of the old one, the only whole copy could be deleted.
+- Files that another program holds open, files with several names, and very long names can be saved.
+- Export left out the text between two `---` lines.
+- Finding in a folder could end the program at certain spaces, or take all memory at a line with millions of places.
+- Replacing with `$1_new` deleted text.
+- Copied and exported HTML carries no scripts of the document along, and diagrams load nothing by address.
+- Texts and diagrams made to hang the program no longer do.
 
 ## [0.3.0] - 2026-12-24
 

@@ -9,7 +9,8 @@ use gpui_kit::{
     Font, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString, StrikethroughStyle, TextRun,
     UnderlineStyle, WindowTextSystem, assets::IconName, px,
 };
-use letterpin_core::{markdown::Align, syntax::Span};
+use letterpin_core::{encoding::is_no_letter, markdown::Align, syntax::Span};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::math::{Formula, Maths};
 use crate::theme::{self, Look};
@@ -224,10 +225,11 @@ impl Flow {
         self.objects.iter().all(|o| matches!(o.kind, Thing::Break)) && self.text.trim().is_empty()
     }
 
-    /// Shows a piece of the line that begins at `src` as it is. What cannot be seen gets a sign.
+    /// Shows a piece of the line that begins at `src` as it is. What cannot be seen gets a sign, and so does every byte of
+    /// the file that is no letter.
     pub fn show(&mut self, src: usize, text: &str, style: Style) {
         let mut from = 0;
-        for (at, letter) in text.char_indices().filter(|(_, c)| c.is_control() || is_unseen(*c)) {
+        for (at, letter) in text.char_indices().filter(|(_, c)| c.is_control() || is_unseen(*c) || is_no_letter(*c)) {
             if from < at {
                 self.add(src + from, at - from, &text[from..at], true, Some(Part::Text(style)));
             }
@@ -235,9 +237,10 @@ impl Flow {
             let sign: Option<char> = match letter {
                 '\u{0}'..='\u{1F}' => char::from_u32(0x2400 + letter as u32),
                 '\u{7F}' => Some('\u{2421}'),
+                _ if is_no_letter(letter) => Some(char::REPLACEMENT_CHARACTER),
                 _ => Some('·'),
             };
-            let faint = Style { colour: style.colour.opacity(0.4), ..style };
+            let faint = Style { colour: style.colour.opacity(if is_no_letter(letter) { 1.0 } else { 0.4 }), ..style };
             self.add(
                 src + at,
                 letter.len_utf8(),
@@ -312,6 +315,8 @@ impl Row {
 pub struct Block {
     /// The bytes of the line it answers for.
     pub src: Range<usize>,
+    /// The first and the last place where one writes in it. In a cell there are spaces and bars around them.
+    pub ends: Range<usize>,
     pub x: f32,
     pub y: f32,
     /// From where to where a click means it, counted from `x`; its text may be narrower.
@@ -465,6 +470,8 @@ pub struct Env<'a> {
     pub ty: &'a Type,
     /// The column the text stands in.
     pub width: f32,
+    /// How much room there is before it: the signs of headings hang there.
+    pub margin: f32,
 }
 
 impl Env<'_> {
@@ -646,7 +653,7 @@ impl Env<'_> {
             start = end;
         }
         drop(cursors);
-        let mut block = Block { src, x, y, across: (0.0, 0.0), rows: out, text, map, xs };
+        let mut block = Block { ends: src.clone(), src, x, y, across: (0.0, 0.0), rows: out, text, map, xs };
         block.across.1 = rows.width.unwrap_or_else(|| block.width());
         block
     }
@@ -743,7 +750,7 @@ impl Block {
     /// The byte of the line that stands at this place on the screen.
     fn source(&self, shown: usize) -> usize {
         if shown >= self.text.len() {
-            return self.src.end;
+            return self.ends.end;
         }
         let at = self.map.partition_point(|seg| seg.at + seg.shown <= shown);
         match self.map.get(at) {
@@ -751,7 +758,7 @@ impl Block {
             // The nearer end of what stands for something else.
             Some(seg) if shown > seg.at && (shown - seg.at) * 2 > seg.shown => seg.src + seg.len,
             Some(seg) => seg.src,
-            None => self.src.end,
+            None => self.ends.end,
         }
     }
 
@@ -770,8 +777,9 @@ impl Block {
         Spot { x: self.x_in(row, shown), y: self.y + row.y + row.top, height: row.line }
     }
 
-    /// The byte of the line nearest to `x` in a row.
-    fn nearest(&self, row: usize, x: f32) -> usize {
+    /// The byte of the line nearest to `x` in a row, and whether it is the end of a row that is broken there: then it is the
+    /// beginning of the next one too.
+    fn nearest(&self, row: usize, x: f32) -> (usize, bool) {
         let last = row + 1 == self.rows.len();
         let row = &self.rows[row];
         let wanted = x - self.x - row.x + self.xs[row.range.start];
@@ -783,9 +791,9 @@ impl Block {
         let wanted = wanted.min(self.xs[end] + 1.0);
         let mut best = (row.range.start, f32::MAX);
         let mut before = f32::NAN;
-        let places =
-            self.text[row.range.start..end].char_indices().map(|(at, _)| row.range.start + at).chain(Some(end));
-        for at in places.filter(|at| self.text.is_char_boundary(*at)) {
+        // A sign may be made of several letters, and nobody can stand between them.
+        let signs = self.text[row.range.start..end].grapheme_indices(true);
+        for at in signs.map(|(at, _)| row.range.start + at).chain(Some(end)) {
             let place = self.xs[at];
             let far = (place - wanted).abs();
             if place != before && far < best.1 {
@@ -793,10 +801,10 @@ impl Block {
             }
             before = place;
         }
-        self.source(best.0)
+        (self.source(best.0), !last && best.0 == row.range.end)
     }
 
-    pub fn locate(&self, x: f32, y: f32) -> usize {
+    pub fn locate(&self, x: f32, y: f32) -> (usize, bool) {
         let row = self.rows.iter().position(|row| y - self.y < row.y + row.height).unwrap_or(self.rows.len() - 1);
         self.nearest(row, x)
     }
@@ -828,10 +836,23 @@ impl LineLayout {
         }
     }
 
+    /// The place of a byte that a row ends at, in that row: usually it is shown at the beginning of the next one.
+    pub fn spot_behind(&self, src: usize) -> Option<Spot> {
+        let block = self.block_at(src)?;
+        let shown = block.shown(src);
+        let row = block.rows[..block.rows.len() - 1].iter().find(|row| row.range.end == shown)?;
+        Some(Spot { x: block.x_in(row, shown), y: block.y + row.y + row.top, height: row.line })
+    }
+
     /// The byte of the line nearest to a point in it.
     pub fn locate(&self, x: f32, y: f32) -> usize {
+        self.place(x, y).0
+    }
+
+    /// The same, and whether it is the end of a row that is broken there.
+    fn place(&self, x: f32, y: f32) -> (usize, bool) {
         if let Some(drawing) = self.drawn.as_ref().filter(|_| self.blocks.is_empty()) {
-            return drawing.enter;
+            return (drawing.enter, false);
         }
         let far = |b: &Block| {
             let across = (b.x + b.across.0 - x).max(x - b.x - b.across.1).max(0.0);
@@ -839,7 +860,7 @@ impl LineLayout {
             across + down * 4.0
         };
         let block = self.blocks.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
-        block.map_or(0, |b| b.locate(x, y))
+        block.map_or((0, false), |b| b.locate(x, y))
     }
 
     pub fn strips(&self, src: Range<usize>) -> Vec<Rect> {
@@ -853,33 +874,35 @@ impl LineLayout {
         out
     }
 
-    /// The place one row up or down inside this line, if there is such a row.
-    pub fn beside(&self, src: usize, x: f32, down: bool) -> Option<usize> {
+    /// The place one row up or down inside this line, if there is such a row, and whether that row is broken there. `behind`:
+    /// `src` is meant as the end of its row.
+    pub fn beside(&self, src: usize, x: f32, down: bool, behind: bool) -> Option<(usize, bool)> {
         let block = self.block_at(src)?;
-        let row = block.row_of(block.shown(src));
+        let row = block.row_of(block.shown(src)).saturating_sub(behind as usize);
         let next = if down { row + 1 } else { row.checked_sub(1)? };
         (next < block.rows.len()).then(|| block.nearest(next, x))
     }
 
-    /// The place in the first or the last row.
-    pub fn edge(&self, x: f32, last: bool) -> usize {
+    /// The place in the first or the last row, and whether that row is broken there.
+    pub fn edge(&self, x: f32, last: bool) -> (usize, bool) {
         if let Some(drawing) = self.drawn.as_ref().filter(|_| self.blocks.is_empty()) {
-            return if last { drawing.enter } else { drawing.start };
+            return (if last { drawing.enter } else { drawing.start }, false);
         }
         let y = if last {
             self.blocks.iter().map(|b| b.y + b.height()).fold(0.0, f32::max) - 1.0
         } else {
             self.blocks.first().map_or(0.0, |b| b.y)
         };
-        self.locate(x, y)
+        self.place(x, y)
     }
 
-    /// The first and the last place of the row a byte stands in.
-    pub fn row_ends(&self, src: usize) -> Range<usize> {
-        let Some(block) = self.block_at(src) else { return src..src };
-        let row = block.row_of(block.shown(src));
-        let start = if row == 0 { block.src.start } else { block.source(block.rows[row].range.start) };
-        start..block.nearest(row, f32::MAX)
+    /// The first and the last place of the row a byte stands in, and whether the row is broken at that last one.
+    pub fn row_ends(&self, src: usize, behind: bool) -> (Range<usize>, bool) {
+        let Some(block) = self.block_at(src) else { return (src..src, false) };
+        let row = block.row_of(block.shown(src)).saturating_sub(behind as usize);
+        let start = if row == 0 { block.ends.start } else { block.source(block.rows[row].range.start) };
+        let (end, broken) = block.nearest(row, f32::MAX);
+        (start..end, broken)
     }
 }
 

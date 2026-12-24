@@ -13,15 +13,23 @@ use mermaid_svg::ast::FlowDirection;
 
 use crate::{Drawing, Mistake, Style};
 
-const MOST: usize = 100_000;
+/// Deeper than anybody nests what he wants to see.
+const DEEP: usize = 60;
 
 pub fn draw(source: &str, style: &Style) -> Result<Drawing, Mistake> {
-    if source.len() > MOST {
-        return Err(Mistake::new("this diagram is too long"));
-    }
     let page = Page::read(source)?;
     if page.lines.is_empty() {
         return Err(Mistake::empty());
+    }
+    let mut deep = 0usize;
+    for line in &page.lines {
+        if line.text.starts_with('}') {
+            deep = deep.saturating_sub(1);
+        }
+        deep += line.text.ends_with('{') as usize;
+        if deep > DEEP {
+            return Err(Mistake::too_deep(line.at));
+        }
     }
     match page.guess() {
         Guess::Mind => mind::draw(&page, style),
@@ -107,6 +115,7 @@ impl Page {
                         return Err(Mistake::at(
                             at,
                             &format!("PlantUML diagrams of the kind {kind} are not supported"),
+                            &format!("схемы PlantUML вида {kind} не поддерживаются"),
                         ));
                     }
                 }
@@ -281,6 +290,12 @@ fn split_as(text: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// Where a word stands, whichever case it has. A lower-case copy of the text would not do: `İ` gets longer in it.
+fn find(text: &str, word: &str) -> Option<usize> {
+    let mut places = text.char_indices().map(|(at, _)| at);
+    places.find(|at| text.get(*at..*at + word.len()).is_some_and(|part| part.eq_ignore_ascii_case(word)))
+}
+
 /// Takes `<<stereotype>>` and `#colour` out of the end of a declaration.
 fn trim_marks(text: &str) -> (String, Option<String>, Option<crate::paint::Rgb>) {
     let mut text = text.to_string();
@@ -353,5 +368,9 @@ mod tests {
         assert_eq!((text.as_str(), stereotype.as_deref()), ("Foo", Some("Single")));
         assert_eq!(colour, Some([255, 192, 203]));
         assert_eq!(plain("a **b** //c// http://d <&key> ~"), "a b c http://d  ~");
+        assert_eq!(find("İİ left OF Б", " of "), Some(9));
+        for source in ["class Б\nnote İ of Б : x", "[Б]\nnote İ of [Б] : x", "[*] --> Б\nnote İ of Б : x"] {
+            assert!(crate::draw(crate::Kind::PlantUml, source, &crate::tests::light()).is_ok(), "{source}");
+        }
     }
 }

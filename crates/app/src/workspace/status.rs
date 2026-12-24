@@ -42,7 +42,7 @@ impl Workspace {
                     (editor.file.charset, editor.file.ending, crate::ui::name_of_language(editor.language()));
                 let mode = editor.is_markdown().then(|| {
                     if editor.is_live() {
-                        t("Rendered", "Готовый вид")
+                        t("Formatted", "С оформлением")
                     } else {
                         t("Source", "Исходник")
                     }
@@ -61,8 +61,8 @@ impl Workspace {
                                 "mode",
                                 mode,
                                 t(
-                                    "Switch between the rendered text and its source",
-                                    "Переключить готовый вид и исходник",
+                                    "Switch between formatted text and source",
+                                    "Переключить оформление и исходный текст",
                                 ),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_live(cx)))
@@ -76,7 +76,7 @@ impl Workspace {
                             item(
                                 "ending",
                                 ending.name(),
-                                t("Line ends: switch between LF and CRLF", "Концы строк: переключить LF и CRLF"),
+                                t("Line endings: switch between LF and CRLF", "Концы строк: переключить LF и CRLF"),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let Some(editor) = this.editor().cloned() else { return };
@@ -88,7 +88,7 @@ impl Workspace {
                                 editor.update(cx, |editor, cx| editor.set_written(None, Some(next), cx));
                             })),
                         )
-                        .child(item("language", language, t("Language of the text", "Язык текста")).on_click(
+                        .child(item("language", language, t("File type", "Тип файла")).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.open_palette(Mode::Languages, window, cx);
                             }),
@@ -100,7 +100,7 @@ impl Workspace {
                 bar.child(
                     div()
                         .flex()
-                        .child(word(t("Not a text file: shown as bytes", "Это не текст: показаны байты").into()))
+                        .child(word(t("Not a text file. Showing raw bytes", "Это не текст, показаны байты").into()))
                         .child(word(size)),
                 )
                 .child(

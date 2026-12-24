@@ -181,9 +181,14 @@ fn work(languages: Vec<String>, hear: Receiver<Question>) {
         languages.into_iter().filter_map(one).collect()
     };
     let mut voices = make(languages);
+    // A dictionary forgets them when it is made anew.
+    let mut skipped: Vec<String> = Vec::new();
     while let Ok(question) = hear.recv() {
         match question {
-            Question::Languages(languages) => voices = make(languages),
+            Question::Languages(languages) => {
+                voices = make(languages);
+                skipped.iter().for_each(|word| of_word(&mut voices, word).for_each(|checker| checker.skip(word)));
+            }
             Question::Check(text, tell) => tell(check(&voices, &text)),
             Question::Suggest(word, tell) => {
                 let mut all: Vec<String> = Vec::new();
@@ -198,7 +203,10 @@ fn work(languages: Vec<String>, hear: Receiver<Question>) {
                 tell(all);
             }
             Question::Learn(word) => of_word(&mut voices, &word).for_each(|checker| checker.learn(&word)),
-            Question::Skip(word) => of_word(&mut voices, &word).for_each(|checker| checker.skip(&word)),
+            Question::Skip(word) => {
+                of_word(&mut voices, &word).for_each(|checker| checker.skip(&word));
+                skipped.push(word);
+            }
         }
     }
 }
@@ -292,5 +300,11 @@ mod tests {
         let (tell, hear) = channel();
         speller.suggest("sentense".into(), move |found| tell.send(found).unwrap());
         assert!(hear.recv().unwrap().iter().any(|w| w == "sentence"));
+        // A word that was let pass stays so when other languages are chosen.
+        speller.skip("wrld".into());
+        speller.speak(vec!["en-US".into()]);
+        let (tell, hear) = channel();
+        speller.check("wrld wrlld".into(), move |found| tell.send(found).unwrap());
+        assert_eq!(hear.recv().unwrap(), [5..10]);
     }
 }

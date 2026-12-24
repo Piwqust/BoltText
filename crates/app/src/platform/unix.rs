@@ -21,6 +21,38 @@ pub fn age() -> f64 {
 /// A program of these systems always has the terminal it was started from.
 pub fn attach_console() {}
 
+/// Tells when somebody outside wants the program to end: the session that is over, a terminal that is closed, Ctrl+C in it. The
+/// texts are written down first. Has to be called before there are other threads.
+pub fn when_asked_to_end() -> async_channel::Receiver<()> {
+    let (tell, hear) = async_channel::bounded(1);
+    // SAFETY: both sets belong to this function, and the numbers are those of signals.
+    let asked = unsafe {
+        let mut asked: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut asked);
+        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            let mut now: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(signal, std::ptr::null(), &mut now);
+            // `nohup letterpin` wants that one to go unheard.
+            if now.sa_sigaction != libc::SIG_IGN {
+                libc::sigaddset(&mut asked, signal);
+            }
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &asked, std::ptr::null_mut());
+        asked
+    };
+    std::thread::spawn(move || {
+        let mut which = 0;
+        // SAFETY: as above.
+        if unsafe { libc::sigwait(&asked, &mut which) } == 0 {
+            let _ = tell.try_send(());
+            // Nobody holds up a computer that is to be switched off.
+            std::thread::sleep(Duration::from_secs(5));
+            std::process::exit(128 + which);
+        }
+    });
+    hear
+}
+
 /// A moment as the clock on the wall shows it: year, month, day, hour, minute.
 pub fn wall_time(time: SystemTime) -> Option<[u16; 5]> {
     let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs() as libc::time_t;

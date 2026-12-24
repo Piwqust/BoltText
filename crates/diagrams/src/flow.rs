@@ -38,11 +38,15 @@ fn read(source: &str, style: &Style) -> Result<FlowchartDiagram, Mistake> {
         if let Some((name, rest)) = line.split_once("=>") {
             let name = bare(name);
             if name.is_empty() {
-                return Err(Mistake::at(at, "a symbol needs a name before =>"));
+                return Err(Mistake::at(at, "a symbol needs a name before =>", "перед => нужно имя"));
             }
             let symbol = symbol(name, rest).ok_or_else(|| {
-                let types = "start, end, operation, inputoutput, subroutine, condition or parallel";
-                Mistake::at(at, &format!("the type of {name} is none of {types}"))
+                let types = "start, end, operation, inputoutput, subroutine, condition, parallel";
+                Mistake::at(
+                    at,
+                    &format!("the type of {name} is none of {types}"),
+                    &format!("у {name} неизвестный вид, бывают {types}"),
+                )
             })?;
             if symbols.insert(name.to_string(), symbol).is_none() {
                 order.push(name.to_string());
@@ -57,7 +61,11 @@ fn read(source: &str, style: &Style) -> Result<FlowchartDiagram, Mistake> {
             symbol.text.push('\n');
             symbol.text.push_str(line);
         } else {
-            return Err(Mistake::at(at, "expected name=>type: text or name->name"));
+            return Err(Mistake::at(
+                at,
+                "expected name=>type: text or name->name",
+                "здесь должно быть имя=>вид: текст или имя->имя",
+            ));
         }
     }
 
@@ -66,7 +74,9 @@ fn read(source: &str, style: &Style) -> Result<FlowchartDiagram, Mistake> {
         if has(chart, name) {
             return Ok(());
         }
-        let symbol = symbols.get(name).ok_or_else(|| Mistake::at(at, &format!("nothing is called {name}")))?;
+        let symbol = symbols.get(name).ok_or_else(|| {
+            Mistake::at(at, &format!("nothing is called {name}"), &format!("ничто не называется {name}"))
+        })?;
         let mut node = node(name, symbol.text.trim(), symbol.shape);
         if matches!(symbol.state.as_str(), "current" | "request") {
             node.style.push(("stroke".into(), hex(style.accent)));

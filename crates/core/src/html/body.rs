@@ -2,6 +2,7 @@
 //! table of contents, numbers of headings) is put in between its events, and the rest is written by its own writer.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fmt::Write as _,
     ops::Range,
@@ -11,8 +12,12 @@ use std::{
 use base64::Engine as _;
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd, html};
 
-use super::{Body, Marks, Purpose, anchor, code, escape, math::Math};
-use crate::{markdown::parse_options, syntax::Language};
+use super::{Body, Marks, Purpose, anchor, clean::clean, code, escape, is_script, math::Math};
+use crate::{
+    file::is_far,
+    markdown::{MetaForm, address_end, formulas, front, parse_options},
+    syntax::Language,
+};
 
 /// A picture larger than this stays a file of its own.
 const LARGEST_PICTURE: u64 = 40 << 20;
@@ -32,14 +37,19 @@ pub fn make(text: &str, body: &Body) -> Made {
         heading: 0,
         notes: HashMap::new(),
         order: Vec::new(),
+        called: HashMap::new(),
         code: None,
-        meta: None,
-        links: 0,
+        links: Vec::new(),
         images: 0,
+        has_own_html: false,
     };
-    let (front, text) = other_front_matter(text);
-    if let (Some((language, inside)), true) = (front, body.front_matter) {
-        writer.raw(front_matter(language, inside, body));
+    // Only the very beginning has properties: a text between two rules further down is text.
+    let mut text = text;
+    if let Some((form, inside, rest)) = front(text) {
+        if body.front_matter {
+            writer.raw(front_matter(form, inside, body));
+        }
+        text = rest;
     }
     let events = pair_marks(read(text, body), &body.marks, &mut Vec::new());
     writer.headings = headings(&events, body.numbers);
@@ -47,6 +57,10 @@ pub fn make(text: &str, body: &Body) -> Made {
         writer.event(event, &text[range]);
     }
     let mut html = writer.finish();
+    if writer.has_own_html && body.purpose != Purpose::Page {
+        // A page of ours forbids whatever is in it to run. Here it goes to somebody who does not.
+        html = clean(&html);
+    }
     if body.purpose == Purpose::Paste {
         // What is written in the text itself has no such signs any more.
         html = html.replace("<table>", "<table border=\"1\" cellpadding=\"6\" style=\"border-collapse: collapse\">");
@@ -57,10 +71,10 @@ pub fn make(text: &str, body: &Body) -> Made {
 /// The text as Pandoc reads it: `==marker==` is `[marker]{.mark}` there. Front matter it does not know goes, and so does
 /// the line `[TOC]`; whether there was one is told.
 pub fn for_pandoc(text: &str, marks: &Marks) -> (String, bool) {
-    let text = other_front_matter(text).1;
-    let text = match text.strip_prefix("+++\n").and_then(|rest| Some(&rest[rest.find("\n+++")? + 4..])) {
-        Some(rest) => rest,
-        None => text,
+    let (properties, text) = match front(text) {
+        Some((MetaForm::Yaml, _, rest)) => text.split_at(text.len() - rest.len()),
+        Some((_, _, rest)) => ("", rest),
+        None => ("", text),
     };
     let body = Body { marks: Marks { sub_sup: false, ..*marks }, ..Body::default() };
     let mut places = Vec::new();
@@ -72,7 +86,9 @@ pub fn for_pandoc(text: &str, marks: &Marks) -> (String, bool) {
         edits.clear();
     }
     edits.sort_unstable();
-    let (mut out, mut done) = (String::with_capacity(text.len() + edits.len() * 8), 0);
+    let mut out = String::with_capacity(properties.len() + text.len() + edits.len() * 8);
+    out.push_str(properties);
+    let mut done = 0;
     for (at, with) in edits {
         out.push_str(&text[done..at]);
         out.push_str(with);
@@ -88,7 +104,7 @@ pub fn for_pandoc(text: &str, marks: &Marks) -> (String, bool) {
 }
 
 fn options(body: &Body) -> Options {
-    let mut options = parse_options() | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    let mut options = parse_options();
     options.set(Options::ENABLE_FOOTNOTES, body.marks.footnotes);
     options.set(Options::ENABLE_MATH, body.marks.math);
     options.set(Options::ENABLE_GFM, body.marks.alerts);
@@ -99,31 +115,109 @@ fn options(body: &Body) -> Options {
 
 type Piece<'a> = (Event<'a>, Range<usize>);
 
+/// What the parser says. Formulas that take whole lines are kept from it, as in the editor: for it an empty line or a line
+/// that begins with a minus would be the end of one.
+fn parse<'a>(text: &'a str, body: &Body) -> Vec<Piece<'a>> {
+    let (formulas, covered) = if body.marks.math { formulas(text) } else { (Vec::new(), Cow::Borrowed(text)) };
+    match covered {
+        Cow::Borrowed(text) => Parser::new_ext(text, options(body)).into_offset_iter().collect(),
+        Cow::Owned(covered) => {
+            let events = Parser::new_ext(&covered, options(body)).into_offset_iter();
+            uncover(events.map(|(event, range)| (event.into_static(), range)), text, &formulas)
+        }
+    }
+}
+
+/// Puts the formulas back in the places where they were covered up.
+fn uncover<'a>(
+    events: impl Iterator<Item = Piece<'a>>,
+    text: &'a str,
+    formulas: &[(Range<usize>, String)],
+) -> Vec<Piece<'a>> {
+    let mut out: Vec<Piece<'a>> = Vec::new();
+    // The formula we are at, and whether it is written already.
+    let (mut now, mut written) = (0, false);
+    // Code and HTML have no formulas: there the text is as it was.
+    let mut plain = false;
+    // The end of a paragraph, which may be only an empty line in a formula.
+    let mut ended: Option<Piece<'a>> = None;
+    for (event, range) in events {
+        let is_tag = matches!(event, Event::Start(_) | Event::End(_));
+        while !is_tag && formulas.get(now).is_some_and(|(place, _)| place.end <= range.start) {
+            (now, written) = (now + 1, false);
+        }
+        let Some((place, tex)) = formulas.get(now) else {
+            out.extend(ended.take());
+            out.push((event, range));
+            continue;
+        };
+        match ended.take() {
+            Some(_) if matches!(event, Event::Start(Tag::Paragraph)) && range.start < place.end => continue,
+            end => out.extend(end),
+        }
+        let covered = range.start < place.end && range.end > place.start;
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) => plain = true,
+            Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock) => plain = false,
+            Event::End(TagEnd::Paragraph) if written && range.end < place.end => {
+                ended = Some((event, range));
+                continue;
+            }
+            Event::Text(_) if covered && plain => {
+                out.push((Event::Text(text[range.clone()].into()), range));
+                continue;
+            }
+            Event::Html(_) if covered && plain => {
+                out.push((Event::Html(text[range.clone()].into()), range));
+                continue;
+            }
+            _ if covered && !is_tag => {
+                if !written {
+                    out.push((Event::DisplayMath(tex.clone().into()), place.clone()));
+                    written = true;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        out.push((event, range));
+    }
+    out.extend(ended);
+    out
+}
+
 /// The events, with text that stands in one piece in the source in one piece.
 fn read<'a>(text: &'a str, body: &Body) -> Vec<Piece<'a>> {
     let mut events: Vec<Piece<'a>> = Vec::new();
-    for (event, range) in Parser::new_ext(text, options(body)).into_offset_iter() {
-        if let Event::Text(escaped) = &event
-            && range.start > 0
+    // The text that has come so far in one piece.
+    let mut run: Option<(Cow<'a, str>, Range<usize>)> = None;
+    let whole = |(text, range): (Cow<'a, str>, Range<usize>)| (Event::Text(text.into()), range);
+    for (event, range) in parse(text, body) {
+        let Event::Text(part) = event else {
+            events.extend(run.take().map(whole));
+            events.push((event, range));
+            continue;
+        };
+        if range.start > 0
             && text.as_bytes()[range.start - 1] == b'\\'
-            && escaped.starts_with(|c: char| c.is_ascii_punctuation())
+            && part.starts_with(|c: char| c.is_ascii_punctuation())
         {
             // The sign after a `\` stands alone, so that nothing is made of it.
-            events.push((Event::Text(escaped[..1].to_string().into()), range.start..range.start));
-            if escaped.len() > 1 {
-                events.push((Event::Text(escaped[1..].to_string().into()), range.start + 1..range.end));
+            events.extend(run.take().map(whole));
+            events.push((Event::Text(part[..1].to_string().into()), range.start..range.start));
+            if part.len() > 1 {
+                run = Some((part[1..].to_string().into(), range.start + 1..range.end));
             }
-        } else if let (Event::Text(more), Some((Event::Text(before), last))) = (&event, events.last_mut())
+        } else if let Some((before, last)) = &mut run
             && last.end == range.start
         {
-            let mut whole = before.to_string();
-            whole.push_str(more);
-            *before = whole.into();
+            before.to_mut().push_str(&part);
             last.end = range.end;
         } else {
-            events.push((event, range));
+            events.extend(run.replace((part.into(), range)).map(whole));
         }
     }
+    events.extend(run.map(whole));
     events
 }
 
@@ -180,7 +274,7 @@ fn pair_marks<'a>(events: Vec<Piece<'a>>, marks: &Marks, places: &mut Vec<(usize
     for (event, range) in events {
         match &event {
             Event::Start(tag) => {
-                in_code = matches!(tag, Tag::CodeBlock(_) | Tag::MetadataBlock(_));
+                in_code = matches!(tag, Tag::CodeBlock(_));
                 around.push(next);
                 next += 1;
             }
@@ -291,9 +385,13 @@ fn headings(events: &[Piece<'_>], numbers: bool) -> Vec<Heading> {
             Event::End(TagEnd::Heading(_)) => {
                 let Some((level, title)) = open.take() else { continue };
                 let name = anchor(&title);
-                let again = seen.entry(name.clone()).or_default();
-                let own = if *again == 0 { name.clone() } else { format!("{name}-{again}") };
-                *again += 1;
+                let mut own = name.clone();
+                // "A", "A" and "A-1": the third is "a-1-1", for the second is "a-1" already.
+                while let Some(again) = seen.contains_key(&own).then(|| seen.entry(name.clone()).or_default()) {
+                    *again += 1;
+                    own = format!("{name}-{again}");
+                }
+                seen.insert(own.clone(), 0);
                 let mut number = String::new();
                 if numbers && level > 1 {
                     counts[level - 1] += 1;
@@ -321,10 +419,14 @@ struct Writer<'a, 'b> {
     notes: HashMap<String, Vec<Event<'a>>>,
     /// Footnotes in the order they are spoken of, and how often.
     order: Vec<(String, usize)>,
+    /// Where each of them stands there.
+    called: HashMap<String, usize>,
     code: Option<(String, String)>,
-    meta: Option<String>,
-    links: usize,
+    /// The links that are open: whether they are written at all.
+    links: Vec<bool>,
     images: usize,
+    /// Tags of the person's own are among the rest.
+    has_own_html: bool,
 }
 
 impl<'a> Writer<'a, '_> {
@@ -343,20 +445,6 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn event(&mut self, event: Event<'a>, source: &'a str) {
-        if let Some(meta) = &mut self.meta {
-            match event {
-                Event::Text(text) => meta.push_str(&text),
-                Event::End(TagEnd::MetadataBlock(_)) => {
-                    let text = self.meta.take().unwrap_or_default();
-                    if self.body.front_matter {
-                        let language = if source.starts_with('+') { "toml" } else { "yaml" };
-                        self.raw(front_matter(language, &text, self.body));
-                    }
-                }
-                _ => {}
-            }
-            return;
-        }
         if let Some((_, text)) = &mut self.code {
             match event {
                 Event::Text(more) => text.push_str(&more),
@@ -372,9 +460,10 @@ impl<'a> Writer<'a, '_> {
             Event::InlineMath(tex) => self.formula(&tex, false),
             Event::DisplayMath(tex) => self.formula(&tex, true),
             Event::FootnoteReference(name) => {
-                let at = self.order.iter().position(|(n, _)| **n == *name).unwrap_or_else(|| {
-                    self.order.push((name.to_string(), 0));
-                    self.order.len() - 1
+                let order = &mut self.order;
+                let at = *self.called.entry(name.to_string()).or_insert_with(|| {
+                    order.push((name.to_string(), 0));
+                    order.len() - 1
                 });
                 self.order[at].1 += 1;
                 let (n, times) = (at + 1, self.order[at].1);
@@ -385,6 +474,7 @@ impl<'a> Writer<'a, '_> {
             }
             Event::SoftBreak if self.body.breaks => self.put(Event::HardBreak),
             Event::Html(html) if self.body.marks.html => {
+                self.has_own_html = true;
                 let html = self.own_html(&html);
                 self.raw(html);
             }
@@ -392,6 +482,7 @@ impl<'a> Writer<'a, '_> {
                 self.put(Event::InlineHtml(html));
             }
             Event::InlineHtml(html) if self.body.marks.html => {
+                self.has_own_html = true;
                 let html = self.own_html(&html);
                 self.inline(html);
             }
@@ -414,7 +505,6 @@ impl<'a> Writer<'a, '_> {
                 };
                 self.code = Some((word, String::new()));
             }
-            Tag::MetadataBlock(_) => self.meta = Some(String::new()),
             Tag::Heading { level, .. } => {
                 let Some(heading) = self.headings.get(self.heading) else { return };
                 let mut html = format!("<{level} id=\"");
@@ -447,7 +537,11 @@ impl<'a> Writer<'a, '_> {
                 self.out.push(vec![Event::Text(name.into_string().into())]);
             }
             Tag::Link { link_type, dest_url, title, id } => {
-                self.links += 1;
+                // `[a](javascript:…)`: only its words stay.
+                self.links.push(!is_script(&dest_url));
+                if self.links.last() == Some(&false) {
+                    return;
+                }
                 let dest_url = if matches!(link_type, LinkType::Email) {
                     dest_url
                 } else {
@@ -478,17 +572,20 @@ impl<'a> Writer<'a, '_> {
             TagEnd::FootnoteDefinition => {
                 let mut inside = if self.out.len() > 1 { self.out.pop().unwrap_or_default() } else { return };
                 if let Event::Text(name) = inside.remove(0) {
-                    self.notes.insert(name.to_string(), inside);
+                    // Of two notes with one name the first is meant, as with addresses.
+                    self.notes.entry(name.to_string()).or_insert(inside);
                 }
             }
-            other => {
-                match other {
-                    TagEnd::Link => self.links -= 1,
-                    TagEnd::Image => self.images -= 1,
-                    _ => {}
+            TagEnd::Link => {
+                if self.links.pop() != Some(false) {
+                    self.put(Event::End(tag));
                 }
-                self.put(Event::End(other));
             }
+            TagEnd::Image => {
+                self.images -= 1;
+                self.put(Event::End(tag));
+            }
+            other => self.put(Event::End(other)),
         }
     }
 
@@ -500,7 +597,7 @@ impl<'a> Writer<'a, '_> {
         {
             return;
         }
-        if self.links > 0 || self.images > 0 {
+        if !self.links.is_empty() || self.images > 0 {
             return self.put(Event::Text(with_emoji(text).into()));
         }
         let mut done = 0;
@@ -610,8 +707,7 @@ impl<'a> Writer<'a, '_> {
         let mut page = String::new();
         html::push_html(&mut page, self.out.pop().unwrap_or_default().into_iter());
         // A note nobody speaks of is not thrown away either.
-        let mut left: Vec<String> =
-            self.notes.keys().filter(|n| !self.order.iter().any(|o| o.0 == **n)).cloned().collect();
+        let mut left: Vec<String> = self.notes.keys().filter(|n| !self.called.contains_key(*n)).cloned().collect();
         left.sort();
         self.order.extend(left.into_iter().map(|name| (name, 0)));
         if self.notes.is_empty() {
@@ -695,27 +791,16 @@ fn diagram_style() -> letterpin_diagrams::Style {
     }
 }
 
-fn front_matter(language: &str, text: &str, body: &Body) -> String {
+fn front_matter(form: MetaForm, text: &str, body: &Body) -> String {
+    let language = match form {
+        MetaForm::Yaml => "yaml",
+        MetaForm::Toml => "toml",
+        MetaForm::Json => "json",
+    };
     let made = code::block(Language::by_word(language), language, text.trim_matches('\n'), body.purpose);
     if body.purpose == Purpose::Page { made.replacen("<pre>", "<pre class=\"front\">", 1) } else { made }
 }
 
-/// JSON at the beginning, between `;;;` or as a whole object. The parser of Markdown knows the other two kinds.
-fn other_front_matter(text: &str) -> (Option<(&'static str, &str)>, &str) {
-    if let Some(rest) = text.strip_prefix(";;;\n")
-        && let Some(end) = rest.find("\n;;;")
-        && rest[end + 4..].starts_with(['\n', '\r']) | rest[end + 4..].is_empty()
-    {
-        return (Some(("json", &rest[..end])), &rest[end + 4..]);
-    }
-    if text.starts_with("{\n")
-        && let Some(end) = text.find("\n}")
-        && text[end + 2..].starts_with('\n') | text[end + 2..].is_empty()
-    {
-        return (Some(("json", &text[..end + 2])), &text[end + 2..]);
-    }
-    (None, text)
-}
 
 /// `:smile:` as what it stands for.
 fn with_emoji(text: &str) -> String {
@@ -754,16 +839,7 @@ fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
             if before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '-' | '_')) {
                 continue;
             }
-            let long = text[at..].find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"'));
-            let mut end = at + long.unwrap_or(text.len() - at);
-            loop {
-                let word = &text[at..end];
-                let shut = word.ends_with(')') && word.matches(')').count() > word.matches('(').count();
-                match word.chars().next_back() {
-                    Some(last) if shut || ".,;:!?'*_~»]".contains(last) => end -= last.len_utf8(),
-                    _ => break,
-                }
-            }
+            let end = at + address_end(&text[at..]);
             if end <= at + begin.len() {
                 continue;
             }
@@ -777,16 +853,16 @@ fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
     found
 }
 
-/// What stands before a path in an address. On Windows a path begins with a letter, elsewhere with the third slash.
-pub const FILE: &str = if cfg!(windows) { "file:///" } else { "file://" };
-
-/// The file on this computer an address speaks of.
+/// The file on this computer an address speaks of, or on the one where the text lies.
 fn local(address: &str, folder: &Path) -> Option<PathBuf> {
     if address.is_empty() || address.starts_with('#') || address.starts_with("//") {
         return None;
     }
-    if let Some(rest) = address.strip_prefix(FILE) {
-        return Some(PathBuf::from(plain(rest)));
+    // `file:///C:/a.png` on Windows, `file:///home/a.png` elsewhere, where the slash belongs to the path.
+    if let Some(rest) = address.strip_prefix(if cfg!(windows) { "file:///" } else { "file://" })
+        && (cfg!(windows) || rest.starts_with('/'))
+    {
+        return Some(PathBuf::from(plain(rest))).filter(|path| !is_far(path, Some(folder)));
     }
     // One letter before the colon is a drive, more are https, mailto, data.
     if let Some((scheme, _)) = address.split_once(':')
@@ -797,6 +873,10 @@ fn local(address: &str, folder: &Path) -> Option<PathBuf> {
     }
     let path = plain(address);
     let whole = folder.join(&path);
+    // The question whether it exists would go to the other computer already.
+    if is_far(&whole, Some(folder)) {
+        return None;
+    }
     if whole.exists() {
         return Some(whole);
     }
@@ -879,4 +959,31 @@ fn inside(path: &Path) -> Option<String> {
     }
     let bytes = std::fs::read(path).ok()?;
     Some(format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Nothing is asked here that would leave this computer: only which path comes out.
+    #[test]
+    fn files_on_other_computers_are_no_files_of_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |address: &str| local(address, dir.path());
+        for far in [
+            "//nas/a/b.png",
+            r"\\nas\a\b.png",
+            "%5C%5Cnas%5Ca%5Cb.png",
+            "%2F%2Fnas/a/b.png",
+            "file://nas/a/b.png",
+            "file://///nas/a/b.png",
+            "file:///%5C%5Cnas/a/b.png",
+            r"\\?\UNC\nas\a\b.png",
+        ] {
+            assert_eq!(of(far), None, "{far}");
+        }
+        assert_eq!(of("a/b.png?raw=true"), Some(dir.path().join("a/b.png")));
+        assert_eq!(of("file:///C:/a%20b.png"), Some("C:/a b.png".into()));
+        assert_eq!(of("file:////nas/a/b.png"), Some("/nas/a/b.png".into()), "a folder of this disk");
+    }
 }

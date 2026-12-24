@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use super::{Page, named, plain, trim_marks};
 use crate::{
     Drawing, Mistake, Style, paint,
-    sequence::{self, Chart, End, Group, Head, Look, Message, Side, Step, js::after},
+    sequence::{
+        self, Chart, End, Group, Head, Look, Message, Side, Step,
+        js::{after, nowhere},
+    },
 };
 
 pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
@@ -87,7 +90,7 @@ fn read(page: &Page) -> Result<Chart, Mistake> {
             };
             let (head, ..) = trim_marks(head);
             let Some(side) = reader.side(&head) else {
-                return Err(Mistake::at(line.at, "a note is left of, right of or over somebody"));
+                return Err(nowhere(line.at));
             };
             reader.chart.steps.push(Step::Note { side, text: plain(&said) });
         } else if word == "ref" {
@@ -128,7 +131,11 @@ fn read(page: &Page) -> Result<Chart, Mistake> {
                 Some(&(who, Some(by))) => (who, by),
                 _ => match reader.last {
                     Some((End::Of(from), End::Of(to))) => (to, from),
-                    _ => return Err(Mistake::at(line.at, "return to whom? Nobody is active")),
+                    _ => return Err(Mistake::at(
+                            line.at,
+                            "return to whom? Nobody is active",
+                            "кому вернуть? Никто не работает",
+                        )),
                 },
             };
             reader.message(End::Of(from), End::Of(to), plain(rest), true, (Head::None, Head::Arrow), None);
@@ -150,7 +157,11 @@ fn read(page: &Page) -> Result<Chart, Mistake> {
         } else if let Some(arrow) = arrow(text) {
             reader.arrow(arrow);
         } else {
-            return Err(Mistake::at(line.at, "expected something like A -> B: text"));
+            return Err(Mistake::at(
+                line.at,
+                "expected something like A -> B: text",
+                "здесь должно быть что-то вроде A -> B: текст",
+            ));
         }
     }
     while !reader.boxes.is_empty() {

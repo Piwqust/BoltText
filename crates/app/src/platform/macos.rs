@@ -222,7 +222,7 @@ pub fn keep_on_top(hwnd: isize, on: bool) {
     later(hwnd, move |_, window| window.setLevel(if on { NSFloatingWindowLevel } else { NSNormalWindowLevel }));
 }
 
-/// Moves files and folders into the Trash.
+/// Moves files and folders into the Trash. False: some are still there, for a disk without one deletes nothing.
 pub fn recycle(_: isize, paths: &[PathBuf]) -> bool {
     let files = NSFileManager::defaultManager();
     paths.iter().all(|path| {

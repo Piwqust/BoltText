@@ -7,7 +7,7 @@ use mermaid_svg::ast::{
     UmlClass, Visibility,
 };
 
-use super::{Page, flow::link, named, plain, trim_marks};
+use super::{Page, find, flow::link, named, plain, trim_marks};
 use crate::{Drawing, Mistake, Style, mermaid, mermaid::turn::relation, paint::hex, sequence::js::after};
 
 pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
@@ -81,7 +81,7 @@ fn read(page: &Page) -> Result<ClassDiagram, Mistake> {
             }
             let (mut from, mut to) = (link.from, link.to);
             if from.is_empty() || to.is_empty() {
-                return Err(Mistake::at(line.at, "a line needs a class at both ends"));
+                return Err(Mistake::at(line.at, "a line needs a class at both ends", "на обоих концах линии нужен класс"));
             }
             // `(A, B) .. C`: a class of the relation between two others is tied to both.
             let pair = |end: &str| end.strip_prefix('(').and_then(|end| end.strip_suffix(')')).map(str::to_string);
@@ -122,7 +122,11 @@ fn read(page: &Page) -> Result<ClassDiagram, Mistake> {
             let at = reader.who(name);
             reader.member(at, member);
         } else {
-            return Err(Mistake::at(line.at, "expected a class or a line between two classes"));
+            return Err(Mistake::at(
+                line.at,
+                "expected a class or a line between two classes",
+                "здесь должен быть класс или линия между двумя классами",
+            ));
         }
     }
     Ok(reader.chart)
@@ -287,7 +291,7 @@ impl Reader {
         for (word, sign) in
             [("{static}", "$"), ("{classifier}", "$"), ("{abstract}", "*"), ("{field}", ""), ("{method}", "")]
         {
-            if let Some(found) = text.to_lowercase().find(word) {
+            if let Some(found) = find(&text, word) {
                 text.replace_range(found..found + word.len(), "");
                 match word {
                     "{field}" => kind = MemberKind::Attribute,
@@ -333,7 +337,7 @@ impl Reader {
         if head.to_lowercase().contains("on link") {
             return;
         }
-        let target = match head.to_lowercase().find(" of ") {
+        let target = match find(&head, " of ") {
             // `A::member` is a note on a member.
             Some(at) => Some(self.who(head[at + 4..].split("::").next().unwrap_or_default())),
             None => self.last,

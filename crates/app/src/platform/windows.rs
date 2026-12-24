@@ -31,7 +31,7 @@ use windows_sys::{
         },
         Storage::{
             FileSystem::{
-                CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
+                CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, GetDriveTypeW, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
             },
             Xps::PrintWindow,
         },
@@ -46,12 +46,13 @@ use windows_sys::{
             SystemInformation::GetSystemTimePreciseAsFileTime,
             Threading::{GetCurrentProcess, GetProcessTimes, SetProcessWorkingSetSize},
             Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+            WindowsProgramming::DRIVE_FIXED,
         },
         UI::{
             HiDpi::GetDpiForWindow,
             Shell::{
                 ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-                FOF_NOERRORUI, FOF_SILENT, SHARD_PATHW, SHAddToRecentDocs, SHFILEOPSTRUCTW, SHFileOperationW,
+                FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHARD_PATHW, SHAddToRecentDocs, SHFILEOPSTRUCTW, SHFileOperationW,
             },
             WindowsAndMessaging::{
                 AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
@@ -203,8 +204,13 @@ pub fn keep_on_top(hwnd: isize, on: bool) {
     unsafe { SetWindowPos(hwnd as HWND, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
 }
 
-/// Moves files and folders into the recycle bin.
+/// Moves files and folders into the recycle bin. A stick or a folder of another computer has none: then Windows asks whether
+/// they are to be deleted for good. False: they are still there.
 pub fn recycle(hwnd: isize, paths: &[PathBuf]) -> bool {
+    // In a check nobody could answer that question, and nobody is to see it.
+    if (super::is_hidden() || cfg!(test)) && !paths.iter().all(|path| is_on_fixed_disk(path)) {
+        return false;
+    }
     let mut list: Vec<u16> = Vec::new();
     for path in paths {
         list.extend(path.as_os_str().encode_wide().chain(Some(0)));
@@ -215,9 +221,18 @@ pub fn recycle(hwnd: isize, paths: &[PathBuf]) -> bool {
         order.hwnd = hwnd as HWND;
         order.wFunc = FO_DELETE;
         order.pFrom = list.as_ptr();
-        order.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
+        order.fFlags =
+            (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT) as u16;
         SHFileOperationW(&mut order) == 0 && order.fAnyOperationsAborted == 0
     }
+}
+
+fn is_on_fixed_disk(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else { return false };
+    let root = wide(&format!(r"{}:\", char::from(letter)));
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED }
 }
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";

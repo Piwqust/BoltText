@@ -1,12 +1,15 @@
 //! What the person has chosen, and what was open last time. Two small JSON files.
 
 use std::{
+    collections::HashSet,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use gpui_kit::{App, Global, Task};
-use serde::{Deserialize, Serialize};
+use letterpin_core::file::Stamp;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::theme;
 
@@ -81,11 +84,14 @@ macro_rules! settings {
             $($(#[$about])* pub $name: $type,)*
             #[serde(skip)]
             folder: PathBuf,
+            /// The file as it was when it was read or written last.
+            #[serde(skip)]
+            stamp: Option<Stamp>,
         }
 
         impl Default for Settings {
             fn default() -> Self {
-                Self { $($name: $value,)* folder: PathBuf::new() }
+                Self { $($name: $value,)* folder: PathBuf::new(), stamp: None }
             }
         }
     };
@@ -123,8 +129,8 @@ settings! {
 
     // ---- the look
     appearance: Appearance = Appearance::System;
-    light_theme: String = "Mint".into();
-    dark_theme: String = "Fir".into();
+    light_theme: String = "Paper".into();
+    dark_theme: String = "Ink".into();
     interface_zoom: f32 = 1.0;
     hide_scrollbar: bool = false;
     smooth_scrolling: bool = true;
@@ -215,8 +221,10 @@ impl Global for Settings {}
 
 impl Settings {
     pub fn load(folder: &Path) -> Self {
-        let mut this: Self = read(&folder.join("settings.json")).unwrap_or_default();
-        this.folder = folder.to_path_buf();
+        let file = folder.join("settings.json");
+        let stamp = Stamp::of(&file).ok();
+        let mut this: Self = read_kindly(&file);
+        (this.folder, this.stamp) = (folder.to_path_buf(), stamp);
         // A file written by hand may hold anything.
         this.text_size = this.text_size.clamp(9.0, 48.0);
         this.code_size = this.code_size.clamp(8.0, 48.0);
@@ -275,8 +283,30 @@ impl Global for Writing {}
 pub fn keep(cx: &mut App) {
     if cx.has_global::<Writing>() && cx.global_mut::<Writing>().0.take().is_some() {
         let settings = cx.global::<Settings>();
-        write(&settings.file(), settings);
+        let file = settings.file();
+        if Stamp::of(&file).ok() != settings.stamp {
+            lay_aside_if_damaged(&file);
+        }
+        write(&file, settings);
+        cx.global_mut::<Settings>().stamp = Stamp::of(&file).ok();
     }
+}
+
+/// Somebody may have written into the file by hand: what stands there is in force from now on.
+pub fn follow_file(cx: &mut App) {
+    let settings = cx.global::<Settings>();
+    let (file, old) = (settings.file(), settings.stamp);
+    let now = Stamp::of(&file).ok();
+    // One that makes no sense may be half written. What is in force stays so.
+    if now.is_none() || now == old || !is_json(&file) {
+        return;
+    }
+    let settings = Settings::load(settings.folder());
+    // What was still to be written is older than that.
+    cx.set_global(Writing(None));
+    crate::i18n::set_russian(settings.is_russian());
+    cx.set_global(settings);
+    theme::apply(cx);
 }
 
 /// What was open when the program was closed.
@@ -312,6 +342,8 @@ impl WindowState {
 pub struct OpenFile {
     pub path: Option<PathBuf>,
     pub draft: Option<String>,
+    /// The file as it was when the draft was begun, see `mark_of`.
+    pub stamp: Option<String>,
     pub charset: Option<String>,
     /// The file begins with a byte order mark.
     pub bom: bool,
@@ -323,11 +355,25 @@ pub struct OpenFile {
     pub preview: bool,
 }
 
+/// A stamp as the session remembers it. It is only ever compared with another one.
+pub fn mark_of(stamp: Stamp) -> String {
+    format!("{stamp:?}")
+}
+
 impl Session {
     pub fn load(folder: &Path) -> Self {
-        let Some(value) = read::<serde_json::Value>(&folder.join("session.json")) else { return Self::default() };
+        Self::read(folder).unwrap_or_else(|| {
+            // Nothing tells any more what lay where. The texts themselves are still there.
+            let window = WindowState { files: all_drafts(folder), ..WindowState::default() };
+            Self { windows: vec![window].into_iter().filter(WindowState::is_worth_it).collect(), ..Self::default() }
+        })
+    }
+
+    /// Nothing: there is no session, or it cannot be read.
+    fn read(folder: &Path) -> Option<Self> {
+        let value = read::<serde_json::Value>(&folder.join("session.json"))?;
         if value.get("windows").is_some() {
-            return serde_json::from_value(value).unwrap_or_default();
+            return serde_json::from_value(value).ok();
         }
         // Letterpin 0.1 had one window.
         #[derive(Default, Deserialize)]
@@ -339,33 +385,112 @@ impl Session {
             recent: Vec<PathBuf>,
             window: Option<([f32; 4], bool)>,
         }
-        let first: First = serde_json::from_value(value).unwrap_or_default();
+        let first: First = serde_json::from_value(value).ok()?;
         let window = WindowState {
             folders: first.folder.into_iter().collect(),
             files: first.files,
             active: first.active,
             place: first.window,
         };
-        Self { recent: first.recent, windows: vec![window] }
+        Some(Self { recent: first.recent, windows: vec![window] })
     }
 
-    pub fn save(&self, folder: &Path) {
-        write(&folder.join("session.json"), self);
+    /// The names of the drafts it speaks of.
+    pub fn drafts(&self) -> HashSet<&str> {
+        self.windows.iter().flat_map(|w| &w.files).filter_map(|f| f.draft.as_deref()).collect()
+    }
+
+    /// Whether it lies on the disk now.
+    pub fn save(&self, folder: &Path) -> bool {
+        write(&folder.join("session.json"), self)
     }
 }
 
-fn read<T: for<'a> Deserialize<'a>>(file: &Path) -> Option<T> {
-    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+/// Every draft there is, the oldest first, as pages without a name.
+fn all_drafts(folder: &Path) -> Vec<OpenFile> {
+    let entries = std::fs::read_dir(folder.join("drafts")).into_iter().flatten().flatten();
+    let mut found: Vec<_> = entries
+        .filter_map(|entry| {
+            let (name, meta) = (entry.file_name().to_string_lossy().into_owned(), entry.metadata().ok()?);
+            // One that begins with a dot was not written to its end.
+            (meta.is_file() && meta.len() > 0 && !name.starts_with('.')).then(|| (meta.modified().ok(), name))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, name)| OpenFile { draft: Some(name), ..OpenFile::default() }).collect()
 }
 
-fn write<T: Serialize>(file: &Path, value: &T) {
-    let Ok(text) = serde_json::to_vec_pretty(value) else { return };
+/// The bytes of a file of ours. Another program, one that looks for viruses for instance, may hold it for a moment:
+/// that is no reason to believe there is nothing in it.
+pub fn read_patiently(file: &Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(file) {
+            Err(error) if error.kind() != ErrorKind::NotFound && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
+
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    // Notepad may have put a mark in front.
+    serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)).ok()
+}
+
+fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
+    let parsed = parse(&read_patiently(file).ok()?);
+    if parsed.is_none() {
+        lay_aside(file);
+    }
+    parsed
+}
+
+/// Reads all that can be read: one value that means nothing does not cost the others.
+fn read_kindly<T: Default + DeserializeOwned>(file: &Path) -> T {
+    use serde_json::{Map, Value};
+    let Some(all) = read::<Value>(file) else { return T::default() };
+    if let Ok(whole) = serde_json::from_value(all.clone()) {
+        return whole;
+    }
+    lay_aside(file);
+    let Value::Object(all) = all else { return T::default() };
+    let reads = |name: &String, value: &Value| {
+        serde_json::from_value::<T>(Value::Object(Map::from_iter([(name.clone(), value.clone())]))).is_ok()
+    };
+    let good: Map<_, _> = all.into_iter().filter(|(name, value)| reads(name, value)).collect();
+    serde_json::from_value(Value::Object(good)).unwrap_or_default()
+}
+
+/// A file that cannot be read as it should be is going to be written anew. What somebody wrote there by hand stays
+/// beside it: "settings.damaged.json".
+pub fn lay_aside(file: &Path) {
+    let _ = std::fs::copy(file, file.with_extension("damaged.json"));
+}
+
+/// The same for a file that is only looked at before it is written.
+pub fn lay_aside_if_damaged(file: &Path) {
+    if file.exists() && !is_json(file) {
+        lay_aside(file);
+    }
+}
+
+fn is_json(file: &Path) -> bool {
+    read_patiently(file).is_ok_and(|bytes| parse::<serde_json::Value>(&bytes).is_some())
+}
+
+fn write<T: Serialize>(file: &Path, value: &T) -> bool {
+    let Ok(text) = serde_json::to_vec_pretty(value) else { return false };
     if let Some(folder) = file.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    if let Err(error) = letterpin_core::file::write_whole(file, &text) {
+    let written = letterpin_core::file::write_whole(file, &text);
+    if let Err(error) = &written {
         eprintln!("Could not write {}: {error}", file.display());
     }
+    written.is_ok()
 }
 
 #[cfg(test)]
@@ -380,6 +505,35 @@ mod tests {
         assert_eq!((settings.text_size, settings.tab_size), (48.0, 4));
         std::fs::write(dir.path().join("settings.json"), "{ broken").unwrap();
         assert_eq!(Settings::load(dir.path()).text_size, 17.0);
+        let aside = std::fs::read_to_string(dir.path().join("settings.damaged.json")).unwrap();
+        assert_eq!(aside, "{ broken", "what was written by hand is not lost");
+    }
+
+    #[test]
+    fn one_wrong_value_does_not_cost_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "\u{FEFF}{ \"text_size\": 21, \"appearance\": \"pink\", \"tab_size\": \"two\", \"wrap\": false }";
+        std::fs::write(dir.path().join("settings.json"), text).unwrap();
+        let settings = Settings::load(dir.path());
+        assert_eq!((settings.text_size, settings.wrap), (21.0, false));
+        assert_eq!((settings.appearance, settings.tab_size), (Appearance::System, 4));
+    }
+
+    #[test]
+    fn drafts_outlive_a_damaged_session() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("drafts")).unwrap();
+        std::fs::write(dir.path().join("drafts/1-1.txt"), "написанное").unwrap();
+        std::fs::write(dir.path().join("drafts/.1-2.txt.1.letterpin"), "напис").unwrap();
+        for damaged in [Some("{ \"windows\": ["), Some(""), Some("{ \"windows\": 5 }"), None] {
+            match damaged {
+                Some(text) => std::fs::write(dir.path().join("session.json"), text).unwrap(),
+                None => std::fs::remove_file(dir.path().join("session.json")).unwrap(),
+            }
+            let session = Session::load(dir.path());
+            let drafts: Vec<_> = session.windows.iter().flat_map(|w| &w.files).map(|f| f.draft.as_deref()).collect();
+            assert_eq!(drafts, [Some("1-1.txt")], "{damaged:?}");
+        }
     }
 
     #[test]
@@ -391,7 +545,7 @@ mod tests {
         let session = Session::load(dir.path());
         assert_eq!((session.recent.len(), session.windows.len(), session.windows[0].files[0].caret), (1, 1, 5));
         assert_eq!(session.windows[0].folders, [PathBuf::from("C:/a")]);
-        session.save(dir.path());
+        assert!(session.save(dir.path()));
         assert_eq!(Session::load(dir.path()).windows[0].place, session.windows[0].place);
     }
 }

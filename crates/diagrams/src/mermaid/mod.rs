@@ -3,10 +3,12 @@
 //! timelines, journeys, boards, git graphs, quadrants, charts) the drawing is made here.
 
 mod board;
+mod bounds;
 mod cell;
 pub mod figure;
 mod fit;
 mod git;
+mod plan;
 mod quadrant;
 mod recolour;
 mod sequence;
@@ -14,7 +16,7 @@ pub mod turn;
 mod uml;
 
 use mermaid_svg::{
-    ParseError, Theme,
+    ParseError, SyntaxKind, Theme,
     ast::{Diagram, PieDiagram},
     parse_with_meta, render_diagram_with,
 };
@@ -28,17 +30,16 @@ use crate::{
     vega,
 };
 
-/// As much as Mermaid itself takes.
-const MOST: usize = 50_000;
-
 pub fn draw(source: &str, style: &Style) -> Result<Drawing, Mistake> {
-    if source.len() > MOST * 2 {
-        return Err(Mistake::new("this diagram is too long"));
-    }
     let source = &join_quotes(source);
     if let Some(line) = crossed(source) {
-        return Err(Mistake::at(line, "a bracket is closed before it is opened"));
+        return Err(Mistake::at(
+            line,
+            "a bracket is closed before it is opened",
+            "скобка закрыта раньше, чем открыта",
+        ));
     }
+    bounds::source(source)?;
     let (diagram, meta) = parse_with_meta(source).map_err(|error| mistake(error, source))?;
     graph(diagram, meta.title.as_deref(), style)
 }
@@ -134,17 +135,31 @@ fn is_empty(diagram: &Diagram) -> bool {
 
 fn mistake(error: ParseError, source: &str) -> Mistake {
     match error {
-        ParseError::Syntax { message, line, .. } => {
-            Mistake { text: message, line: Some(line_of(source, line.saturating_sub(1))) }
-        }
+        ParseError::Syntax { kind, message, line } => syntax(kind, &message, line_of(source, line.saturating_sub(1))),
         ParseError::UnknownDiagramType(word) => {
             let word: String = word.chars().take(40).collect();
             let line = source.lines().position(|line| line.trim_start().starts_with(&word));
-            Mistake { text: format!("there is no Mermaid diagram called {word}"), line }
+            let mistake = Mistake::new(
+                &format!("Mermaid diagrams of the kind {word} are not supported"),
+                &format!("схемы Mermaid вида {word} не поддерживаются"),
+            );
+            Mistake { line, ..mistake }
         }
         ParseError::Empty => Mistake::empty(),
-        other => Mistake::new(&other.to_string()),
+        _ => Mistake::failed(),
     }
+}
+
+/// The crate says what is wrong in English only.
+pub fn syntax(kind: SyntaxKind, message: &str, line: usize) -> Mistake {
+    let russian = match kind {
+        SyntaxKind::MissingHeader => "первая строка должна называть вид схемы",
+        SyntaxKind::InvalidNumber => "здесь не читается число",
+        SyntaxKind::Unclosed => "скобка, кавычка или блок не закрыты",
+        SyntaxKind::Malformed => "в этой строке чего-то не хватает или что-то лишнее",
+        _ => "эту строку не получается прочитать",
+    };
+    Mistake::at(line, message, russian)
 }
 
 /// The crate takes settings and titles out before it counts lines; this finds the line in the whole source.
@@ -178,6 +193,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
     if is_empty(&diagram) {
         return Err(Mistake::empty());
     }
+    bounds::diagram(&mut diagram)?;
     let tools = Tools::new(style);
     match &diagram {
         Diagram::Sequence(chart) => {
@@ -199,6 +215,9 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
         Diagram::Requirement(chart) => diagram = Diagram::Class(turn::classes(chart, &tools)),
         _ => {}
     }
+    if let Diagram::Gantt(chart) = &mut diagram {
+        plan::calm(chart, &tools)?;
+    }
     let mut care = recolour::Care::default();
     if let Diagram::Class(chart) = &diagram {
         let (chart, own) = uml::turn(chart, title, &tools);
@@ -206,7 +225,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
     }
     care.notes = fit::fit(&mut diagram, &tools);
     let svg =
-        render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|error| Mistake::new(&error.to_string()))?;
+        render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|_| Mistake::failed())?;
     let titled = matches!(
         diagram,
         Diagram::State(_)
@@ -217,6 +236,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
             | Diagram::Architecture(_)
     );
     care.rim = matches!(diagram, Diagram::Architecture(_));
+    care.tight = matches!(diagram, Diagram::Sankey(_));
     care.cells = match diagram {
         Diagram::Treemap(_) => Some(cell::Cells::Treemap),
         Diagram::Packet(_) => Some(cell::Cells::Packet),
@@ -286,6 +306,15 @@ fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
     }
 }
 
+/// Where a drawing of bars may end: as far behind the last one as the first one is from the left.
+fn right_edge(body: &str) -> Option<f32> {
+    let number = |bar: &str, key: &str| bar.split(key).nth(1)?.split('"').next()?.parse::<f32>().ok();
+    let bars = body.split("<rect ").skip(1);
+    let bars = bars.filter_map(|bar| Some((number(bar, "x=\"")?, number(bar, "width=\"")?)));
+    let (left, right) = bars.fold((f32::MAX, 0f32), |(left, right), (x, wide)| (x.min(left), right.max(x + wide)));
+    (left <= right).then_some(left + right)
+}
+
 /// Takes the drawing out of the finished SVG, cleans it and puts it into one of ours.
 fn finish(svg: &str, title: Option<&str>, care: &recolour::Care, tools: &Tools) -> Result<Drawing, Mistake> {
     let whole = || -> Option<(f32, f32, &str)> {
@@ -296,8 +325,12 @@ fn finish(svg: &str, title: Option<&str>, care: &recolour::Care, tools: &Tools) 
         Some((size.next()??, size.next()??, body))
     };
     let Some((width, height, body)) = whole() else {
-        return Err(Mistake::new("this diagram cannot be drawn"));
+        return Err(Mistake::failed());
     };
+    if !width.is_finite() || !height.is_finite() {
+        return Err(Mistake::too_large());
+    }
+    let width = if care.tight { right_edge(body).map_or(width, |edge| edge.min(width)) } else { width };
     let body = recolour::recolour(body, care, tools);
     let title = title.map(|title| lines(title).join(" ")).filter(|title| !title.is_empty());
     let Some(title) = title else {
@@ -309,4 +342,16 @@ fn finish(svg: &str, title: Option<&str>, care: &recolour::Care, tools: &Tools) 
     canvas.text(whole / 2.0, 26.0, &title, Type::new(16.0, tools.paint.ink).middle().bold());
     let body = format!("{}<g transform=\"translate({} 30)\">{body}</g>", canvas.body, num((whole - width) / 2.0));
     Ok(wrap(&body, whole, height + 30.0, &tools.style))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_paper_ends_behind_the_last_bar() {
+        let bars = "<rect x=\"30\" y=\"0\" width=\"10\" height=\"9\" stroke-width=\"1\"/><rect x=\"300\" y=\"0\" width=\"10\"/>";
+        assert_eq!(right_edge(bars), Some(340.0));
+        assert_eq!(right_edge("<path/>"), None);
+    }
 }

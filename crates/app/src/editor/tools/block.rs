@@ -12,7 +12,7 @@ use super::{
     *,
 };
 use crate::{
-    editor::{Bring, keys},
+    editor::{Bring, clipboard::for_others, keys},
     i18n::t,
     settings::Settings,
 };
@@ -314,7 +314,7 @@ impl Editor {
                 c.child(item(
                     "duplicate",
                     IconName::CopyPlus,
-                    t("Duplicate", "Повторить"),
+                    t("Duplicate", "Дублировать"),
                     key("edit.duplicate"),
                     |e, lines, _, cx| {
                         e.with_block(&lines, false, cx);
@@ -329,7 +329,7 @@ impl Editor {
                     |e, lines, _, cx| {
                         e.tools.open = None;
                         let text = e.rope().text(e.start_of(lines.start)..e.end_of(lines.end - 1)).into_owned();
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(for_others(text)));
                         cx.notify();
                     },
                 ))

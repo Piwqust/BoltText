@@ -96,7 +96,7 @@ pub fn bind(cx: &mut App) {
 
 impl Sidebar {
     pub fn new(folders: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("Find in folder", "Найти в папке")));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search in folder", "Найти в папке")));
         let events = cx.subscribe_in(&query, window, |this, _, event: &InputEvent, _, cx| match event {
             InputEvent::Change => this.search(Duration::from_millis(250), cx),
             InputEvent::PressEnter { .. } => this.search(Duration::ZERO, cx),
@@ -202,7 +202,7 @@ impl Sidebar {
             )
         });
         let rows: Vec<_> = rows.collect();
-        let header = section("opened-header", t("Opened files", "Открытые файлы").into(), !folded, &look)
+        let header = section("opened-header", t("Open files", "Открытые файлы").into(), !folded, &look)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.opened_folded = !this.opened_folded;
                 cx.notify();
@@ -309,8 +309,8 @@ impl Render for Edge {
 
 impl Workspace {
     /// The strip of icons and the panel, as they open and close. The title of the window runs over their top.
-    pub(super) fn side_of_window(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
-        let (open, zoom, moved) = (settings.sidebar, settings.interface_zoom, self.sidebar_moved);
+    pub(super) fn side_of_window(&self, shown: Shown, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let (open, zoom, moved) = (shown.sidebar, settings.interface_zoom, self.sidebar_moved);
         let (strip, width) = (RAIL * zoom, settings.sidebar_width * zoom);
         let stays = settings.rail == Rail::Always;
         let closed = if stays { strip } else { 0.0 };
@@ -320,7 +320,7 @@ impl Workspace {
                 .flex_none()
                 .h_full()
                 .bg(look(cx).chrome)
-                .when(stays, |side| side.child(self.rail(true, cx)))
+                .when(stays, |side| side.child(self.rail(true, shown, cx)))
                 .into_any_element();
         }
         let whole = strip + width;
@@ -328,7 +328,7 @@ impl Workspace {
             .w(px(whole))
             .h_full()
             .flex()
-            .child(self.rail(true, cx))
+            .child(self.rail(true, shown, cx))
             .child(div().w(px(width)).h_full().pt(px(TITLE * zoom)).child(self.sidebar.clone()));
         let panel = div().flex_none().h_full().overflow_hidden().bg(look(cx).chrome).child(inside);
         if moved == 0 {
@@ -395,16 +395,16 @@ impl Workspace {
             }
             SidebarEvent::Moved(from, to) => self.moved(from, to, window, cx),
             SidebarEvent::Move(from, to) => {
-                let title = format!("{} «{}»?", t("Move", "Переместить"), name_of(from));
+                let title = format!("{} {}?", t("Move", "Переместить"), quoted(&name_of(from)));
                 let to_folder = to.parent().map(name_of).unwrap_or_default();
-                let body = format!("{} «{to_folder}».", t("It will be in the folder", "Окажется в папке"));
+                let body = format!("{} {}.", t("It will move to", "Новое место — папка"), quoted(&to_folder));
                 let (from, to) = (from.clone(), to.clone());
                 let act: Act = Rc::new(move |this, window, cx| this.move_on_disk(&from, &to, window, cx));
                 self.ask(title, body, vec![(t("Move", "Переместить"), Weight::Main, act)], window, cx);
             }
             SidebarEvent::Remove(path) => {
-                let title = format!("{} «{}»?", t("Delete", "Удалить"), name_of(path));
-                let body = t("It goes to the recycle bin.", "Окажется в корзине Windows, оттуда можно вернуть.");
+                let title = format!("{} {}?", t("Delete", "Удалить"), quoted(&name_of(path)));
+                let body = t("You can restore it from the Recycle Bin.", "Из корзины это можно будет вернуть.");
                 let path = path.clone();
                 let act: Act = Rc::new(move |this, window, cx| this.recycle(&path, window, cx));
                 self.ask(title, body, vec![(t("Delete", "Удалить"), Weight::Danger, act)], window, cx);

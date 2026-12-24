@@ -99,8 +99,8 @@ impl Editor {
 
     pub(super) fn draw_note(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let Some(Open::Note(note)) = &self.tools.open else { return };
-        let missing = t("There is no such note yet", "Такой сноски пока нет");
-        let empty = t("The note is empty", "Сноска пуста");
+        let missing = t("This footnote doesn’t exist yet", "Такой сноски пока нет");
+        let empty = t("The footnote is empty", "Сноска пуста");
         let text = match &note.found {
             Some((_, text)) if text.is_empty() => empty.to_string(),
             Some((_, text)) => text.clone(),

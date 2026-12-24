@@ -1,17 +1,22 @@
 //! What the commands of the window do, and the menus: the large one, that of a text and that of a tab.
 
 use gpui_kit::{
-    Animation, AnimationExt as _, Div, KeyBinding, Stateful, component::menu::PopupMenuItem, ease_out_quint,
+    Animation, AnimationExt as _, Div, KeyBinding, Stateful, assets::IconName, component::menu::PopupMenuItem,
+    ease_out_quint,
 };
 
-use super::{ask::put_theme, *};
+use super::*;
 use crate::{
     commands::{self, Entry, Place},
     editor::spelling::suggestions,
     settings::Appearance,
-    ui::place_of,
+    ui::{icon, place_of},
     win,
 };
+
+/// Opened by the browser of the person, and only when he asks for them. Letterpin itself never goes online.
+const NEWS: &str = "https://github.com/Piwqust/Letterpin/releases";
+const PROBLEMS: &str = "https://github.com/Piwqust/Letterpin/issues/new/choose";
 
 pub fn bind(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("Letterpin"))]);
@@ -70,24 +75,24 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         CloseTab => |this, window, cx| this.close(this.active, window, cx),
         CloseOtherTabs => |this, window, cx| this.close_many(this.active_tab().map(|t| t.id), window, cx),
         CloseSavedTabs => |this, window, cx| this.close_many(None, window, cx),
-        CloseAllTabs => |this, window, cx| {
-            this.close_many(None, window, cx);
-            this.close(0, window, cx);
-        },
+        CloseAllTabs => |this, window, cx| this.close_all(window, cx),
         KeepTab => |this, window, cx| this.keep_tab(cx),
         TabToNewWindow => |this, window, cx| this.tab_to_new_window(window, cx),
         ShowMenu => |this, window, cx| this.open_menu(window, cx),
         CloseWindow => |this, window, cx| window.defer(cx, desk::close),
-        Quit => |this, window, cx| window.defer(cx, |_, cx| desk::quit(cx)),
+        // Not by way of the window: it could not be asked then what is to be written down.
+        Quit => |this, window, cx| cx.defer(desk::quit),
         Find => |this, window, cx| this.open_find(false, window, cx),
         Replace => |this, window, cx| this.open_find(true, window, cx),
-        FindNext => |this, window, cx| this.find_next(true, cx),
-        FindPrevious => |this, window, cx| this.find_next(false, cx),
+        FindNext => |this, window, cx| this.find_next(true, window, cx),
+        FindPrevious => |this, window, cx| this.find_next(false, window, cx),
         ShowSearch => |this, window, cx| this.show_side(sidebar::Side::Search, window, cx),
         Dismiss => |this, window, cx| if this.find.is_some() {
             this.close_find(window, cx)
         } else if this.gallery.is_some() {
             this.close_gallery(window, cx)
+        } else if std::mem::take(&mut this.counts.card) {
+            cx.notify()
         } else {
             cx.propagate()
         },
@@ -98,8 +103,8 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
             this.on_top = !this.on_top;
             win::keep_on_top(win::handle(window), this.on_top);
         },
-        LargerInterface => |this, window, cx| settings::change(cx, |s| s.interface_zoom = (s.interface_zoom + 0.1).min(2.0)),
-        SmallerInterface => |this, window, cx| settings::change(cx, |s| s.interface_zoom = (s.interface_zoom - 0.1).max(0.75)),
+        LargerInterface => |this, window, cx| settings::change(cx, |s| s.interface_zoom = next_zoom(s.interface_zoom, true)),
+        SmallerInterface => |this, window, cx| settings::change(cx, |s| s.interface_zoom = next_zoom(s.interface_zoom, false)),
         NormalInterface => |this, window, cx| settings::change(cx, |s| s.interface_zoom = 1.0),
         FullScreen => |this, window, cx| window.toggle_fullscreen(),
         FollowSystem => |this, window, cx| {
@@ -165,64 +170,236 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
             let file = cx.global::<Settings>().file();
             this.open(vec![Request::new(file)], window, cx);
         },
+        ShowNews => |this, window, cx| cx.open_url(NEWS),
+        ReportProblem => |this, window, cx| cx.open_url(PROBLEMS),
         About => |this, window, cx| this.about(window, cx),
     )
+}
+
+/// What there is to work with just now. One rule for the large menu, for that of the right button and for the list of
+/// commands.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Now {
+    text: bool,
+    markdown: bool,
+    /// The text may be changed.
+    writing: bool,
+    selected: bool,
+    undo: bool,
+    redo: bool,
+    /// It is a file, whatever is in it.
+    file: bool,
+    tabs: usize,
+    preview: bool,
+    unsaved: bool,
+    folder: bool,
+    recent: bool,
+    closed: bool,
+}
+
+impl Now {
+    fn of(editor: &Editor) -> Self {
+        Self {
+            text: true,
+            markdown: editor.is_markdown(),
+            writing: !editor.reading && !editor.file.readonly,
+            selected: editor.has_selection(),
+            undo: editor.can_undo(),
+            redo: editor.can_redo(),
+            file: editor.file.path.is_some(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether this command can do anything.
+    pub(super) fn allows(&self, command: &commands::Command) -> bool {
+        let here = match command.place {
+            Place::Window => true,
+            Place::Text => self.text,
+            Place::Markdown => self.markdown,
+            Place::Code => self.text && !self.markdown,
+        };
+        here && match command.id {
+            "edit.undo" => self.undo,
+            "edit.redo" => self.redo,
+            "edit.cut" => self.writing && self.selected,
+            "edit.copy" | "edit.copy-rich" | "edit.copy-html" => self.selected,
+            "edit.select-all" | "edit.select-word" | "edit.select-line" => true,
+            "view.fold" | "view.fold-all" | "view.unfold-all" => true,
+            "edit.replace" => self.writing,
+            // Everything else that is done in a text changes it.
+            _ if command.place != Place::Window => self.writing,
+            "file.save" | "file.save-as" | "file.print" => self.text,
+            "file.export-html" | "file.export-pdf" | "file.export-pandoc" => self.text,
+            "edit.find" | "edit.find-next" | "edit.find-previous" | "go.line" | "view.reading" => self.text,
+            "text.language" | "text.encoding" | "text.crlf" | "text.lf" => self.text,
+            "view.source" | "view.reload-images" | "go.heading" => self.markdown,
+            "view.fold-outline" | "view.unfold-outline" => self.markdown,
+            "file.reload" => self.text && self.file,
+            "file.move" | "file.rename" | "file.reveal" => self.file,
+            "file.reveal-in-sidebar" | "file.copy-path" => self.file,
+            "file.save-all" => self.unsaved,
+            "file.close-folder" => self.folder,
+            "file.search-recent" | "file.clear-recent" => self.recent,
+            "file.close-tab" | "tabs.close-all" | "tabs.close-saved" | "tabs.to-window" => self.tabs > 0,
+            "file.close-other-tabs" | "tabs.next" | "tabs.previous" => self.tabs > 1,
+            "tabs.keep" => self.preview,
+            "tabs.reopen" => self.closed,
+            id => match id.strip_prefix("tabs.").and_then(|number| number.parse::<usize>().ok()) {
+                Some(number) => number <= self.tabs,
+                None => true,
+            },
+        }
+    }
+}
+
+/// How a row of a menu is marked at its left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    /// No row of this menu is.
+    None,
+    Off,
+    On,
+}
+
+/// A row of a menu: what it does, and its key at the right edge. The rows of the kit give way in a menu that is higher
+/// than the window, and their keys do not end on one line.
+fn any_row(label: SharedString, key: SharedString, mark: Mark, idle: bool) -> PopupMenuItem {
+    let on = |label: &str| SharedString::from(format!("{label}, {}", t("on", "включено")));
+    let spoken = if mark == Mark::On { on(&label) } else { label.clone() };
+    let row = PopupMenuItem::element(move |_, cx| {
+        let look = look(cx);
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .when(mark != Mark::None, |row| {
+                let check = icon(IconName::Check, 13.0).text_color(if idle { look.faint } else { look.accent });
+                row.child(div().w(u(20.0)).flex_none().when(mark == Mark::On, |place| place.child(check)))
+            })
+            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .when(!key.is_empty(), |row| {
+                let ink = if idle { look.faint } else { look.soft };
+                row.child(div().flex_none().pl(u(20.0)).text_size(u(12.0)).text_color(ink).child(key.clone()))
+            })
+    });
+    row.accessibility_label(spoken).disabled(idle)
+}
+
+/// A row without a key. What it does is still to be said.
+pub(super) fn plain_row(label: impl Into<SharedString>, idle: bool) -> PopupMenuItem {
+    any_row(label.into(), SharedString::default(), Mark::None, idle)
+}
+
+/// A row that does the same as a key. `focus`: where it is to be done.
+pub(super) fn row(
+    label: impl Into<SharedString>,
+    key: SharedString,
+    mark: Mark,
+    idle: bool,
+    action: Box<dyn gpui_kit::Action>,
+    focus: FocusHandle,
+) -> PopupMenuItem {
+    any_row(label.into(), key, mark, idle).on_click(move |_, window, cx| {
+        window.focus(&focus, cx);
+        window.dispatch_action(action.boxed_clone(), cx);
+    })
+}
+
+/// How high a menu may be. One that does not fit ends in the middle of a row: so one sees that it goes on. `rows`: a
+/// line between two rows is `false`. `rem`: the size of the letters all sizes of a menu are counted in.
+fn height_of(rows: impl Iterator<Item = bool>, most: f32, rem: f32) -> f32 {
+    let (mut y, mut cut) = (0.25 * rem, most);
+    for is_row in rows {
+        let height = if is_row { 1.625 * rem } else { 2.0 + 0.25 * rem };
+        if is_row && y + height / 2.0 <= most {
+            cut = y + height / 2.0;
+        }
+        y += height + 0.125 * rem;
+    }
+    if y + 0.125 * rem <= most { most } else { cut }
 }
 
 /// What a menu has to know. It is gathered before the menu is built, while the window can still be asked.
 struct Facts {
     /// Switches that are on, by the names of their commands.
     on: Vec<&'static str>,
-    /// Commands that can do nothing now.
-    idle: Vec<&'static str>,
+    now: Now,
     recent: Vec<PathBuf>,
-    theme: &'static str,
+    /// Where the commands are to be done.
+    focus: FocusHandle,
     view: gpui_kit::WeakEntity<Workspace>,
+    /// The height there is for a menu.
+    most: f32,
 }
 
-fn entries(
-    mut menu: PopupMenu,
-    list: &'static [Entry],
-    facts: &Rc<Facts>,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    for entry in list {
-        menu = match entry {
+impl Facts {
+    /// Whether nothing in this menu can be done.
+    fn is_idle(&self, list: &[Entry]) -> bool {
+        list.iter().all(|entry| match entry {
+            Entry::Do(id) => commands::by_id(id).is_none_or(|command| !self.now.allows(command)),
+            Entry::More(_, _, inside) => self.is_idle(inside),
+            Entry::Line => true,
+            Entry::Recent => self.recent.is_empty(),
+        })
+    }
+
+    fn row(&self, command: &commands::Command, marks: bool, cx: &App) -> PopupMenuItem {
+        let mark = match marks {
+            true if self.on.contains(&command.id) => Mark::On,
+            true => Mark::Off,
+            false => Mark::None,
+        };
+        let key = commands::shown_key(command, cx);
+        row(command.title(), key, mark, !self.now.allows(command), command.action(), self.focus.clone())
+    }
+
+    /// The menu of a list of commands.
+    fn menu(self: &Rc<Self>, list: &'static [Entry], window: &mut Window, cx: &mut App) -> Entity<PopupMenu> {
+        let facts = self.clone();
+        let rows = list.iter().flat_map(|entry| match entry {
+            Entry::Recent => vec![true; self.recent.len().max(1)],
+            entry => vec![!matches!(entry, Entry::Line)],
+        });
+        let high = height_of(rows, self.most, window.rem_size().into());
+        PopupMenu::build(window, cx, move |menu, window, cx| {
+            let menu = menu.min_w(window.rem_size() * 16.0).max_h(px(high)).scrollable(true);
+            facts.fill(menu, list, window, cx)
+        })
+    }
+
+    fn fill(
+        self: &Rc<Self>,
+        menu: PopupMenu,
+        list: &'static [Entry],
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let marks = list.iter().any(|entry| matches!(entry, Entry::Do(id) if self.on.contains(id)));
+        list.iter().fold(menu, |menu, entry| match entry {
             Entry::Line => menu.separator(),
-            Entry::Do(id) => {
-                let Some(command) = commands::by_id(id).filter(|c| c.is_here()) else { continue };
-                menu.menu_with_check_and_disabled(
-                    command.title(),
-                    facts.on.contains(id),
-                    command.action(),
-                    facts.idle.contains(id),
-                )
-            }
+            Entry::Do(id) => match commands::by_id(id).filter(|c| c.is_here()) {
+                Some(command) => menu.item(self.row(command, marks, cx)),
+                None => menu,
+            },
             Entry::More(english, russian, inside) => {
-                let facts = facts.clone();
-                menu.submenu(t(english, russian), window, cx, move |menu, window, cx| {
-                    entries(menu, inside, &facts, window, cx)
-                })
+                let more = PopupMenuItem::submenu(t(english, russian), self.menu(inside, window, cx));
+                menu.item(more.disabled(self.is_idle(inside)))
             }
-            Entry::Recent if facts.recent.is_empty() => {
-                menu.item(PopupMenuItem::new(t("Nothing yet", "Пока ничего")).disabled(true))
+            Entry::Recent if self.recent.is_empty() => {
+                menu.item(plain_row(t("Nothing yet", "Пока ничего"), true))
             }
-            Entry::Recent => facts.recent.iter().fold(menu, |menu, path| {
-                let (view, open) = (facts.view.clone(), path.clone());
+            Entry::Recent => self.recent.iter().fold(menu, |menu, path| {
+                let (view, open) = (self.view.clone(), path.clone());
                 let title = format!("{}  —  {}", name_of(path), place_of(path));
-                menu.item(PopupMenuItem::new(title).on_click(move |_, window, cx| {
+                menu.item(plain_row(title, false).on_click(move |_, window, cx| {
                     let request = Request::new(open.clone());
                     let _ = view.update(cx, |this, cx| this.open(vec![request], window, cx));
                 }))
             }),
-            Entry::Themes { dark } => theme::all().filter(|entry| entry.dark == *dark).fold(menu, |menu, entry| {
-                let item = PopupMenuItem::new(entry.title).checked(entry.name == facts.theme);
-                menu.item(item.on_click(move |_, _, cx| settings::change(cx, |s| put_theme(s, entry.name, entry.dark))))
-            }),
-        };
+        })
     }
-    menu
 }
 
 /// What the right button offers in a text.
@@ -233,11 +410,14 @@ pub(super) fn editor_menu(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let editor = shown.read(cx);
-    let (selected, markdown, focus) = (editor.has_selection(), editor.is_markdown(), editor.focus.clone());
-    let reading = editor.reading;
-    let put = |menu: PopupMenu, id: &str, enabled: bool| match commands::by_id(id) {
-        Some(command) => menu.menu_with_disabled(command.title(), command.action(), !enabled),
-        None => menu,
+    let (now, focus, reading) = (Now::of(editor), editor.focus.clone(), editor.reading);
+    let keys = focus.clone();
+    let put = |menu: PopupMenu, id: &str, cx: &App| match commands::by_id(id) {
+        Some(command) => {
+            let (key, idle) = (commands::shown_key(command, cx), !now.allows(command));
+            menu.item(row(command.title(), key, Mark::None, idle, command.action(), keys.clone()))
+        }
+        None => menu.separator(),
     };
     let mistake = editor.mistake_here().filter(|_| !reading);
     let most = crate::frame::room(window).height - px(40.0);
@@ -246,28 +426,29 @@ pub(super) fn editor_menu(
         Some((range, word)) => spelling_menu(menu, shown, range, word, cx),
         None => menu,
     };
-    let menu = put(menu, "edit.cut", selected && !reading);
-    let menu = put(menu, "edit.copy", selected);
-    let menu = put(menu, "edit.paste", !reading);
-    let menu = if markdown {
-        let menu = put(menu, "edit.copy-rich", selected);
-        let menu = put(menu, "edit.copy-html", selected);
-        put(menu, "edit.paste-plain", !reading)
+    let first: &[&str] = if now.markdown {
+        &["edit.cut", "edit.copy", "edit.paste", "edit.copy-rich", "edit.copy-html", "edit.paste-plain", ""]
     } else {
-        menu
+        &["edit.cut", "edit.copy", "edit.paste", ""]
     };
-    let menu = menu.separator();
+    let menu = first.iter().fold(menu, |menu, id| put(menu, id, cx));
     let menu = if reading {
         menu
-    } else if markdown {
+    } else if now.markdown {
         let state = Rc::new(shown.read(cx).format_state());
         let make = |list: &'static [&'static str]| {
             let (focus, state) = (focus.clone(), state.clone());
-            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-                list.iter().fold(menu.action_context(focus.clone()), |menu, id| match commands::by_id(id) {
+            move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+                let marks = list.iter().any(|id| state.is_on(id) == Some(true));
+                list.iter().fold(menu, |menu, id| match commands::by_id(id) {
                     Some(command) => {
-                        let on = state.is_on(id) == Some(true);
-                        menu.menu_with_check(command.title(), on, command.action())
+                        let mark = match marks {
+                            true if state.is_on(id) == Some(true) => Mark::On,
+                            true => Mark::Off,
+                            false => Mark::None,
+                        };
+                        let (key, idle) = (commands::shown_key(command, cx), !now.allows(command));
+                        menu.item(row(command.title(), key, mark, idle, command.action(), focus.clone()))
                     }
                     None => menu.separator(),
                 })
@@ -308,17 +489,15 @@ pub(super) fn editor_menu(
             .submenu(commands::group_title("paragraph"), window, cx, block)
             .separator();
         let above = Box::new(crate::editor::keys::ParagraphBefore);
-        let menu = menu.menu(t("New paragraph above", "Новый абзац выше"), above);
-        let menu = put(menu, "edit.create-paragraph", true);
-        let menu = put(menu, "edit.duplicate", true);
-        put(menu, "edit.delete-paragraph", true).separator()
+        let label = t("New paragraph above", "Новый абзац выше");
+        let menu = menu.item(row(label, SharedString::default(), Mark::None, !now.writing, above, focus.clone()));
+        ["edit.create-paragraph", "edit.duplicate", "edit.delete-paragraph", ""]
+            .iter()
+            .fold(menu, |menu, id| put(menu, id, cx))
     } else {
-        let menu = put(menu, "edit.comment", true);
-        let menu = put(menu, "edit.copy-line-down", true);
-        put(menu, "edit.delete-line", true).separator()
+        ["edit.comment", "edit.copy-line-down", "edit.delete-line", ""].iter().fold(menu, |menu, id| put(menu, id, cx))
     };
-    let menu = put(menu, "edit.find", true);
-    put(menu, "edit.select-all", true)
+    ["edit.find", "edit.select-all"].iter().fold(menu, |menu, id| put(menu, id, cx))
 }
 
 /// Better words for a mistake, and what to do if it is none.
@@ -332,41 +511,58 @@ fn spelling_menu(
     let words = suggestions(&word, cx);
     let menu =
         if words.is_empty() {
-            menu.item(PopupMenuItem::new(t("No better word found", "Похожих слов нет")).disabled(true))
+            menu.item(plain_row(t("No suggestions", "Нет вариантов"), true))
         } else {
             words.into_iter().fold(menu, |menu, better| {
                 let (editor, range) = (editor.clone(), range.clone());
-                menu.item(PopupMenuItem::new(better.clone()).on_click(move |_, _, cx| {
+                menu.item(plain_row(better.clone(), false).on_click(move |_, _, cx| {
                     editor.update(cx, |editor, cx| editor.put_word(range.clone(), &better, cx))
                 }))
             })
         };
     let accept = |label: &'static str, for_good: bool| {
         let (editor, word) = (editor.clone(), word.clone());
-        PopupMenuItem::new(label)
+        plain_row(label, false)
             .on_click(move |_, _, cx| editor.update(cx, |editor, cx| editor.accept_word(word.clone(), for_good, cx)))
     };
     menu.separator()
         .item(accept(t("Add to the dictionary", "Добавить в словарь"), true))
-        .item(accept(t("Skip this word", "Пропускать это слово"), false))
+        .item(accept(t("Ignore word", "Пропускать это слово"), false))
         .separator()
 }
 
-/// What the right button offers on a tab.
-pub(super) fn tab_menu(menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>) -> PopupMenu {
-    menu.menu(t("Close", "Закрыть"), Box::new(CloseTab))
-        .menu(t("Close others", "Закрыть остальные"), Box::new(CloseOtherTabs))
-        .menu(t("Close saved", "Закрыть сохранённые"), Box::new(CloseSavedTabs))
-        .menu(t("Close all", "Закрыть все"), Box::new(CloseAllTabs))
-        .menu(t("Reopen closed tab", "Вернуть закрытую вкладку"), Box::new(ReopenTab))
-        .separator()
-        .menu(t("Move to a new window", "Перенести в новое окно"), Box::new(TabToNewWindow))
-        .menu(t("Reading mode", "Режим чтения"), Box::new(ToggleReading))
-        .separator()
-        .menu(t("Rename…", "Переименовать…"), Box::new(RenameFile))
-        .menu(t("Copy path", "Скопировать путь"), Box::new(CopyPath))
-        .menu(t("Show in Explorer", "Показать в проводнике"), Box::new(RevealFile))
-        .menu(t("Show in the side panel", "Показать в боковой панели"), Box::new(RevealInSidebar))
+/// What the right button offers on a tab, which is in front by then.
+pub(super) fn tab_menu(menu: PopupMenu, now: Now, focus: FocusHandle, cx: &App) -> PopupMenu {
+    let list = [
+        "file.close-tab",
+        "file.close-other-tabs",
+        "tabs.close-saved",
+        "tabs.close-all",
+        "tabs.reopen",
+        "",
+        "tabs.keep",
+        "tabs.to-window",
+        "view.reading",
+        "",
+        "file.rename",
+        "file.copy-path",
+        "file.reveal",
+        "file.reveal-in-sidebar",
+    ];
+    list.iter().fold(menu.action_context(focus.clone()), |menu, id| match commands::by_id(id) {
+        Some(command) => {
+            let (key, idle) = (commands::shown_key(command, cx), !now.allows(command));
+            menu.item(row(command.title(), key, Mark::None, idle, command.action(), focus.clone()))
+        }
+        None => menu.separator(),
+    })
+}
+
+/// The next size of the interface: whole tenths, so that 100 % is met on every way.
+fn next_zoom(zoom: f32, up: bool) -> f32 {
+    let tenths = zoom * 10.0;
+    let next = if up { (tenths + 0.01).floor() + 1.0 } else { (tenths - 0.01).ceil() - 1.0 };
+    (next / 10.0).clamp(0.75, 2.0)
 }
 
 /// Comes in softly.
@@ -379,12 +575,10 @@ pub(super) fn appear(id: &'static str, content: impl IntoElement) -> impl IntoEl
 }
 
 impl Workspace {
-    fn facts(&self, cx: &mut Context<Self>) -> Facts {
+    fn facts(&self, most: f32, cx: &mut Context<Self>) -> Facts {
         let settings = cx.global::<Settings>();
         let editor = self.editor().map(|e| e.read(cx));
-        let markdown = editor.is_some_and(|e| e.is_markdown());
         let ending = editor.map(|e| e.file.ending);
-        let path = self.active_path(cx).is_some();
         let switches = [
             ("file.auto-save", settings.auto_save),
             ("window.on-top", self.on_top),
@@ -403,31 +597,37 @@ impl Workspace {
             ("text.crlf", ending == Some(LineEnding::CrLf)),
             ("text.lf", ending == Some(LineEnding::Lf)),
         ];
-        let idle = |command: &&'static commands::Command| {
-            let of_text = command.place != Place::Window
-                || matches!(command.group(), "text")
-                || matches!(command.id, "file.save" | "file.save-as" | "view.reading" | "view.reload-images")
-                || matches!(command.id, "edit.find" | "edit.find-next" | "edit.find-previous" | "edit.replace");
-            let of_markdown = command.place == Place::Markdown
-                || matches!(command.id, "view.source" | "file.export-html" | "file.export-pdf" | "file.export-pandoc")
-                || command.id == "file.print";
-            let of_file = matches!(command.id, "file.move" | "file.rename" | "file.reveal" | "file.copy-path");
-            let no_folder = command.id == "file.close-folder" && self.sidebar.read(cx).given().is_empty();
-            of_text && editor.is_none()
-                || of_markdown && !markdown
-                || command.place == Place::Code && markdown
-                || of_file && !path
-                || no_folder
-        };
         let state = editor.filter(|e| e.is_markdown()).map(|e| e.format_state());
         let written = commands::COMMANDS.iter().map(|c| c.id);
         let written = written.filter(|id| state.as_ref().is_some_and(|s| s.is_on(id) == Some(true)));
         Facts {
             on: switches.into_iter().filter(|s| s.1).map(|s| s.0).chain(written).collect(),
-            idle: commands::COMMANDS.iter().filter(idle).map(|c| c.id).collect(),
+            now: self.now(cx),
             recent: cx.global::<desk::Desk>().recent.iter().take(12).cloned().collect(),
-            theme: look(cx).name,
+            focus: self.focus_handle(cx),
             view: cx.entity().downgrade(),
+            most,
+        }
+    }
+
+    /// What there is to work with.
+    pub(super) fn now(&self, cx: &App) -> Now {
+        self.now_in(self.active, cx)
+    }
+
+    /// The same as it is when that tab stands in front.
+    pub(super) fn now_in(&self, at: usize, cx: &App) -> Now {
+        let tab = self.tabs.get(at);
+        let editor = tab.and_then(|tab| if let Page::Text(text) = &tab.page { Some(Now::of(text.read(cx))) } else { None });
+        Now {
+            file: tab.is_some_and(|tab| tab.path(cx).is_some()),
+            tabs: self.tabs.len(),
+            preview: tab.is_some_and(|tab| tab.preview),
+            unsaved: self.tabs.iter().any(|tab| self.is_unsaved(tab, cx)),
+            folder: !self.sidebar.read(cx).given().is_empty(),
+            recent: !cx.global::<desk::Desk>().recent.is_empty(),
+            closed: !self.closed.is_empty(),
+            ..editor.unwrap_or_default()
         }
     }
 
@@ -437,16 +637,21 @@ impl Workspace {
             self.focus_page(window, cx);
             return cx.notify();
         }
-        let (facts, focus) = (Rc::new(self.facts(cx)), self.focus_handle(cx));
-        let most = crate::frame::room(window).height - px(60.0);
+        let most = f32::from(crate::frame::room(window).height) - TITLE * cx.global::<Settings>().interface_zoom - 8.0;
+        let facts = Rc::new(self.facts(most, cx));
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
-            commands::MENUS.iter().fold(menu.min_w(px(170.0)), |menu, (group, list)| {
-                let (facts, focus) = (facts.clone(), focus.clone());
-                menu.submenu(commands::group_title(group), window, cx, move |menu, window, cx| {
-                    let menu = menu.action_context(focus.clone()).min_w(px(260.0)).max_h(most).scrollable(true);
-                    entries(menu, list, &facts, window, cx)
-                })
-            })
+            let rows = commands::MENUS.iter().map(|_| true).chain([false, true]);
+            let high = height_of(rows, most, window.rem_size().into());
+            let menu = menu.min_w(window.rem_size() * 11.0).max_h(px(high)).scrollable(true);
+            let menu = commands::MENUS.iter().fold(menu, |menu, (group, list)| {
+                let inside = PopupMenuItem::submenu(commands::group_title(group), facts.menu(list, window, cx));
+                menu.item(inside.disabled(facts.is_idle(list)))
+            });
+            // Looked for more often than anything else: not a step further away than it has to be.
+            match commands::by_id("file.preferences") {
+                Some(command) => menu.separator().item(facts.row(command, false, cx)),
+                None => menu,
+            }
         });
         cx.subscribe_in(&menu, window, |this, _, _: &gpui_kit::DismissEvent, window, cx| {
             this.menu = None;
@@ -577,9 +782,61 @@ impl Workspace {
         }
     }
 
-    fn find_next(&mut self, forward: bool, cx: &mut Context<Self>) {
+    fn find_next(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing is being looked for yet: here is where one says what.
+        if self.find.is_none() {
+            return self.open_find(false, window, cx);
+        }
         if let Some(editor) = self.editor() {
             editor.clone().update(cx, |editor, cx| editor.find_next(forward, cx));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_that_does_not_fit_ends_in_the_middle_of_a_row() {
+        let rows = |count: usize| std::iter::repeat_n(true, count);
+        // Ten rows of 26 points with 2 between them and 4 around them.
+        assert_eq!(height_of(rows(10), 400.0, 16.0), 400.0);
+        let high = height_of(rows(10), 200.0, 16.0);
+        assert!((160.0..=200.0).contains(&high) && ((high - 4.0) % 28.0 - 13.0).abs() < 0.01, "{high}");
+        // A line is no place to end.
+        assert_eq!(height_of([true, false, true].into_iter(), 36.0, 16.0), 17.0);
+    }
+
+    #[test]
+    fn the_interface_grows_and_shrinks_by_way_of_its_usual_size() {
+        let mut zoom = 0.75;
+        let mut seen = Vec::new();
+        for _ in 0..14 {
+            zoom = next_zoom(zoom, true);
+            seen.push(zoom);
+        }
+        assert!(seen.contains(&1.0) && zoom == 2.0, "{seen:?}");
+        for _ in 0..14 {
+            zoom = next_zoom(zoom, false);
+        }
+        assert_eq!(zoom, 0.75);
+    }
+
+    #[test]
+    fn what_can_be_done_depends_on_what_is_there() {
+        let allowed = |now: Now, id: &str| now.allows(commands::by_id(id).unwrap());
+        let nothing = Now::default();
+        for id in ["file.save", "edit.cut", "edit.undo", "format.strong", "edit.comment", "file.rename", "tabs.1"] {
+            assert!(!allowed(nothing, id), "{id}");
+        }
+        for id in ["file.new-tab", "file.open", "file.preferences", "file.quit", "theme.choose", "text.font"] {
+            assert!(allowed(nothing, id), "{id}");
+        }
+        let code = Now { text: true, writing: true, tabs: 2, ..nothing };
+        assert!(allowed(code, "edit.comment") && allowed(code, "file.export-html") && allowed(code, "tabs.2"));
+        assert!(!allowed(code, "format.strong") && !allowed(code, "tabs.3") && !allowed(code, "edit.copy"));
+        let read = Now { text: true, markdown: true, selected: true, ..nothing };
+        assert!(allowed(read, "edit.copy") && !allowed(read, "edit.cut") && !allowed(read, "format.strong"));
     }
 }
