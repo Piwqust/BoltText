@@ -106,7 +106,6 @@ Set-ItemProperty -LiteralPath $entry -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty -LiteralPath $entry -Name NoRepair -Value 1 -Type DWord
 
 # ---- the default for text
-$refused = @()
 if (-not $NoDefaults) {
     foreach ($id in $kinds.Keys) {
         foreach ($type in $kinds[$id].Types.Split(' ')) {
@@ -114,20 +113,31 @@ if (-not $NoDefaults) {
             $with = "$classes\$type\OpenWithProgids"
             if (-not (Test-Path -LiteralPath $with)) { New-Item -Path $with -Force | Out-Null }
             Set-ItemProperty -LiteralPath $with -Name $id -Value ''
-            # A program chosen by hand stands above all this. The choice is taken back, not forged: Windows seals it. If
-            # Windows does not allow that, it stays, and the settings of Windows are the place to change it.
-            $choice = "$choices\$type\UserChoice"
-            if (Test-Path -LiteralPath $choice) {
-                try { Remove-Item -LiteralPath $choice -Force -ErrorAction Stop } catch { $refused += $type }
-            }
         }
     }
 }
-Add-Type -Namespace Folio -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);'
+Add-Type -Namespace Folio -Name Shell -MemberDefinition @'
+[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint f, IntPtr a, IntPtr b);
+[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+public static extern int AssocQueryString(int flags, int what, string type, string verb, System.Text.StringBuilder text, ref uint size);
+'@
 [Folio.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-
 Write-Output "Folio is in $installed"
-if ($refused) {
-    Write-Output "Windows keeps the old program for: $($refused -join ' ')"
-    Write-Output 'Settings > Apps > Default apps > Folio is the place to change these.'
+if ($NoDefaults) { return }
+
+# A program chosen by hand stands above all this, and where several programs know a type, Windows wants the person to
+# choose. Neither is touched: such a choice is sealed, and once deleted it could not be put back.
+$ours = @(); $ask = @()
+foreach ($id in $kinds.Keys) {
+    foreach ($type in $kinds[$id].Types.Split(' ')) {
+        $size = [uint32]1024
+        $text = New-Object System.Text.StringBuilder 1024
+        $answer = [Folio.Shell]::AssocQueryString(0, 2, $type, 'open', $text, [ref]$size)
+        if ($answer -eq 0 -and $text.ToString() -eq $installed) { $ours += $type } else { $ask += $type }
+    }
+}
+Write-Output "Windows opens $($ours.Count) types with it."
+if ($ask) {
+    Write-Output "Windows wants you to confirm Folio for: $($ask -join ' ')"
+    Write-Output 'Settings > Apps > Default apps > Folio, or: right click on a file > Open with > Choose another app > Folio > Always'
 }
