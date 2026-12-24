@@ -9,7 +9,7 @@ mod math;
 
 use std::{fmt::Write as _, path::PathBuf};
 
-pub use body::{file_address, for_pandoc};
+pub use body::{file_address, for_pandoc, plain};
 
 use crate::syntax::Language;
 

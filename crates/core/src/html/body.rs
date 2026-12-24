@@ -12,7 +12,7 @@ use std::{
 use base64::Engine as _;
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd, html};
 
-use super::{Body, Marks, Purpose, anchor, clean::clean, code, escape, is_script, math::Math};
+use super::{Body, Marks, Purpose, anchor, clean, code, escape, is_script, math::Math};
 use crate::{
     file::is_far,
     markdown::{MetaForm, address_end, formulas, front, parse_options},
@@ -57,9 +57,11 @@ pub fn make(text: &str, body: &Body) -> Made {
         writer.event(event, &text[range]);
     }
     let mut html = writer.finish();
-    if writer.has_own_html && body.purpose != Purpose::Page {
-        // A page of ours forbids whatever is in it to run. Here it goes to somebody who does not.
-        html = clean(&html);
+    // A page of ours forbids whatever is in it to run; elsewhere nobody does. But no rule of a page keeps the browser from
+    // being sent away.
+    let guarded = body.purpose == Purpose::Page;
+    if writer.has_own_html && (!guarded || clean::leads_away(&html)) {
+        html = clean::clean(&html, guarded);
     }
     if body.purpose == Purpose::Paste {
         // What is written in the text itself has no such signs any more.
@@ -884,14 +886,16 @@ fn local(address: &str, folder: &Path) -> Option<PathBuf> {
     Some(folder.join(path.split(['?', '#']).next().unwrap_or_default()))
 }
 
-/// `a%20b` as `a b`.
-fn plain(address: &str) -> String {
+/// `a%20b` as `a b`. An address that is no text then stays as it is.
+pub fn plain(address: &str) -> String {
     let bytes = address.as_bytes();
     let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
     while at < bytes.len() {
         let code = (bytes[at] == b'%')
             .then(|| address.get(at + 1..at + 3))
             .flatten()
+            // A number may have a "+" before it, a code may not.
+            .filter(|hex| !hex.starts_with('+'))
             .and_then(|hex| u8::from_str_radix(hex, 16).ok());
         match code {
             Some(byte) => {

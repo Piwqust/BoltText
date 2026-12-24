@@ -133,8 +133,9 @@ fn nothing_in_a_text_runs() {
         let tags: Vec<String> = html.split('<').skip(1).map(|t| t.split('>').next().unwrap().to_lowercase()).collect();
         assert!(!tags.iter().any(|t| t.starts_with("a href=\"javascript") || t.contains("vbscript:")), "{html}");
         assert!(html.contains("https://e.org/javascript:x") && html.contains('g') && html.contains('l'), "{html}");
+        assert!(!tags.iter().any(|t| t.starts_with("base") || t.starts_with("meta")), "{html}");
         if purpose == Purpose::Page {
-            // Here the page itself forbids it.
+            // The rest the page itself forbids.
             continue;
         }
         for bad in ["script", "base", "meta", "object", "/script"] {
@@ -154,6 +155,47 @@ fn nothing_in_a_text_runs() {
     // A text without tags of its own is written as it always was.
     let source = Body { purpose: Purpose::Source, ..Body::default() };
     assert_eq!(piece("a  \nb & *c*", &source), "<p>a<br />\nb &amp; <em>c</em></p>\n");
+}
+
+#[test]
+fn a_page_does_not_send_its_reader_away() {
+    let of = |text: &str| {
+        let page = page(text, &Body::default(), &Page::default());
+        page.split_once("<article>").unwrap().1.to_string()
+    };
+    for bad in [
+        "<META http-equiv=refresh content='0;url=https://e.org'>",
+        "words <meta\nhttp-equiv=\"refresh\"\ncontent=\"0;url=https://e.org\"> words",
+        "<div>\n<meta http-equiv=\"refresh\"\n content=\"0;url=https://e.org\">\n</div>",
+        "<base\nhref=\"https://e.org/\">",
+        "<noscript><meta http-equiv=refresh content='0;url=https://e.org'></noscript>",
+        "<svg><desc><meta http-equiv=refresh content='0;url=https://e.org'></desc></svg>",
+    ] {
+        let text = format!("# A\n\n[a](#a) $\\sqrt{{x}}$\n\n{bad}\n\n<b title=\"b\">c</b><br>\n\n```rust\nlet a;\n```\n");
+        let html = of(&text);
+        assert!(!html.contains("e.org") && !clean::leads_away(&html), "{bad}: {html}");
+        for stays in ["<h1 id=\"a\">A</h1>", "href=\"#a\"", " viewBox=\"", "<b title=\"b\">c</b><br>", ">let</span>"] {
+            assert!(html.contains(stays), "{stays} beside {bad}: {html}");
+        }
+    }
+    // The words alone are no tags, and a page without such tags is left as it is.
+    assert!(of("`<meta>` and \\<base href=x>").contains("&lt;meta&gt;"));
+    assert!(of("<object data=\"a.pdf\"></object><br/>").contains("<object data=\"a.pdf\"></object><br/>"));
+}
+
+#[test]
+fn codes_in_addresses() {
+    for (address, wanted) in [
+        ("a%20b%2Fc %D0%B0", "a b/c а"),
+        ("100%", "100%"),
+        ("%zz%4", "%zz%4"),
+        ("50%+1", "50%+1"),
+        ("%ж", "%ж"),
+        ("%FF", "%FF"),
+        ("", ""),
+    ] {
+        assert_eq!(plain(address), wanted, "{address}");
+    }
 }
 
 #[test]
