@@ -397,6 +397,8 @@ impl Doc {
             lists: old.lists,
             align: old.align,
             touched: true,
+            // None of their own, and in their place among those of the others.
+            inlines: (old.inlines.1, old.inlines.1),
             ..Line::new(kind)
         };
         self.lines.splice((first + 1).min(end)..end, std::iter::repeat_n(new, change.lines_inserted));
@@ -764,6 +766,11 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_over_two_lines_has_a_title_in_one() {
+        assert_eq!(parse("a *b*\nc $x\ny$\n===").headings[0].title, "a b c x y");
+    }
+
+    #[test]
     fn code_ends_where_its_fence_ends() {
         use LineKind::Code;
         let part = |text: &str, line: usize| match parse(text).line(line).kind {
@@ -1029,6 +1036,8 @@ mod tests {
                 assert!(text.get(inline.range.clone()).is_some());
             }
             start += line.len() + 1;
+            // Those of any lines together are one piece.
+            let _ = (doc.inlines_of(0..n + 1), doc.inlines_of(n..doc.lines.len()));
         }
         // Blocks follow one another and are in the text; every line of a formula or of HTML knows its block.
         let count = doc.lines.len();

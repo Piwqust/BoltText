@@ -149,10 +149,12 @@ impl<'a> Reader<'a> {
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
-        if let Some(title) = &mut self.title
-            && let Event::Text(text) | Event::Code(text) | Event::InlineMath(text) = &event
-        {
-            title.push_str(text);
+        if let Some(title) = &mut self.title {
+            match &event {
+                Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => title.push_str(&text.replace('\n', " ")),
+                Event::SoftBreak | Event::HardBreak => title.push(' '),
+                _ => {}
+            }
         }
         if let Event::Text(text) = &event {
             let source = &self.text[range.clone()];

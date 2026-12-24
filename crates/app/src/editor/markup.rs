@@ -706,7 +706,7 @@ impl Editor {
 
     /// The last place in the block that ends with this line where one would go on writing.
     fn last_place(&self, doc: &Doc, line: usize) -> usize {
-        match doc.line(line).kind {
+        let place = match doc.line(line).kind {
             LineKind::Code { code, .. } => {
                 let body = doc.codes[code as usize].body();
                 if body.is_empty() { self.end_of(line) } else { self.end_of(body.end - 1) }
@@ -717,7 +717,9 @@ impl Editor {
             }
             LineKind::Underline(_) => self.end_of(line.saturating_sub(1)),
             _ => self.end_of(line),
-        }
+        };
+        // Code that nobody has closed goes on below it.
+        place.min(self.end_of(line))
     }
 
     fn cut_to(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
