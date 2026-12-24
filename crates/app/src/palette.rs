@@ -4,7 +4,7 @@ use std::{ops::Range, path::PathBuf};
 
 use folio_core::{Charset, search::fuzzy, syntax::Language};
 use gpui_kit::{
-    Action, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
+    Action, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyBinding,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, UniformListScrollHandle, Window, actions,
     assets::IconName,
@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    glide::Glide,
     i18n::t,
     theme::{look, u},
     ui::{icon, marked},
@@ -41,7 +42,6 @@ pub enum What {
     Run(Box<dyn Action>),
     Open(PathBuf),
     Line(usize),
-    Theme(&'static str, bool),
     Language(Language),
     Charset(Charset),
     LastLine(crate::settings::LastLine),
@@ -54,7 +54,6 @@ impl Clone for What {
             Self::Run(action) => Self::Run(action.boxed_clone()),
             Self::Open(path) => Self::Open(path.clone()),
             Self::Line(line) => Self::Line(*line),
-            Self::Theme(name, dark) => Self::Theme(name, *dark),
             Self::Language(language) => Self::Language(*language),
             Self::Charset(charset) => Self::Charset(*charset),
             Self::LastLine(rule) => Self::LastLine(*rule),
@@ -68,8 +67,6 @@ pub struct Choice {
     pub title: SharedString,
     pub detail: SharedString,
     pub icon: Option<IconName>,
-    /// Paper, text and accent of a theme.
-    pub swatch: Option<[Hsla; 3]>,
     pub key: SharedString,
     pub current: bool,
     pub what: What,
@@ -81,7 +78,6 @@ impl Choice {
             title: title.into(),
             detail: SharedString::default(),
             icon: None,
-            swatch: None,
             key: SharedString::default(),
             current: false,
             what,
@@ -97,7 +93,6 @@ pub enum Mode {
     LastLine,
     Headings,
     Line,
-    Themes,
     Languages,
     Charsets,
     Fonts,
@@ -105,8 +100,6 @@ pub enum Mode {
 
 pub enum PaletteEvent {
     Chosen(What),
-    /// The choice has moved to this: a theme is shown at once.
-    Seen(What),
     /// The first letter of the field asks for something else: `>`, `#`, `:`.
     Switch(Mode),
     Closed,
@@ -122,6 +115,7 @@ pub struct Palette {
     shown: Vec<(usize, Vec<usize>)>,
     selected: usize,
     list: UniformListScrollHandle,
+    glide: Glide,
     _input: Subscription,
 }
 
@@ -133,11 +127,10 @@ impl Palette {
                 "Find a file. > for commands, # for headings, : for a line",
                 "Найти файл. > команды, # заголовки, : строка",
             ),
-            Mode::Recent => t("Files and folders opened lately", "Недавние файлы и папки"),
+            Mode::Recent => t("Recent files and folders", "Недавние файлы и папки"),
             Mode::LastLine => t("How should the file end?", "Чем заканчивать файл?"),
             Mode::Headings => t("Go to a heading", "Перейти к заголовку"),
             Mode::Line => t("Number of the line", "Номер строки"),
-            Mode::Themes => t("Choose a theme", "Выбрать тему"),
             Mode::Languages => t("What language is this?", "Какой это язык?"),
             Mode::Charsets => t("Open again in another encoding", "Открыть заново в другой кодировке"),
             Mode::Fonts => t("Choose a font", "Выбрать шрифт"),
@@ -149,13 +142,15 @@ impl Palette {
                 this.filter(cx);
             }
         });
+        let list = UniformListScrollHandle::new();
         let mut this = Self {
             mode,
             input,
             all,
             shown: Vec::new(),
             selected: 0,
-            list: UniformListScrollHandle::new(),
+            glide: Glide::of_list(&list),
+            list,
             _input: subscription,
         };
         this.filter(cx);
@@ -226,9 +221,6 @@ impl Palette {
         // One step past the end begins anew; a page stops there.
         self.selected = if by.abs() == 1 { next.rem_euclid(count) } else { next.clamp(0, count - 1) } as usize;
         self.list.scroll_to_item(self.selected, ScrollStrategy::Center);
-        if let Some((n, _)) = self.shown.get(self.selected) {
-            cx.emit(PaletteEvent::Seen(self.all[*n].what.clone()));
-        }
         cx.notify();
     }
 
@@ -262,23 +254,6 @@ impl Palette {
                             .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
                             .when_some(choice.icon, |row, name| {
                                 row.child(icon(name, 15.0).text_color(if selected { look.accent } else { look.soft }))
-                            })
-                            .when_some(choice.swatch, |row, [paper, ink, accent]| {
-                                row.child(
-                                    div()
-                                        .size(u(20.0))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap(u(2.0))
-                                        .rounded_full()
-                                        .bg(paper)
-                                        .border_1()
-                                        .border_color(look.ink.opacity(0.18))
-                                        .child(div().w(u(3.0)).h(u(8.0)).rounded_full().bg(ink))
-                                        .child(div().w(u(3.0)).h(u(8.0)).rounded_full().bg(accent)),
-                                )
                             })
                             .child(div().flex_none().max_w(u(380.0)).truncate().child(marked(
                                 choice.title.clone(),
@@ -352,9 +327,19 @@ impl Render for Palette {
                     ),
             )
             .when(count > 0, |root| {
-                root.child(div().border_t_1().border_color(look.line).py(u(6.0)).child(
-                    uniform_list("choices", count, cx.processor(Self::rows)).h(u(height)).track_scroll(&self.list),
-                ))
+                root.child(
+                    div()
+                        .relative()
+                        .border_t_1()
+                        .border_color(look.line)
+                        .py(u(6.0))
+                        .child(
+                            uniform_list("choices", count, cx.processor(Self::rows))
+                                .h(u(height))
+                                .track_scroll(&self.list),
+                        )
+                        .child(self.glide.layer()),
+                )
             })
             .when_some(nothing, |root, text| {
                 root.child(div().border_t_1().border_color(look.line).p(u(18.0)).text_color(look.soft).child(text))

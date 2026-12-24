@@ -235,7 +235,7 @@ impl Workspace {
         Some(
             div()
                 .group("tab-row")
-                .h(u(34.0))
+                .h(u(31.0))
                 .flex_none()
                 .px(u(8.0))
                 .flex()
@@ -316,7 +316,7 @@ impl Workspace {
             .child(
                 div()
                     .min_w_0()
-                    .h(u(26.0))
+                    .h(u(24.0))
                     .pl(u(9.0))
                     .pr(u(4.0))
                     .flex()

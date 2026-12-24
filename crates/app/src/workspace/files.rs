@@ -400,7 +400,7 @@ impl Workspace {
         let folder = old.as_deref().and_then(Path::parent).map(Path::to_path_buf).or(self
             .sidebar
             .read(cx)
-            .roots()
+            .shown()
             .first()
             .cloned());
         let folder = folder

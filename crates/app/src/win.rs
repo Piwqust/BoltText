@@ -17,13 +17,14 @@ use raw_window_handle::RawWindowHandle;
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, FILETIME, GENERIC_WRITE, GetLastError, HWND,
-        INVALID_HANDLE_VALUE, RECT, SYSTEMTIME,
+        INVALID_HANDLE_VALUE, POINT, RECT, SYSTEMTIME,
     },
     Graphics::{
         Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
         Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-            DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC, SelectObject,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+            DeleteDC, DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC,
+            SelectObject,
         },
     },
     Storage::{
@@ -50,10 +51,12 @@ use windows_sys::Win32::{
             SHFILEOPSTRUCTW, SHFileOperationW,
         },
         WindowsAndMessaging::{
-            AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST,
-            IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
-            SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+            AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
+            HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT,
+            HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE, SW_RESTORE, SW_SHOW,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
+            SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_NCHITTEST,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
         },
     },
 };
@@ -124,6 +127,26 @@ pub fn cover(hwnd: isize, on: bool) {
 /// back to them.
 pub fn paint_now(hwnd: isize) {
     unsafe { RedrawWindow(hwnd as HWND, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW) };
+}
+
+/// What Windows is told about a place in the window, in points. Not to be called while the window is being changed.
+pub fn hit(hwnd: isize, (x, y): (f32, f32)) -> &'static str {
+    unsafe {
+        let hwnd = hwnd as HWND;
+        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        let mut place = POINT { x: (x * scale) as i32, y: (y * scale) as i32 };
+        ClientToScreen(hwnd, &mut place);
+        let place = (place.y as u16 as isize) << 16 | place.x as u16 as isize;
+        match SendMessageW(hwnd, WM_NCHITTEST, 0, place) as u32 {
+            HTCLIENT => "inside",
+            HTCAPTION => "title",
+            HTMINBUTTON => "minimize",
+            HTMAXBUTTON => "maximize",
+            HTCLOSE => "close",
+            HTTOP | HTTOPLEFT | HTTOPRIGHT | HTLEFT | HTRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => "edge",
+            _ => "nothing",
+        }
+    }
 }
 
 /// Waits until the screen has taken over what was drawn, for one refresh at the most.

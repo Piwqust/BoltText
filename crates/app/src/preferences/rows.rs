@@ -4,7 +4,7 @@ use super::Page;
 use crate::{
     controls::Range,
     i18n::t,
-    settings::{Appearance, LastLine, PictureTo, Settings, SortBy, Startup},
+    settings::{Appearance, LastLine, PictureTo, Rail, Settings, SortBy, Startup},
 };
 
 /// English and Russian.
@@ -139,6 +139,7 @@ const CONTENTS: Words = ("Table of contents", "Оглавление");
 const FILE: Words = ("Settings file", "Файл настроек");
 const THEME: Words = ("Theme", "Тема");
 const WINDOW: Words = ("Window", "Окно");
+const MOTION: Words = ("Motion", "Движение");
 const TEXT: Words = ("Text", "Текст");
 const CODE: Words = ("Code and plain text", "Код и простой текст");
 const VIEW: Words = ("View", "Вид");
@@ -161,7 +162,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         LANGUAGE,
-        ("Language of the interface", "Язык интерфейса"),
+        ("Interface language", "Язык интерфейса"),
         NONE,
         one_of!(Choice language [
             ("As in Windows", "Как в Windows") => None,
@@ -177,7 +178,7 @@ pub static ROWS: &[Row] = &[
         one_of!(Choice startup [
             ("Open what was open", "Открыть, что было открыто") => Startup::Last,
             ("Open a folder", "Открыть папку") => Startup::Folder,
-            ("Begin with a blank page", "Начать с чистой страницы") => Startup::Blank,
+            ("Start with a blank page", "Начать с чистой страницы") => Startup::Blank,
         ]),
     ),
     row(
@@ -196,7 +197,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         START,
-        ("Stay ready after closing", "Оставаться наготове"),
+        ("Keep ready after closing", "Оставаться наготове"),
         (
             "The closed window leaves Folio in memory, so the next file opens at once.",
             "После закрытия окна Folio остаётся в памяти, и следующий файл открывается сразу.",
@@ -206,7 +207,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         START,
-        ("Get ready when Windows starts", "Готовиться при входе в Windows"),
+        ("Start with Windows", "Готовиться при входе в Windows"),
         (
             "The first file of the day opens at once too. No window appears.",
             "Тогда и первый файл за день откроется сразу. Окно не появляется.",
@@ -240,7 +241,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         OPENING,
-        ("One tab for looking through files", "Одна вкладка для просмотра"),
+        ("Preview tab", "Одна вкладка для просмотра"),
         (
             "A file chosen in the side panel takes the place of the one before, until you write in it.",
             "Файл из боковой панели встаёт на место предыдущего, пока вы в нём ничего не изменили.",
@@ -248,7 +249,14 @@ pub static ROWS: &[Row] = &[
         switch!(preview_tabs),
     ),
     row(Page::General, PANEL, ("Show the side panel", "Показывать боковую панель"), NONE, switch!(sidebar)),
-    row(Page::General, PANEL, ("List open files", "Список открытых файлов"), NONE, switch!(opened_files)),
+    row(
+        Page::General,
+        PANEL,
+        ("List open files", "Список открытых файлов"),
+        ("When tabs are not shown.", "Когда вкладки не показаны."),
+        switch!(opened_files),
+    )
+    .only(|s| !s.tab_bar),
     row(
         Page::General,
         PANEL,
@@ -271,7 +279,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         PANEL,
-        ("Don’t show", "Не показывать"),
+        ("Hide these files", "Не показывать"),
         ("Names and patterns as in .gitignore, with commas.", "Имена и шаблоны, как в .gitignore, через запятую."),
         Control::List(("node_modules, *.tmp", "node_modules, *.tmp"), |s| &s.excluded, |s, v| s.excluded = v),
     ),
@@ -287,7 +295,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::General,
         FILE,
-        ("Where the settings are", "Где лежат настройки"),
+        ("Settings file", "Где лежат настройки"),
         ("They can be copied to another computer.", "Их можно перенести на другой компьютер."),
         Control::File,
     ),
@@ -308,7 +316,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Look,
         WINDOW,
-        ("Size of the interface", "Размер интерфейса"),
+        ("Interface size", "Размер интерфейса"),
         NONE,
         Control::Number(
             Range::new(75.0, 200.0, 5.0, "%"),
@@ -317,14 +325,46 @@ pub static ROWS: &[Row] = &[
         ),
     ),
     row(Page::Look, WINDOW, ("Hide the scroll bar", "Скрывать полосу прокрутки"), NONE, switch!(hide_scrollbar)),
-    row(Page::Look, WINDOW, ("Smooth scrolling", "Плавная прокрутка"), NONE, switch!(smooth_scrolling)),
+    row(
+        Page::Look,
+        WINDOW,
+        ("Icons on the left", "Значки слева"),
+        (
+            "Files, finding, contents, theme, settings. Beside an open panel they are always there.",
+            "Файлы, поиск, оглавление, тема, настройки. Рядом с открытой панелью они видны всегда.",
+        ),
+        one_of!(Choice rail [
+            ("Appear at the edge", "Всплывают у края") => Rail::Edge,
+            ("Always shown", "Видны всегда") => Rail::Always,
+            ("Hidden", "Спрятаны") => Rail::Hidden,
+        ]),
+    ),
+    row(
+        Page::Look,
+        MOTION,
+        ("Animation", "Анимация"),
+        ("Panels, menus and cards come and go softly.", "Панели, меню и карточки появляются мягко."),
+        switch!(animations),
+    ),
+    row(
+        Page::Look,
+        MOTION,
+        ("Sliding caret", "Плавный курсор"),
+        (
+            "It slides to its next place. A selection never waits for it.",
+            "Скользит к новому месту. При выделении не отстаёт.",
+        ),
+        switch!(caret_glide),
+    )
+    .only(|s| s.animations),
+    row(Page::Look, MOTION, ("Smooth scrolling", "Плавная прокрутка"), NONE, switch!(smooth_scrolling)),
     row(Page::Look, TEXT, ("Font", "Шрифт"), NONE, Control::Font { code: false }),
     row(Page::Look, TEXT, ("Size", "Размер"), NONE, number!(text_size, 9.0, 48.0, 1.0, "px")),
     row(Page::Look, TEXT, ("Line height", "Высота строки"), NONE, number!(line_height, 1.1, 2.6, 0.1, "")),
     row(
         Page::Look,
         TEXT,
-        ("Width of the column", "Ширина колонки"),
+        ("Text width", "Ширина колонки"),
         ("Text no wider than this is easier to read.", "Текст не шире этого легче читать."),
         number!(text_width, 320.0, 4000.0, 20.0, "px"),
     ),
@@ -336,7 +376,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Writing,
         VIEW,
-        ("Hide the marks of Markdown", "Скрывать разметку Markdown"),
+        ("Hide Markdown syntax", "Скрывать разметку Markdown"),
         (
             "They come out when the caret stands beside them. Otherwise the source is shown.",
             "Знаки появляются, когда рядом курсор. Иначе показывается исходник.",
@@ -363,7 +403,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Writing,
         TYPING,
-        ("Close marks of Markdown", "Закрывать знаки Markdown"),
+        ("Close Markdown syntax", "Закрывать знаки Markdown"),
         ("Stars, underscores, backticks.", "Звёздочки, подчёркивания, обратные апострофы."),
         switch!(pair_marks),
     ),
@@ -381,7 +421,13 @@ pub static ROWS: &[Row] = &[
         NONE,
         Control::Number(Range::new(1.0, 16.0, 1.0, ""), |s| s.tab_size as f32, |s, v| s.tab_size = v as usize),
     ),
-    row(Page::Writing, TAB, ("Write a tab, not spaces", "Вставлять табуляцию, а не пробелы"), NONE, switch!(real_tabs)),
+    row(
+        Page::Writing,
+        TAB,
+        ("Insert a tab, not spaces", "Вставлять табуляцию, а не пробелы"),
+        NONE,
+        switch!(real_tabs),
+    ),
     row(Page::Writing, BLOCKS, ("Line numbers", "Номера строк"), NONE, switch!(code_numbers)),
     row(Page::Writing, BLOCKS, ("Wrap long lines", "Переносить длинные строки"), NONE, switch!(wrap_code)),
     row(
@@ -391,7 +437,7 @@ pub static ROWS: &[Row] = &[
         NONE,
         switch!(insert_hint),
     ),
-    row(Page::Writing, HINTS, ("Tools at a link", "Кнопки у ссылки"), NONE, switch!(link_popup)),
+    row(Page::Writing, HINTS, ("Buttons at a link", "Кнопки у ссылки"), NONE, switch!(link_popup)),
     row(
         Page::Writing,
         SPELLING,
@@ -432,7 +478,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Files,
         SAVING,
-        ("End of a file", "Конец файла"),
+        ("End of file", "Конец файла"),
         ("What to do with empty lines there when saving.", "Что делать с пустыми строками в конце при сохранении."),
         one_of!(Choice last_line [
             ("Leave as it is", "Оставить как есть") => LastLine::Keep,
@@ -443,7 +489,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Files,
         NEW,
-        ("Line ends", "Концы строк"),
+        ("Line endings", "Концы строк"),
         NONE,
         one_of!(Choice new_ending [
             ("As in Windows (CRLF)", "Как в Windows (CRLF)") => None,
@@ -462,18 +508,18 @@ pub static ROWS: &[Row] = &[
         ),
         switch!(guess_charset),
     ),
-    row(Page::Files, SEARCH, ("Look into hidden files", "Искать в скрытых файлах"), NONE, switch!(search_hidden)),
+    row(Page::Files, SEARCH, ("Search hidden files", "Искать в скрытых файлах"), NONE, switch!(search_hidden)),
     row(
         Page::Files,
         SEARCH,
-        ("Look into what .gitignore leaves out", "Искать и в том, что исключает .gitignore"),
+        ("Search what .gitignore excludes", "Искать и в том, что исключает .gitignore"),
         NONE,
         switch!(search_ignored),
     ),
     row(
         Page::Files,
         SEARCH,
-        ("Don’t look into", "Не искать в"),
+        ("Skip in search", "Не искать в"),
         ("Names and patterns, with commas.", "Имена и шаблоны через запятую."),
         Control::List(("dist, *.min.js", "dist, *.min.js"), |s| &s.search_excluded, |s, v| s.search_excluded = v),
     ),
@@ -481,7 +527,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Markdown,
         WRITING,
-        ("Sign of a list", "Знак списка"),
+        ("List marker", "Знак списка"),
         NONE,
         one_of!(Segments bullet [
             ("-", "-") => "-".to_string(),
@@ -492,7 +538,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Markdown,
         WRITING,
-        ("Sign after a number", "Знак после номера"),
+        ("Number marker", "Знак после номера"),
         NONE,
         one_of!(Segments number_mark [("1.", "1.") => ".".to_string(), ("1)", "1)") => ")".to_string()]),
     ),
@@ -556,12 +602,12 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Pictures,
         PICTURES,
-        ("A picture dropped into a text", "Картинка, которую бросили в текст"),
+        ("When a picture is dropped in", "Картинка, которую бросили в текст"),
         NONE,
         one_of!(Choice picture_to [
-            ("Stays where it is", "Остаётся, где лежит") => PictureTo::Stay,
-            ("Is copied into a folder", "Копируется в папку") => PictureTo::Folder,
-            ("Is given to a program", "Отдаётся программе") => PictureTo::Script,
+            ("Leave it where it is", "Остаётся, где лежит") => PictureTo::Stay,
+            ("Copy it to a folder", "Копируется в папку") => PictureTo::Folder,
+            ("Hand it to a program", "Отдаётся программе") => PictureTo::Script,
         ]),
     ),
     row(
@@ -620,7 +666,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Pictures,
         EXPORT,
-        ("Own style of exported pages", "Свой стиль для экспорта"),
+        ("Custom style for exported pages", "Свой стиль для экспорта"),
         ("CSS, or the path of a file with it.", "CSS или путь к файлу с ним."),
         Control::Css,
     ),

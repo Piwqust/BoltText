@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use folio_core::syntax::Token;
 use gpui_kit::{
     App, BoxShadow, Global, Hsla, Rems, Rgba, WindowAppearance,
+    base::{ReduceMotionPreference, set_reduce_motion_preference},
     component::{Theme, ThemeMode},
     point, px, rems, rgb,
 };
@@ -219,6 +220,11 @@ pub fn all() -> impl Iterator<Item = Entry> {
     })
 }
 
+/// All of them with every colour, and their names for the person.
+pub fn looks() -> Vec<(&'static str, Look)> {
+    SOURCES.iter().map(|s| (crate::i18n::t(s.name, s.russian), Look::new(s, 0))).collect()
+}
+
 /// Once, before the first window.
 pub fn init(cx: &mut App) {
     // Without this the kit looks for its own mono font, and on Windows GPUI reads every installed font
@@ -246,8 +252,11 @@ pub fn apply(cx: &mut App) {
     let fits = |s: &&Source| s.dark == dark && s.name == wanted;
     let source = SOURCES.iter().find(fits).or_else(|| SOURCES.iter().find(|s| s.dark == dark)).unwrap_or(&SOURCES[0]);
     let zoom = settings.interface_zoom;
+    // Windows has a switch of its own for this, which counts too.
+    let motion = if settings.animations { ReduceMotionPreference::System } else { ReduceMotionPreference::Reduce };
     let l = Look::new(source, look(cx).version + 1);
     cx.set_global(l.clone());
+    set_reduce_motion_preference(motion, cx);
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |theme| {
         theme.font_family = UI.into();

@@ -208,6 +208,7 @@ impl Editor {
         };
         let syntax = syntax_of(settings);
         (self.smooth, self.no_scrollbar) = (settings.smooth_scrolling, settings.hide_scrollbar);
+        self.slides = settings.caret_glide && !cx.reduce_motion();
         let (text_width, wrap, line_numbers, focus_mode) =
             (settings.text_width * settings.interface_zoom, settings.wrap, settings.line_numbers, settings.focus);
         let looks: Look = look(cx).clone();
@@ -542,7 +543,10 @@ impl Editor {
         // As tall as the letters rather than the row.
         let tall = (spot.height * 0.82).round().min(spot.height);
         let to = point(picture.left + spot.x - 1.0, (y + spot.y as f64) as f32 + ((spot.height - tall) / 2.0).round());
+        // The end of a selection is where the pointer is: a caret on its way there would only be late.
+        let slides = self.slides && self.selection.is_empty() && self.drag.is_none();
         match self.caret_seen {
+            Some(_) if !slides => self.caret_move = None,
             Some((at, from, was)) if at != head => {
                 let near = (from.x - to.x).abs() < 500.0 && (from.y - to.y).abs() < 240.0;
                 self.caret_move = near.then(|| CaretMove { from, to, height: (was, tall), since: Instant::now() });

@@ -39,6 +39,17 @@ pub enum Startup {
     Blank,
 }
 
+/// The strip of icons at the left edge while the side panel is closed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Rail {
+    /// It comes when the pointer goes to the edge.
+    #[default]
+    Edge,
+    Always,
+    Hidden,
+}
+
 /// The line break at the very end of a file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -92,11 +103,13 @@ settings! {
     folders_in_new_window: bool = false;
     /// Files are opened for reading only.
     open_for_reading: bool = false;
+    rail: Rail = Rail::Edge;
     sidebar: bool = false;
     sidebar_width: f32 = 248.0;
     tab_bar: bool = true;
     /// A file chosen in the side panel takes the place of the one before, until something is written in it.
     preview_tabs: bool = true;
+    /// The panel lists the open files where there are no tabs for that.
     opened_files: bool = true;
     reveal_active: bool = true;
     toc: bool = true;
@@ -115,6 +128,10 @@ settings! {
     interface_zoom: f32 = 1.0;
     hide_scrollbar: bool = false;
     smooth_scrolling: bool = true;
+    /// The caret slides to its next place.
+    caret_glide: bool = true;
+    /// Panels, menus and cards come and go softly.
+    animations: bool = true;
     /// Markdown.
     text_font: String = theme::UI.into();
     text_size: f32 = 17.0;

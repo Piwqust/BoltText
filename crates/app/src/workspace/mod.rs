@@ -9,6 +9,7 @@ mod ask;
 mod export;
 mod files;
 mod find_bar;
+pub mod gallery;
 mod guide;
 mod keeping;
 mod menu;
@@ -36,16 +37,16 @@ use folio_core::{
     kinds::FileKind,
 };
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
         menu::{ContextMenuExt as _, PopupMenu},
         notification::Notification,
     },
-    div, img,
+    div, ease_out_quint, img,
     prelude::FluentBuilder as _,
     px,
 };
@@ -54,6 +55,7 @@ pub use self::menu::bind;
 use self::{
     ask::{Act, Weight},
     find_bar::FindBar,
+    gallery::Gallery,
     sidebar::Sidebar,
     strip::Strip,
     toc::Contents,
@@ -65,7 +67,7 @@ use crate::{
     i18n::{self, t},
     palette::{Choice, Mode, Palette, PaletteEvent, What},
     picture::{self, PictureView},
-    settings::{self, OpenFile, Settings, WindowState},
+    settings::{self, Appearance, OpenFile, Rail, Settings, WindowState},
     theme::{self, look, u},
     ui::name_of,
 };
@@ -268,14 +270,14 @@ pub struct Workspace {
     closed: Vec<PathBuf>,
     pub sidebar: Entity<Sidebar>,
     sidebar_moved: usize,
+    coming: rail::Coming,
     contents: Entity<Contents>,
     find: Option<Entity<FindBar>>,
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<Entity<PopupMenu>>,
     /// A picture of the text that is looked at alone.
     viewer: Option<(Entity<PictureView>, Subscription)>,
-    /// The look before themes were tried on.
-    before_themes: Option<Settings>,
+    gallery: Option<(Entity<Gallery>, Subscription)>,
     /// What the session says about this window.
     state: WindowState,
     /// What was open last time and is not read yet, by its place among the tabs.
@@ -343,12 +345,13 @@ impl Workspace {
             closed: Vec::new(),
             sidebar,
             sidebar_moved: 0,
+            coming: rail::Coming::default(),
             contents,
             find: None,
             palette: None,
             menu: None,
             viewer: None,
-            before_themes: None,
+            gallery: None,
             state,
             pending: Vec::new(),
             opening: None,
@@ -490,9 +493,11 @@ impl Workspace {
 }
 
 /// The height of the line with the title. The panel at the left begins under it.
-const TITLE: f32 = 36.0;
+const TITLE: f32 = 34.0;
+/// The line at the bottom.
+const STATUS: f32 = 25.0;
 /// The strip with the large icons.
-const RAIL: f32 = 46.0;
+const RAIL: f32 = 42.0;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -500,7 +505,15 @@ impl Render for Workspace {
         let settings = cx.global::<Settings>().clone();
         let zoom = settings.interface_zoom;
         let (open, width) = (settings.sidebar, settings.sidebar_width * zoom);
-        let room = f32::from(window.viewport_size().width) - RAIL * zoom - if open { width } else { 0.0 };
+        // The strip of icons stands beside the panel, and by itself only for those who want it there.
+        let beside = open || settings.rail == Rail::Always;
+        let strip = if beside { RAIL * zoom } else { 0.0 };
+        // The text is laid out once for the room it is going to have, and not for every step of the panel.
+        let window_width = f32::from(window.viewport_size().width);
+        // The themes stand beside the text too: it is what they are judged by.
+        let gallery =
+            self.gallery.as_ref().map(|(gallery, _)| (gallery.clone(), gallery::size(window_width / zoom).1 * zoom));
+        let room = window_width - strip - if open { width } else { 0.0 } - gallery.as_ref().map_or(0.0, |g| g.1);
         // The contents give way before the text has to.
         let contents = settings.toc && self.contents.read(cx).has_any(cx) && room - settings.toc_width * zoom > 480.0;
         let contents = contents.then(|| self.contents_column(cx).into_any_element());
@@ -509,24 +522,23 @@ impl Render for Workspace {
             .id("folio")
             .size_full()
             .relative()
+            .overflow_hidden()
             .flex()
-            .bg(look.chrome)
+            .bg(look.paper)
             .text_color(look.ink)
             .track_focus(&self.focus)
             .key_context("Folio");
         let page = self.page(cx);
         let sheet = div()
             .relative()
-            .flex_1()
-            .min_w_0()
+            .flex_none()
+            .w(px(room))
             .h_full()
             .flex()
             .flex_col()
             .pt(u(TITLE))
             .bg(look.paper)
-            .border_l_1()
-            .border_color(look.line)
-            .rounded_l(u(10.0))
+            .when(beside, |sheet| sheet.border_l_1().border_color(look.line))
             .children(self.tab_row(window, cx))
             .child(
                 div()
@@ -561,14 +573,22 @@ impl Render for Workspace {
                 }
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths.paths(), window, cx)))
-            .child(self.rail(cx))
-            .child(sidebar::slide(open, width, TITLE * zoom, self.sidebar_moved, self.sidebar.clone()))
+            .child(self.side_of_window(&settings, cx))
             .child(sheet)
+            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(cx)))
             .children(
                 self.viewer
                     .as_ref()
                     .map(|(view, _)| div().absolute().top(u(TITLE)).left_0().right_0().bottom_0().child(view.clone())),
             )
+            .children(gallery.map(|(gallery, width)| {
+                let motion = Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint());
+                div().absolute().top_0().bottom_0().child(gallery).with_animation(
+                    "gallery-comes",
+                    motion,
+                    move |panel, part| panel.right(px(-width * (1.0 - part))),
+                )
+            }))
             .child(self.title_bar(window, cx))
             .children(self.open_menu_layer(cx))
             .children(self.palette.as_ref().map(|p| p.0.clone()).map(|palette| {
@@ -583,7 +603,7 @@ impl Render for Workspace {
                     .px(u(16.0))
                     .on_mouse_down(
                         gpui_kit::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.close_palette(true, window, cx)),
+                        cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
                     )
                     .child(menu::appear("palette", palette))
             }))

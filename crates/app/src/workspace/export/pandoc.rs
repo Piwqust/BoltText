@@ -161,7 +161,7 @@ pub fn read(pandoc: Option<&Path>, path: &Path, media: &Path) -> Result<String, 
         let home = crate::i18n::home();
         return match file::open(path, None, home.as_deref()) {
             Ok(file::Opened::Text(opened)) => Ok(from_html::markdown(&opened.rope.to_string())),
-            Ok(_) => Err(t("This file is no text", "Этот файл не текстовый").into()),
+            Ok(_) => Err(t("This file is not text", "Этот файл не текстовый").into()),
             Err(error) => Err(format!("{}: {error}", t("Couldn’t open", "Не удалось открыть"))),
         };
     }

@@ -22,6 +22,8 @@ pub(super) struct Finding {
     /// What is wrong with the expression.
     error: Option<String>,
     searching: Option<(Task<()>, Arc<AtomicBool>)>,
+    list: UniformListScrollHandle,
+    glide: Glide,
 }
 
 /// A line of the list: a file, or a place in it.
@@ -32,6 +34,7 @@ enum Line {
 
 impl Finding {
     pub fn new(query: Entity<InputState>) -> Self {
+        let list = UniformListScrollHandle::new();
         Self {
             query,
             case: false,
@@ -42,6 +45,8 @@ impl Finding {
             places: 0,
             error: None,
             searching: None,
+            glide: Glide::of_list(&list),
+            list,
         }
     }
 
@@ -66,7 +71,7 @@ impl Finding {
 
 impl Sidebar {
     pub(super) fn search(&mut self, wait: Duration, cx: &mut Context<Self>) {
-        let folders = self.roots().to_vec();
+        let folders = self.shown().to_vec();
         let finding = &mut self.finding;
         if let Some((_, stop)) = finding.searching.take() {
             stop.store(true, Ordering::Relaxed);
@@ -259,7 +264,7 @@ impl Sidebar {
         let files = i18n::count(finding.files.len(), ["file", "files"], ["файле", "файлах", "файлах"]);
         let places = i18n::count(finding.places, ["place", "places"], ["место", "места", "мест"]);
         let told: String = match (finding.searching.is_some(), finding.places) {
-            _ if self.roots().is_empty() => {
+            _ if self.shown().is_empty() => {
                 t("Open a folder to look through its files.", "Откройте папку, чтобы искать в её файлах.").into()
             }
             _ if finding.error.is_some() => t("This expression cannot be read", "Выражение записано с ошибкой").into(),
@@ -269,13 +274,43 @@ impl Sidebar {
             (_, count) if count >= MOST => format!("{} {}", t("The first", "Первые"), i18n::grouped(count)),
             _ => format!("{places} {} {files}", t("in", "в")),
         };
-        let folderless = self.roots().is_empty();
+        let folderless = self.shown().is_empty();
+        // Which folder that is, nobody should have to guess.
+        let place = self.shown().first().map(|folder| {
+            let all: Vec<_> = self.shown().iter().map(|f| f.display().to_string()).collect();
+            let more = self.shown().len() - 1;
+            let name = name_of(folder);
+            let name = if more > 0 { format!("{name} +{more}").into() } else { name };
+            div()
+                .id("where")
+                .mx(u(14.0))
+                .mt(u(7.0))
+                .flex()
+                .items_center()
+                .gap(u(5.0))
+                .text_size(u(12.0))
+                .text_color(look.soft)
+                .tooltip(crate::ui::long_hint(all.join("\n")))
+                .child(icon(IconName::Folder, 12.0).text_color(look.faint))
+                .child(div().flex_none().child(t("in the folder", "в папке")))
+                .child(div().min_w_0().truncate().text_color(look.ink).child(name))
+        });
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(field)
-            .child(div().flex_none().px(u(14.0)).py(u(7.0)).text_size(u(12.0)).text_color(look.soft).child(told))
+            .children(place)
+            .child(
+                div()
+                    .flex_none()
+                    .px(u(14.0))
+                    .pt(u(4.0))
+                    .pb(u(7.0))
+                    .text_size(u(12.0))
+                    .text_color(look.soft)
+                    .child(told),
+            )
             .when(folderless, |panel| {
                 panel.child(
                     div().px(u(14.0)).child(
@@ -291,7 +326,13 @@ impl Sidebar {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(uniform_list("found", self.finding.count(), cx.processor(Self::found_rows)).size_full()),
+                    .relative()
+                    .child(
+                        uniform_list("found", self.finding.count(), cx.processor(Self::found_rows))
+                            .size_full()
+                            .track_scroll(&self.finding.list),
+                    )
+                    .child(self.finding.glide.layer()),
             )
     }
 }

@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! size 1280 820 · open path · do ToggleLive · theme Midnight dark · set text_size 18
-//! click x y [count] [ctrl|shift] [right] · move x y · drag x1 y1 x2 y2 · wheel x y lines
+//! hit x y (what Windows sees there) · click x y [count] [ctrl|shift] [right] · move x y · drag x1 y1 x2 y2 · wheel x y lines [ms until the next step]
 //! press x y · pull x y · release x y (the parts of a drag, for a picture of it)
 //! window last (the steps after it go to the window opened last) · window main
 //! key ctrl-f · type some text · wait 300 · shot file.bmp · frames 120 (scrolls and tells how long a frame took)
@@ -108,6 +108,11 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     println!("shot {file}: {}", win::picture(hwnd, std::path::Path::new(file)));
                 }
                 "move" => send(window, moved(at(1), None, modifiers), cx),
+                // What Windows is told about a place: a button of the window, its title, or the inside.
+                "hit" => {
+                    send(window, moved(at(1), None, modifiers), cx);
+                    println!("{line}: {}", win::hit(hwnd, (number(1), number(2))));
+                }
                 "click" => {
                     let count = number(3).max(1.0) as usize;
                     let button = if has("right") { MouseButton::Right } else { MouseButton::Left };
@@ -137,7 +142,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                 "release" => send(window, up(at(1), MouseButton::Left, 1, modifiers), cx),
                 "wheel" => {
                     send(window, wheel(at(1), ScrollDelta::Lines(point(0.0, number(3))), modifiers), cx);
-                    rest = 500;
+                    rest = if words.len() > 4 { number(4) as u64 } else { 500 };
                 }
                 "key" => {
                     let stroke = Keystroke::parse(words[1]).expect("a key");

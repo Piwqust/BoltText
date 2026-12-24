@@ -1,23 +1,87 @@
-//! The strip at the left edge: the menu, files, finding, contents, and the settings at the bottom.
+//! The strip at the left edge: files, finding, contents, and the settings at the bottom. It stands beside the open panel.
+//! Without the panel it is out of the way and comes when the pointer goes to the edge.
 
-use gpui_kit::{Action, assets::IconName, component::tooltip::Tooltip};
+use gpui_kit::{Action, Animation, AnimationExt as _, assets::IconName, component::tooltip::Tooltip, ease_out_quint};
 
 use super::*;
 use crate::{commands, ui::icon};
 
+/// The state of a strip that comes and goes.
+#[derive(Default)]
+pub struct Coming {
+    out: bool,
+    over: bool,
+    waiting: Option<Task<()>>,
+}
+
 impl Workspace {
-    pub(super) fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The pointer came to the edge, or left the strip.
+    pub(super) fn over_rail(&mut self, over: bool, cx: &mut Context<Self>) {
+        self.coming.over = over;
+        // Going past the edge is no wish, and slipping off the strip for a moment is no farewell.
+        let wait = Duration::from_millis(if over { 60 } else { 320 });
+        self.coming.waiting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.coming.out != this.coming.over {
+                    this.coming.out = this.coming.over;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// What lies over the text at the left edge while there is no strip beside it.
+    pub(super) fn coming_rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx).clone();
+        // A small mark tells where it is.
+        let edge = div()
+            .id("edge-of-window")
+            .absolute()
+            .left_0()
+            .top(u(TITLE))
+            .bottom(u(STATUS))
+            .flex()
+            .items_center()
+            .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_rail(*over, cx)));
+        if !self.coming.out {
+            return edge
+                .w(u(16.0))
+                .child(div().ml(u(3.0)).w(u(3.0)).h(u(34.0)).rounded_full().bg(look.ink.opacity(0.14)))
+                .into_any_element();
+        }
+        let strip = div()
+            .occlude()
+            .bg(look.raised)
+            .border_1()
+            .border_color(look.line)
+            .rounded(u(11.0))
+            .shadow(look.shadow())
+            .child(self.rail(false, cx));
+        let motion = Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint());
+        edge.pr(u(12.0))
+            .child(strip.with_animation("strip-comes", motion, |strip, part| {
+                strip.ml(u(6.0 - (RAIL + 6.0) * (1.0 - part))).opacity(part)
+            }))
+            .into_any_element()
+    }
+
+    /// `under_title`: it goes all the way up, and the line of the title runs over it. Otherwise it is only as tall as its
+    /// buttons.
+    pub(super) fn rail(&self, under_title: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let settings = cx.global::<Settings>();
         let side = settings.sidebar.then(|| self.sidebar.read(cx).side);
-        let toc = settings.toc && self.contents.read(cx).has_any(cx);
+        // Without a heading there are no contents to show, and no button for them.
+        let headings = self.contents.read(cx).has_any(cx);
+        let toc = settings.toc && headings;
         let button = |id: &'static str, name: IconName, title: &'static str, on: bool, action: Box<dyn Action>| {
             let key = commands::by_action(&*action).map(|c| commands::shown_key(c, cx)).unwrap_or_default();
             let hint: SharedString = if key.is_empty() { title.into() } else { format!("{title}  {key}").into() };
             div()
                 .id(id)
                 .group(id)
-                .size(u(34.0))
+                .size(u(32.0))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -27,21 +91,20 @@ impl Workspace {
                 .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
                 .child(
-                    icon(name, 18.0)
+                    icon(name, 17.0)
                         .text_color(if on { look.accent } else { look.soft })
                         .when(!on, |icon| icon.group_hover(id, |icon| icon.text_color(look.ink))),
                 )
         };
         div()
-            .w(u(RAIL))
-            .h_full()
+            .w(u(if under_title { RAIL } else { RAIL - 2.0 }))
+            .when(under_title, |strip| strip.h_full().pt(u(TITLE + 4.0)).pb(u(7.0)))
+            .when(!under_title, |strip| strip.py(u(4.0)))
             .flex_none()
-            .pt(u(TITLE + 6.0))
-            .pb(u(8.0))
             .flex()
             .flex_col()
             .items_center()
-            .gap(u(4.0))
+            .gap(u(3.0))
             .child(button(
                 "rail-files",
                 IconName::Files,
@@ -56,14 +119,19 @@ impl Workspace {
                 side == Some(sidebar::Side::Search),
                 Box::new(ShowSearch),
             ))
-            .child(button(
-                "rail-contents",
-                IconName::TableOfContents,
-                t("Contents", "Оглавление"),
-                toc,
-                Box::new(ToggleToc),
-            ))
-            .child(div().flex_1())
+            .children(headings.then(|| {
+                button(
+                    "rail-contents",
+                    IconName::TableOfContents,
+                    t("Contents", "Оглавление"),
+                    toc,
+                    Box::new(ToggleToc),
+                )
+            }))
+            .child(match under_title {
+                true => div().flex_1(),
+                false => div().my(u(2.0)).w(u(18.0)).h(px(1.0)).bg(look.line),
+            })
             .child(button("rail-theme", IconName::Palette, t("Theme", "Тема"), false, Box::new(PickTheme)))
             .child(button(
                 "rail-settings",

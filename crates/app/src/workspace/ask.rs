@@ -168,10 +168,7 @@ impl Workspace {
 
     pub(super) fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.as_ref().is_some_and(|(p, _)| p.read(cx).mode == mode) {
-            return self.close_palette(true, window, cx);
-        }
-        if mode == Mode::Themes {
-            self.before_themes = Some(cx.global::<Settings>().clone());
+            return self.close_palette(window, cx);
         }
         let choices = self.choices(mode, cx);
         self.set_palette(mode, choices, window, cx);
@@ -181,7 +178,7 @@ impl Workspace {
         let palette = cx.new(|cx| Palette::new(mode, choices, window, cx));
         let events = cx.subscribe_in(&palette, window, Self::palette_said);
         if mode == Mode::Files
-            && let folders = self.sidebar.read(cx).roots().to_vec()
+            && let folders = self.sidebar.read(cx).shown().to_vec()
             && let Some(root) = folders.first().cloned()
         {
             let settings = cx.global::<Settings>();
@@ -211,13 +208,9 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn close_palette(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.take().is_none() {
             return;
-        }
-        if let Some(before) = self.before_themes.take().filter(|_| back) {
-            cx.set_global(before);
-            theme::apply(cx);
         }
         self.focus_page(window, cx);
         cx.notify();
@@ -225,24 +218,38 @@ impl Workspace {
 
     fn palette_said(&mut self, _: &Entity<Palette>, event: &PaletteEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            PaletteEvent::Closed => self.close_palette(true, window, cx),
+            PaletteEvent::Closed => self.close_palette(window, cx),
             PaletteEvent::Switch(mode) => {
                 let choices = self.choices(*mode, cx);
                 self.set_palette(*mode, choices, window, cx);
             }
-            PaletteEvent::Seen(What::Theme(name, dark)) => {
-                let mut settings = cx.global::<Settings>().clone();
-                put_theme(&mut settings, name, *dark);
-                cx.set_global(settings);
-                theme::apply(cx);
-            }
-            PaletteEvent::Seen(_) => {}
             PaletteEvent::Chosen(what) => {
                 let what = what.clone();
-                self.close_palette(false, window, cx);
+                self.close_palette(window, cx);
                 self.do_chosen(what, window, cx);
             }
         }
+    }
+
+    /// The themes as cards. The window tries on the one under the pointer.
+    pub(super) fn open_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gallery.is_some() {
+            return self.close_gallery(window, cx);
+        }
+        let gallery = cx.new(Gallery::new);
+        window.focus(&gallery.read(cx).focus.clone(), cx);
+        let events = cx.subscribe_in(&gallery, window, |this, _, _: &gallery::Closed, window, cx| {
+            this.close_gallery(window, cx);
+        });
+        self.gallery = Some((gallery, events));
+        cx.notify();
+    }
+
+    pub(super) fn close_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((gallery, _)) = self.gallery.take() else { return };
+        gallery.update(cx, |gallery, cx| gallery.undress(cx));
+        self.focus_page(window, cx);
+        cx.notify();
     }
 
     fn do_chosen(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
@@ -254,7 +261,6 @@ impl Workspace {
                     editor.clone().update(cx, |editor, cx| editor.go_to(line, 0, cx));
                 }
             }
-            What::Theme(name, dark) => settings::change(cx, |s| put_theme(s, name, dark)),
             What::Language(language) => {
                 if let Some(editor) = self.editor() {
                     editor.clone().update(cx, |editor, cx| editor.set_language(language, cx));
@@ -299,14 +305,6 @@ impl Workspace {
                 headings.collect()
             }
             Mode::Line => Vec::new(),
-            Mode::Themes => theme::all()
-                .map(|entry| Choice {
-                    detail: if entry.dark { t("dark", "тёмная") } else { t("light", "светлая") }.into(),
-                    swatch: Some([entry.paper, entry.ink, entry.accent]),
-                    current: entry.name == look(cx).name,
-                    ..Choice::new(entry.title, What::Theme(entry.name, entry.dark))
-                })
-                .collect(),
             Mode::Languages => {
                 let now = self.editor().map(|e| e.read(cx).language());
                 let each = |l: Language| Choice {

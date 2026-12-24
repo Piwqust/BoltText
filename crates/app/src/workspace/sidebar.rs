@@ -19,7 +19,10 @@ use gpui_kit::{
 
 use self::{found::Finding, tree::Tree};
 use super::*;
-use crate::ui::{file_icon, icon, marked};
+use crate::{
+    glide::Glide,
+    ui::{file_icon, icon, marked},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
@@ -71,7 +74,7 @@ pub struct Sidebar {
 impl EventEmitter<SidebarEvent> for Sidebar {}
 
 /// The height of a line in every list of the panel.
-const ROW: f32 = 28.0;
+const ROW: f32 = 25.0;
 
 pub fn bind(cx: &mut App) {
     let tree = Some("Tree");
@@ -246,7 +249,7 @@ fn section(id: &'static str, title: SharedString, open: bool, look: &theme::Look
     div()
         .id(id)
         .group(id)
-        .h(u(30.0))
+        .h(u(26.0))
         .flex_none()
         .pl(u(14.0))
         .pr(u(8.0))
@@ -282,7 +285,9 @@ impl Render for Sidebar {
         let look = look(cx).clone();
         let body = match self.side {
             Side::Files => {
-                let list = cx.global::<Settings>().opened_files && !self.opened.is_empty();
+                // The tabs say the same, where there are any.
+                let settings = cx.global::<Settings>();
+                let list = settings.opened_files && !settings.tab_bar && !self.opened.is_empty();
                 let opened = list.then(|| self.opened_files(cx));
                 div().size_full().flex().flex_col().children(opened).child(self.folders(window, cx))
             }
@@ -290,22 +295,6 @@ impl Render for Sidebar {
         };
         div().size_full().text_size(u(13.0)).text_color(look.ink).child(body)
     }
-}
-
-/// The panel as it opens and closes. The title of the window runs over its top.
-pub(super) fn slide(open: bool, width: f32, top: f32, moved: usize, sidebar: Entity<Sidebar>) -> AnyElement {
-    let inside = div().w(px(width)).h_full().pt(px(top)).child(sidebar);
-    let panel = div().flex_none().h_full().overflow_hidden().child(inside);
-    if moved == 0 {
-        // As it was left: nothing moves when the window opens.
-        return panel.w(px(if open { width } else { 0.0 })).into_any_element();
-    }
-    let motion = Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint());
-    panel
-        .with_animation(("side", moved), motion, move |panel, part| {
-            panel.w(px(width * if open { part } else { 1.0 - part }))
-        })
-        .into_any_element()
 }
 
 /// The edge of the panel in the hand.
@@ -319,6 +308,41 @@ impl Render for Edge {
 }
 
 impl Workspace {
+    /// The strip of icons and the panel, as they open and close. The title of the window runs over their top.
+    pub(super) fn side_of_window(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let (open, zoom, moved) = (settings.sidebar, settings.interface_zoom, self.sidebar_moved);
+        let (strip, width) = (RAIL * zoom, settings.sidebar_width * zoom);
+        let stays = settings.rail == Rail::Always;
+        let closed = if stays { strip } else { 0.0 };
+        if !open && moved == 0 {
+            // As it was left: nothing moves when the window opens.
+            return div()
+                .flex_none()
+                .h_full()
+                .bg(look(cx).chrome)
+                .when(stays, |side| side.child(self.rail(true, cx)))
+                .into_any_element();
+        }
+        let whole = strip + width;
+        let inside = div()
+            .w(px(whole))
+            .h_full()
+            .flex()
+            .child(self.rail(true, cx))
+            .child(div().w(px(width)).h_full().pt(px(TITLE * zoom)).child(self.sidebar.clone()));
+        let panel = div().flex_none().h_full().overflow_hidden().bg(look(cx).chrome).child(inside);
+        if moved == 0 {
+            return panel.w(px(whole)).into_any_element();
+        }
+        let motion = Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint());
+        panel
+            .with_animation(("side", moved), motion, move |panel, part| {
+                let part = if open { part } else { 1.0 - part };
+                panel.w(px(closed + (whole - closed) * part))
+            })
+            .into_any_element()
+    }
+
     pub(super) fn sidebar_edge(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .id("edge")

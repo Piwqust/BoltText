@@ -31,6 +31,7 @@ use self::{
 };
 use crate::{
     controls::{self, Fields, WIDTH, choice, row, segments, switch, tall_row},
+    glide::Glide,
     i18n::t,
     settings::{self, Settings},
     theme::{self, look, u},
@@ -163,6 +164,7 @@ pub struct Preferences {
     search: Entity<InputState>,
     fields: Fields,
     scroll: ScrollHandle,
+    glide: Glide,
     recording: Recording,
     /// Fonts of the text, of the code, encodings: made when they are first shown.
     fonts: [Option<LongList>; 2],
@@ -197,12 +199,14 @@ impl Preferences {
         ];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let scroll = ScrollHandle::new();
         Self {
             page,
             focus,
             search,
             fields: Fields::default(),
-            scroll: ScrollHandle::new(),
+            glide: Glide::new(&scroll),
+            scroll,
             recording: Recording::default(),
             fonts: [None, None],
             charsets: None,
@@ -580,7 +584,7 @@ impl Preferences {
     /// Takes the settings of the page back to what they were in the beginning, and can take that back too.
     fn reset_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page;
-        let said = t("The page is as it was in the beginning", "Страница снова такая, как вначале");
+        let said = t("This page has been reset", "Страница снова такая, как вначале");
         let notice = Notification::new().message(said);
         let notice = if page == Page::Keys {
             let before = cx.try_global::<crate::commands::Keys>().cloned().unwrap_or_default();
@@ -666,7 +670,7 @@ impl Preferences {
 }
 
 fn undo_button() -> Button {
-    Button::new("undo").label(t("Take it back", "Вернуть"))
+    Button::new("undo").label(t("Undo", "Вернуть"))
 }
 
 fn page_title(title: &'static str, cx: &App) -> Div {
@@ -681,7 +685,7 @@ fn page_title(title: &'static str, cx: &App) -> Div {
 
 fn group_title(title: impl Into<SharedString>, first: bool, cx: &App) -> Div {
     div()
-        .pt(u(if first { 14.0 } else { 30.0 }))
+        .pt(u(if first { 10.0 } else { 22.0 }))
         .pb(u(4.0))
         .text_size(u(13.0))
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -711,7 +715,7 @@ impl Render for Preferences {
                 .small()
                 .text_size(u(13.0))
                 .text_color(look.soft)
-                .child(t("As in the beginning", "Вернуть исходное"))
+                .child(t("Reset this page", "Вернуть исходное"))
                 .on_click(cx.listener(|this, _, window, cx| this.reset_page(window, cx)))
         });
         let close = div()
@@ -782,8 +786,8 @@ impl Render for Preferences {
                                     .max_w(u(760.0))
                                     .mx_auto()
                                     .px(u(36.0))
-                                    .pt(u(26.0))
-                                    .pb(u(36.0))
+                                    .pt(u(18.0))
+                                    .pb(u(28.0))
                                     .child(
                                         div()
                                             .flex()
@@ -794,7 +798,8 @@ impl Render for Preferences {
                                     )
                                     .children(rows),
                             ),
-                        ),
+                        )
+                        .child(self.glide.layer()),
                 ),
             )
     }

@@ -2,10 +2,7 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::component::{
-    menu::{PopupMenu, PopupMenuItem},
-    tooltip::Tooltip,
-};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 
 use super::*;
 use crate::settings::SortBy;
@@ -13,7 +10,10 @@ use crate::settings::SortBy;
 actions!(tree, [Up, Down, Fold, Unfold, Press, Rename, Remove, Copy, Cut, Paste, Leave]);
 
 pub(super) struct Tree {
-    pub roots: Vec<PathBuf>,
+    /// The folders the person opened.
+    given: Vec<PathBuf>,
+    /// What is shown: these, or the folder the file in front lies in when it is in none of them.
+    roots: Vec<PathBuf>,
     folded: HashSet<PathBuf>,
     open: HashSet<PathBuf>,
     rows: Vec<Row>,
@@ -26,6 +26,7 @@ pub(super) struct Tree {
     /// Copied or cut here.
     taken: Option<(PathBuf, bool)>,
     list: UniformListScrollHandle,
+    glide: Glide,
     reading: Option<Task<()>>,
 }
 
@@ -85,9 +86,11 @@ impl Render for Carried {
 }
 
 impl Tree {
-    pub fn new(roots: Vec<PathBuf>) -> Self {
+    pub fn new(given: Vec<PathBuf>) -> Self {
+        let list = UniformListScrollHandle::new();
         Self {
-            roots,
+            roots: given.clone(),
+            given,
             folded: HashSet::new(),
             open: HashSet::new(),
             rows: Vec::new(),
@@ -95,24 +98,68 @@ impl Tree {
             chosen: None,
             naming: None,
             taken: None,
-            list: UniformListScrollHandle::new(),
+            glide: Glide::of_list(&list),
+            list,
             reading: None,
         }
+    }
+
+    /// Finds out what to show for the file in front. True: it is something else than before.
+    fn aim(&mut self) -> bool {
+        let next = match &self.current {
+            Some(path) if !self.given.iter().any(|root| path.starts_with(root)) => {
+                // A file further down in the same folder is no reason to go there.
+                let is_here = |root: &PathBuf| !self.given.contains(root) && path.starts_with(root);
+                match path.parent() {
+                    _ if self.roots.iter().any(is_here) => return false,
+                    Some(folder) => vec![folder.to_path_buf()],
+                    None => self.given.clone(),
+                }
+            }
+            // A new text lies nowhere yet: what was shown last is as good as anything.
+            None if self.given.is_empty() => return false,
+            _ => self.given.clone(),
+        };
+        let other = next != self.roots;
+        self.roots = next;
+        other
+    }
+
+    /// Whether this folder is only shown because of the file in front.
+    fn is_passing(&self, root: &Path) -> bool {
+        !self.given.iter().any(|given| given == root)
     }
 }
 
 impl Sidebar {
+    /// The folders the person opened.
     pub fn roots(&self) -> &[PathBuf] {
+        &self.tree.given
+    }
+
+    /// The folders that are shown and looked through.
+    pub fn shown(&self) -> &[PathBuf] {
         &self.tree.roots
     }
 
     pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
-        self.tree.roots = roots;
+        self.tree.given = roots;
+        if self.tree.given.is_empty() {
+            self.tree.aim();
+        } else {
+            // Somebody has just asked for these, wherever the file in front may be.
+            self.tree.roots = self.tree.given.clone();
+        }
         self.tree.folded.clear();
         self.side = Side::Files;
         self.refresh(cx);
         cx.emit(SidebarEvent::Folders);
         cx.notify();
+    }
+
+    fn let_go(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let roots = self.tree.given.iter().filter(|r| *r != root).cloned().collect();
+        self.set_roots(roots, cx);
     }
 
     pub fn add_root(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
@@ -129,6 +176,13 @@ impl Sidebar {
             return;
         }
         self.tree.current = path.clone();
+        if self.tree.aim() {
+            self.tree.rows.clear();
+            self.refresh(cx);
+            if self.side == Side::Search {
+                self.search(Duration::ZERO, cx);
+            }
+        }
         if cx.global::<Settings>().reveal_active
             && let Some(path) = path
         {
@@ -353,7 +407,10 @@ impl Sidebar {
                 .pt(u(10.0))
                 .text_color(look.soft)
                 .line_height(u(19.0))
-                .child(t("Open a folder and its files will be here.", "Откройте папку, и здесь появятся её файлы."))
+                .child(t(
+                    "Here are the files that lie beside the open one.",
+                    "Здесь появятся файлы, которые лежат рядом с открытым.",
+                ))
                 .child(
                     div().pt(u(12.0)).child(
                         Button::new("choose")
@@ -436,6 +493,8 @@ impl Sidebar {
                 .size_full()
                 .track_scroll(&self.tree.list),
             )
+            .relative()
+            .child(self.tree.glide.layer())
             .into_any_element()
     }
 
@@ -494,10 +553,16 @@ impl Sidebar {
             _ => self.tree.open.contains(&row.path),
         };
         let (path, view) = (row.path.clone(), cx.entity().downgrade());
-        let menu = MenuOf { path: path.clone(), kind: row.kind, can_paste: self.tree.taken.is_some() };
+        let menu = MenuOf {
+            path: path.clone(),
+            kind: row.kind,
+            can_paste: self.tree.taken.is_some(),
+            passing: self.tree.is_passing(&path),
+        };
         let sign = match row.kind {
             Kind::File => icon(file_icon(kind), 14.0).text_color(if current { look.accent } else { look.faint }),
             Kind::Lost => icon(IconName::TriangleAlert, 13.0).text_color(look.yellow),
+            Kind::Root => icon(if open { IconName::FolderOpen } else { IconName::Folder }, 14.0).text_color(look.soft),
             _ if open => icon(IconName::ChevronDown, 13.0).text_color(look.faint),
             _ => icon(IconName::ChevronRight, 13.0).text_color(look.faint),
         };
@@ -513,9 +578,7 @@ impl Sidebar {
             .items_center()
             .gap(u(6.0))
             .text_color(if current { look.accent } else { quiet(&look) })
-            .when(row.kind == Kind::Root, |line| {
-                line.font_weight(FontWeight::MEDIUM).text_size(u(12.0)).text_color(look.soft)
-            })
+            .when(row.kind == Kind::Root, |line| line.font_weight(FontWeight::MEDIUM).text_color(look.ink))
             .when(chosen && focused, |line| line.bg(look.accent.opacity(0.14)))
             .when(!(chosen && focused), |line| line.hover(|line| line.bg(look.hover)))
             .when(cut, |line| line.opacity(0.5))
@@ -528,7 +591,8 @@ impl Sidebar {
             .child(sign)
             .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
         let line = line.when(row.kind == Kind::Root, |line| {
-            let (file, folder) = (path.clone(), path.clone());
+            let (file, folder, root) = (path.clone(), path.clone(), path.clone());
+            let passing = self.tree.is_passing(&path);
             line.child(
                 div()
                     .flex()
@@ -544,7 +608,16 @@ impl Sidebar {
                         t("New folder", "Новая папка"),
                         cx,
                         move |this, window, cx| this.name(folder.clone(), What::NewFolder, window, cx),
-                    )),
+                    ))
+                    .when(!passing, |tools| {
+                        tools.child(small_tool(
+                            "close-root",
+                            IconName::X,
+                            t("Close the folder", "Закрыть папку"),
+                            cx,
+                            move |this, _, cx| this.let_go(&root, cx),
+                        ))
+                    }),
             )
         });
         let hint: SharedString = path.display().to_string().into();
@@ -567,7 +640,7 @@ impl Sidebar {
                     SidebarEvent::Move(carried.0.clone(), to)
                 });
             }))
-            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            .tooltip(crate::ui::long_hint(hint))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
@@ -608,6 +681,8 @@ struct MenuOf {
     path: PathBuf,
     kind: Kind,
     can_paste: bool,
+    /// A folder that is only shown because of the file in front.
+    passing: bool,
 }
 
 impl MenuOf {
@@ -635,8 +710,7 @@ impl MenuOf {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.display().to_string()))
         });
         let away = item(t("Remove from the panel", "Убрать из панели"), |this, path, _, cx| {
-            let roots = this.tree.roots.iter().filter(|r| **r != path).cloned().collect();
-            this.set_roots(roots, cx);
+            this.let_go(&path, cx)
         });
         if self.kind == Kind::Lost {
             let again = item(t("Try again", "Попробовать снова"), |this, _, _, cx| this.refresh(cx));
@@ -658,7 +732,11 @@ impl MenuOf {
         })
         .disabled(!self.can_paste);
         if self.kind == Kind::Root {
-            return menu.item(paste).separator().item(copy_path).item(reveal).separator().item(away);
+            let stay = item(t("Keep this folder here", "Закрепить эту папку"), |this, path, _, cx| {
+                this.set_roots(vec![path], cx)
+            });
+            let last = if self.passing { stay } else { away };
+            return menu.item(paste).separator().item(copy_path).item(reveal).separator().item(last);
         }
         menu.item(item(t("Cut", "Вырезать"), |this, path, _, _| this.tree.taken = Some((path, true))))
             .item(item(t("Copy", "Копировать"), |this, path, _, _| this.tree.taken = Some((path, false))))

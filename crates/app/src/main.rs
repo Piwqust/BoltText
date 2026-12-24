@@ -27,6 +27,7 @@ mod controls;
 mod desk;
 mod drive;
 mod editor;
+mod glide;
 mod hex;
 mod i18n;
 mod palette;

@@ -240,7 +240,7 @@ commands! {
     "tabs.close-saved" X Window [] w::CloseSavedTabs, "Close saved tabs", "Закрыть сохранённые вкладки";
     "tabs.close-all" X Window [] w::CloseAllTabs, "Close all tabs", "Закрыть все вкладки";
     "tabs.to-window" AppWindow Window [] w::TabToNewWindow, "Move tab to a new window", "Перенести вкладку в новое окно";
-    "tabs.reopen" Undo Window ["ctrl-alt-t"] w::ReopenTab, "Open the closed tab again", "Вернуть закрытую вкладку";
+    "tabs.reopen" Undo Window ["ctrl-alt-t"] w::ReopenTab, "Reopen closed tab", "Вернуть закрытую вкладку";
     "tabs.1" Hash Window ["ctrl-1"] w::Tab1, "Tab 1", "Вкладка 1";
     "tabs.2" Hash Window ["ctrl-2"] w::Tab2, "Tab 2", "Вкладка 2";
     "tabs.3" Hash Window ["ctrl-3"] w::Tab3, "Tab 3", "Вкладка 3";
@@ -347,7 +347,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("edit.replace"),
             Do("edit.find-in-folder"),
             Line,
-            More("Line ends", "Концы строк", &[Do("text.crlf"), Do("text.lf")]),
+            More("Line endings", "Концы строк", &[Do("text.crlf"), Do("text.lf")]),
             Do("text.encoding"),
             Do("text.language"),
         ],

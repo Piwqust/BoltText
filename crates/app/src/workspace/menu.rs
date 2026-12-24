@@ -19,6 +19,7 @@ pub fn bind(cx: &mut App) {
     sidebar::bind(cx);
     picture::bind(cx);
     crate::palette::bind(cx);
+    super::gallery::bind(cx);
 }
 
 pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Stateful<Div> {
@@ -83,7 +84,13 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         FindNext => |this, window, cx| this.find_next(true, cx),
         FindPrevious => |this, window, cx| this.find_next(false, cx),
         ShowSearch => |this, window, cx| this.show_side(sidebar::Side::Search, window, cx),
-        Dismiss => |this, window, cx| if this.find.is_some() { this.close_find(window, cx) } else { cx.propagate() },
+        Dismiss => |this, window, cx| if this.find.is_some() {
+            this.close_find(window, cx)
+        } else if this.gallery.is_some() {
+            this.close_gallery(window, cx)
+        } else {
+            cx.propagate()
+        },
     );
     let root = on!(root;
         MinimizeWindow => |this, window, cx| window.minimize_window(),
@@ -99,7 +106,7 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
             let now = if look(cx).dark { Appearance::Dark } else { Appearance::Light };
             settings::change(cx, |s| s.appearance = if s.appearance == Appearance::System { now } else { Appearance::System });
         },
-        PickTheme => |this, window, cx| this.open_palette(Mode::Themes, window, cx),
+        PickTheme => |this, window, cx| this.open_gallery(window, cx),
         ToggleAppearance => |this, window, cx| {
             let dark = look(cx).dark;
             settings::change(cx, |s| s.appearance = if dark { Appearance::Light } else { Appearance::Dark });
@@ -348,10 +355,10 @@ fn spelling_menu(
 /// What the right button offers on a tab.
 pub(super) fn tab_menu(menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>) -> PopupMenu {
     menu.menu(t("Close", "Закрыть"), Box::new(CloseTab))
-        .menu(t("Close the others", "Закрыть остальные"), Box::new(CloseOtherTabs))
-        .menu(t("Close the saved ones", "Закрыть сохранённые"), Box::new(CloseSavedTabs))
+        .menu(t("Close others", "Закрыть остальные"), Box::new(CloseOtherTabs))
+        .menu(t("Close saved", "Закрыть сохранённые"), Box::new(CloseSavedTabs))
         .menu(t("Close all", "Закрыть все"), Box::new(CloseAllTabs))
-        .menu(t("Open the closed tab again", "Вернуть закрытую вкладку"), Box::new(ReopenTab))
+        .menu(t("Reopen closed tab", "Вернуть закрытую вкладку"), Box::new(ReopenTab))
         .separator()
         .menu(t("Move to a new window", "Перенести в новое окно"), Box::new(TabToNewWindow))
         .menu(t("Reading mode", "Режим чтения"), Box::new(ToggleReading))
@@ -359,7 +366,7 @@ pub(super) fn tab_menu(menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMen
         .menu(t("Rename…", "Переименовать…"), Box::new(RenameFile))
         .menu(t("Copy path", "Скопировать путь"), Box::new(CopyPath))
         .menu(t("Show in Explorer", "Показать в проводнике"), Box::new(RevealFile))
-        .menu(t("Show in the panel", "Показать в боковой панели"), Box::new(RevealInSidebar))
+        .menu(t("Show in the side panel", "Показать в боковой панели"), Box::new(RevealInSidebar))
 }
 
 /// Comes in softly.

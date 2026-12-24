@@ -3,16 +3,16 @@
 use std::collections::HashSet;
 
 use gpui_kit::{
-    CursorStyle, DragMoveEvent, FontWeight, ScrollStrategy, UniformListScrollHandle,
+    CursorStyle, DragMoveEvent, FontWeight, ScrollHandle, ScrollStrategy, UniformListScrollHandle,
     assets::IconName,
     component::{Icon, Sizable as _},
     uniform_list,
 };
 
 use super::*;
-use crate::ui::icon;
+use crate::{glide::Glide, ui::icon};
 
-const ROW: f32 = 26.0;
+const ROW: f32 = 24.0;
 
 #[derive(Default)]
 pub struct Contents {
@@ -20,6 +20,10 @@ pub struct Contents {
     /// Folded headings, by their numbers.
     folded: HashSet<usize>,
     list: UniformListScrollHandle,
+    /// Where the headings are broken into lines.
+    scroll: ScrollHandle,
+    /// For the list and for that.
+    glides: [Option<Glide>; 2],
     /// The heading the caret was under when the list was drawn last.
     here: Option<usize>,
 }
@@ -171,9 +175,13 @@ impl Render for Contents {
                     .into_any_element()
             }
         };
+        let glide = self.glides[wrap as usize]
+            .get_or_insert_with(|| if wrap { Glide::new(&self.scroll) } else { Glide::of_list(&self.list) })
+            .clone();
         let list = if wrap {
             let rows: Vec<AnyElement> = (0..shown.len().min(2000)).map(|at| row(at, cx)).collect();
-            div().id("contents").size_full().overflow_y_scroll().children(rows).into_any_element()
+            let scroll = self.scroll.clone();
+            div().id("contents").size_full().track_scroll(&scroll).overflow_y_scroll().children(rows).into_any_element()
         } else {
             uniform_list(
                 "contents",
@@ -194,7 +202,7 @@ impl Render for Contents {
             .child(
                 div()
                     .group("contents-header")
-                    .h(u(34.0))
+                    .h(u(30.0))
                     .flex_none()
                     .pl(u(24.0))
                     .pr(u(6.0))
@@ -211,7 +219,7 @@ impl Render for Contents {
                             .child(header_tool("close-contents", IconName::X, ToggleToc)),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(list))
+            .child(div().relative().flex_1().min_h_0().child(list).child(glide.layer()))
             .into_any_element()
     }
 }
@@ -252,8 +260,9 @@ impl Workspace {
             .on_drag_move(cx.listener(move |_, event: &DragMoveEvent<Edge>, window, cx| {
                 let x = f32::from(event.event.position.x);
                 let open = cx.global::<Settings>().clone();
-                let left = RAIL * open.interface_zoom
-                    + if open.sidebar { open.sidebar_width * open.interface_zoom } else { 0.0 };
+                let panel = if open.sidebar { open.sidebar_width } else { 0.0 };
+                let strip = if open.sidebar || open.rail == Rail::Always { RAIL } else { 0.0 };
+                let left = (strip + panel) * open.interface_zoom;
                 let width = if right { f32::from(window.viewport_size().width) - x } else { x - left };
                 settings::adjust(cx, |s| s.toc_width = (width / s.interface_zoom).clamp(150.0, 600.0));
                 cx.notify();

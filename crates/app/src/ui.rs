@@ -4,9 +4,10 @@ use std::borrow::Cow;
 
 use folio_core::kinds::FileKind;
 use gpui_kit::{
-    AssetSource, IntoElement, Result, SharedString, Styled as _,
+    AssetSource, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
     assets::{Assets as Common, IconName, icon_assets},
-    svg,
+    component::tooltip::Tooltip,
+    div, svg,
 };
 
 use crate::theme::u;
@@ -205,6 +206,17 @@ pub fn icon(name: IconName, size: f32) -> gpui_kit::Svg {
     svg().path(name.path()).size(u(size)).flex_none()
 }
 
+/// A hint that may be long, as a path is: it is broken into lines rather than cut off at the edge of the window.
+pub fn long_hint(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyView + 'static {
+    let text = text.into();
+    move |window, cx| {
+        let text = text.clone();
+        Tooltip::element(move |_, _| div().max_w(u(460.0)).child(text.clone())).build(window, cx)
+    }
+}
+
 pub fn file_icon(kind: FileKind) -> IconName {
     match kind {
         FileKind::Markdown => IconName::FileType,
@@ -226,11 +238,14 @@ pub fn name_of(path: &std::path::Path) -> SharedString {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()).into()
 }
 
+pub fn home_folder() -> Option<std::path::PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from)
+}
+
 /// The folder of a file, shortened: the home folder is "~".
 pub fn place_of(path: &std::path::Path) -> SharedString {
     let folder = path.parent().unwrap_or(path);
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
-    match home.as_ref().and_then(|home| folder.strip_prefix(home).ok()) {
+    match home_folder().as_ref().and_then(|home| folder.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()).into(),
         None => folder.display().to_string().into(),

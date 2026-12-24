@@ -9,7 +9,7 @@ impl Workspace {
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let bar = div()
-            .h(u(27.0))
+            .h(u(STATUS))
             .flex_none()
             .flex()
             .items_center()
@@ -42,7 +42,7 @@ impl Workspace {
                     (editor.file.charset, editor.file.ending, crate::ui::name_of_language(editor.language()));
                 let mode = editor.is_markdown().then(|| {
                     if editor.is_live() {
-                        t("Finished", "Готовый вид")
+                        t("Rendered", "Готовый вид")
                     } else {
                         t("Source", "Исходник")
                     }
@@ -61,7 +61,7 @@ impl Workspace {
                                 "mode",
                                 mode,
                                 t(
-                                    "Switch between the finished text and its source",
+                                    "Switch between the rendered text and its source",
                                     "Переключить готовый вид и исходник",
                                 ),
                             )
@@ -100,7 +100,7 @@ impl Workspace {
                 bar.child(
                     div()
                         .flex()
-                        .child(word(t("This is no text: shown byte by byte", "Это не текст: показаны байты").into()))
+                        .child(word(t("Not a text file: shown as bytes", "Это не текст: показаны байты").into()))
                         .child(word(size)),
                 )
                 .child(

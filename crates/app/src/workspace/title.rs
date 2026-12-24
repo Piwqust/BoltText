@@ -50,6 +50,8 @@ impl Workspace {
         let bar = |id: &'static str| div().id(id).absolute().top_0().left_0().right_0().h(u(TITLE));
         let menu = div()
             .id("menu-button")
+            // Windows asks what is under the pointer, and all of this line is there to move the window by.
+            .occlude()
             .w(u(RAIL))
             .h_full()
             .flex_none()
@@ -88,8 +90,12 @@ impl Workspace {
         let active = window.is_window_active();
         // It stays in the middle of the window, and off the panel at the left.
         let settings = cx.global::<Settings>();
-        let panel = if settings.sidebar { settings.sidebar_width + RAIL + 12.0 } else { 0.0 };
-        let beside = panel.max(190.0) * settings.interface_zoom;
+        let panel = if settings.sidebar { settings.sidebar_width + RAIL + 10.0 } else { 0.0 };
+        let themes = self
+            .gallery
+            .as_ref()
+            .map_or(0.0, |_| gallery::size(f32::from(window.viewport_size().width) / settings.interface_zoom).1 + 10.0);
+        let beside = panel.max(themes).max(190.0) * settings.interface_zoom;
         let layer = div()
             .absolute()
             .inset_0()
@@ -105,7 +111,11 @@ impl Workspace {
         // Three folders are enough to know the place.
         let folders: Vec<SharedString> = match tab.path(cx) {
             Some(path) => {
-                let all: Vec<_> = path.parent().into_iter().flat_map(Path::components).collect();
+                // Everybody knows their own home folder.
+                let folder = path.parent().unwrap_or(&path);
+                let home = crate::ui::home_folder();
+                let folder = home.and_then(|home| folder.strip_prefix(home).ok()).unwrap_or(folder);
+                let all: Vec<_> = folder.components().collect();
                 let names = all.iter().filter_map(|c| match c {
                     std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned().into()),
                     std::path::Component::Prefix(disk) => Some(disk.as_os_str().to_string_lossy().into_owned().into()),
@@ -180,6 +190,7 @@ impl Workspace {
                 .child(
                     div()
                         .id("counter")
+                        .occlude()
                         .h(u(24.0))
                         .px(u(8.0))
                         .flex()
@@ -315,6 +326,7 @@ fn window_buttons(window: &Window, cx: &App) -> impl IntoElement + use<> {
         };
         div()
             .id(id)
+            .occlude()
             .w(px(46.0))
             .h_full()
             .flex()

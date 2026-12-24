@@ -235,6 +235,8 @@ pub struct Editor {
     copied: Option<(usize, Instant)>,
     /// The wheel moves the text little by little.
     smooth: bool,
+    /// The caret slides.
+    slides: bool,
     no_scrollbar: bool,
 
     drag: Option<Drag>,
@@ -316,6 +318,7 @@ impl Editor {
             hovered: Hover::default(),
             copied: None,
             smooth: true,
+            slides: true,
             no_scrollbar: false,
             drag: None,
             drag_from: 0..0,
@@ -1352,7 +1355,7 @@ impl Editor {
         let height = f32::from(self.frame.bounds.size.height) as f64;
         let settings = self.setting.as_ref();
         let live = settings.is_some_and(|s| s.live);
-        (if live { 56.0 } else { 14.0 }, height * if live { 0.5 } else { 0.35 })
+        (if live { 42.0 } else { 10.0 }, height * if live { 0.5 } else { 0.35 })
     }
 
     fn scroll_by(&mut self, distance: f64, window: &mut Window, cx: &mut App) {
