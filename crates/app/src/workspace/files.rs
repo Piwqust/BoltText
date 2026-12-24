@@ -959,6 +959,7 @@ fn saved_page(
                 }
                 editor.file.charset.bom = saved.bom;
             }
+            editor.file.charset.kept |= saved.kept;
             editor.file.ending = saved.ending.as_deref().and_then(LineEnding::by_name).unwrap_or(editor.file.ending);
             editor.take_draft(draft, cx);
         }

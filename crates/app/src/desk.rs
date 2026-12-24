@@ -70,8 +70,8 @@ impl Order {
                 _ => {
                     let path = match word.strip_prefix("file://") {
                         // `file:///C:/a.txt` on Windows, `file:///home/a.txt` elsewhere, and `file://server/a.txt`.
-                        Some(path) if path.starts_with('/') => plain(&path[cfg!(windows) as usize..]),
-                        Some(path) => format!("//{}", plain(path)),
+                        Some(path) if path.starts_with('/') => letterpin_core::html::plain(&path[cfg!(windows) as usize..]),
+                        Some(path) => format!("//{}", letterpin_core::html::plain(path)),
                         None => word,
                     };
                     let path = std::path::absolute(&path).unwrap_or_else(|_| path.into());
@@ -98,19 +98,6 @@ impl Order {
         }
         lines.join("\n")
     }
-}
-
-/// `a%20b` as `a b`.
-pub fn plain(address: &str) -> String {
-    let bytes = address.as_bytes();
-    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
-    while let Some(byte) = bytes.get(at) {
-        let code = address.get(at + 1..at + 3).filter(|_| *byte == b'%');
-        let code = code.and_then(|code| u8::from_str_radix(code, 16).ok());
-        out.push(code.unwrap_or(*byte));
-        at += if code.is_some() { 3 } else { 1 };
-    }
-    String::from_utf8(out).unwrap_or_else(|_| address.to_string())
 }
 
 /// The file Letterpin was started for, read while the window is still being made.
@@ -575,8 +562,6 @@ mod tests {
 
     #[test]
     fn addresses_are_files_and_unknown_words_are_none() {
-        assert_eq!(plain("a%20b%2Fc %D0%B0"), "a b/c а");
-        assert_eq!((plain("100%"), plain("%zz%4"), plain("%FF")), ("100%".into(), "%zz%4".into(), "%FF".into()));
         let read = |word: &str| Order::read([word.to_string()]).files.first().map(|file| file.path.clone());
         assert_eq!(read("--some-day"), None);
         #[cfg(windows)]

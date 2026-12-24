@@ -1358,7 +1358,7 @@ impl Editor {
         if address.contains("://") || address.starts_with("data:") || address.is_empty() {
             return None;
         }
-        let path = PathBuf::from(percent_decoded(address.split(['?', '#']).next().unwrap_or(address)));
+        let path = PathBuf::from(letterpin_core::html::plain(address.split(['?', '#']).next().unwrap_or(address)));
         if path.is_absolute() {
             return Some(path);
         }
@@ -2025,20 +2025,6 @@ fn indent_of(rope: &Rope, tab: usize) -> String {
     }
 }
 
-fn percent_decoded(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let code = (bytes[at] == b'%')
-            .then(|| text.get(at + 1..at + 3).and_then(|h| u8::from_str_radix(h, 16).ok()))
-            .flatten();
-        out.push(code.unwrap_or(bytes[at]));
-        at += if code.is_some() { 3 } else { 1 };
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
-}
-
 /// For tests.
 #[cfg(test)]
 impl Editor {
@@ -2095,12 +2081,5 @@ mod tests {
         assert_eq!(of("a\n\tb\n\t\tc\n"), "\t");
         assert_eq!(of("a\n    b\n        c\n"), "    ");
         assert_eq!(of("plain"), "    ");
-    }
-
-    #[test]
-    fn addresses_are_decoded() {
-        assert_eq!(percent_decoded("a%20b%2Fc"), "a b/c");
-        assert_eq!(percent_decoded("%D1%8F"), "я");
-        assert_eq!(percent_decoded("100%"), "100%");
     }
 }

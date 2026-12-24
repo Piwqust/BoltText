@@ -170,6 +170,7 @@ impl Workspace {
                 stamp: Some(editor.file.stamp.map(settings::mark_of).unwrap_or_default()),
                 charset: Some(editor.file.charset.name().into()),
                 bom: editor.file.charset.bom,
+                kept: editor.file.charset.kept,
                 ending: Some(editor.file.ending.name().into()),
                 language: Some(editor.language().name().into()),
                 caret: editor.caret(),
