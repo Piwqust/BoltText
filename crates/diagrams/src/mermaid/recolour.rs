@@ -139,12 +139,16 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
                     }
                 }
                 "stroke-width" if value == "1.5" || value == "2" && !is_text => *value = "1.2".into(),
+                // Marks of one day in a plan.
+                "stroke-width" if value == "4" && !rim => *value = "1.5".into(),
                 "stroke-width" if value == "3" || value == "2.5" => *value = "2".into(),
                 _ => {}
             }
         }
+        // Bold are the names of branches, on a ground of their own.
         if rim
             && tag.name == "text"
+            && tag.get("font-weight") != Some("bold")
             && tag.get("fill").and_then(read).is_some_and(|ink| ink == paint.soft || ink == paint.ink)
         {
             for (key, value) in [("stroke", hex(paint.paper)), ("stroke-width", "3".into())] {
@@ -237,7 +241,9 @@ fn swap(value: &str, line: bool, text: bool, marker: bool, ground: Rgb, paint: &
         "#bfc7ff" => accent(0.62),
         "#534fbc" => accent(0.7),
         "#d3d3d3" => grey(0.22),
-        "#000080" => Some(paint.ink),
+        "#000080" => Some(paint.accent),
+        "red" => Some(mix([0xe0, 0x3b, 0x3b], paint.paper, 0.45)),
+        "#ff8888" => Some(mix([0xe0, 0x3b, 0x3b], paint.paper, 0.8)),
         // C4: persons, systems, containers and components, what is outside, and their borders.
         "#08427b" => accent(0.36),
         "#1168bd" => accent(0.22),

@@ -1,6 +1,46 @@
-//! The window with the settings.
+//! The window with the settings. A change works at once; there is nothing to press at the end.
 
-use gpui_kit::{App, Window};
+mod dictionaries;
+mod keys;
+mod rows;
+
+use gpui_kit::{
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Global,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowControlArea, WindowOptions, actions,
+    assets::IconName,
+    component::{
+        ActiveTheme as _, IndexPath, Sizable as _, TitleBar, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        input::{InputEvent, InputState, Textarea, TextareaState},
+        notification::Notification,
+        scroll::ScrollableElement as _,
+        select::{SearchableVec, Select, SelectEvent, SelectState},
+        tooltip::Tooltip,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px, size,
+};
+
+use self::{
+    dictionaries::Dictionary,
+    keys::Recording,
+    rows::{Control, ROWS, Row, Words},
+};
+use crate::{
+    controls::{self, Fields, WIDTH, choice, row, segments, switch, tall_row},
+    i18n::t,
+    settings::{self, Settings},
+    theme::{self, look, u},
+    ui::icon,
+    win,
+};
+
+const SIZE: (f32, f32) = (960.0, 680.0);
+
+actions!(preferences, [Leave, Search]);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -13,5 +53,748 @@ pub enum Page {
     Keys,
 }
 
+impl Page {
+    const ALL: [Self; 7] =
+        [Self::General, Self::Look, Self::Writing, Self::Files, Self::Markdown, Self::Pictures, Self::Keys];
+
+    const fn words(self) -> Words {
+        match self {
+            Self::General => ("General", "Общие"),
+            Self::Look => ("Appearance", "Внешний вид"),
+            Self::Writing => ("Editing", "Редактирование"),
+            Self::Files => ("Files", "Файлы"),
+            Self::Markdown => ("Markdown", "Markdown"),
+            Self::Pictures => ("Pictures and export", "Картинки и экспорт"),
+            Self::Keys => ("Keys", "Клавиши"),
+        }
+    }
+
+    fn title(self) -> &'static str {
+        t(self.words().0, self.words().1)
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::General => IconName::SlidersHorizontal,
+            Self::Look => IconName::Palette,
+            Self::Writing => IconName::PenLine,
+            Self::Files => IconName::Files,
+            Self::Markdown => IconName::FileType,
+            Self::Pictures => IconName::Image,
+            Self::Keys => IconName::Keyboard,
+        }
+    }
+}
+
+/// The window, if it is open.
+struct Shown(AnyWindowHandle, WeakEntity<Preferences>);
+
+impl Global for Shown {}
+
 /// Shows the settings, or brings their window to the front.
-pub fn open(_page: Page, _window: &mut Window, _cx: &mut App) {}
+pub fn open(page: Page, _window: &mut Window, cx: &mut App) {
+    // The window that asks is being drawn or changed right now, and it may be this very one.
+    cx.defer(move |cx| {
+        if let Some(Shown(window, view)) = cx.try_global::<Shown>() {
+            let (window, view) = (*window, view.clone());
+            let shown = window.update(cx, |_, window, cx| {
+                let there = view.update(cx, |this, cx| this.turn_to(page, window, cx)).is_ok();
+                if there && !win::is_hidden() {
+                    window.activate_window();
+                }
+                there
+            });
+            if matches!(shown, Ok(true)) {
+                return;
+            }
+        }
+        cx.bind_keys([
+            KeyBinding::new("escape", Leave, Some("Preferences")),
+            KeyBinding::new("ctrl-w", Leave, Some("Preferences")),
+            KeyBinding::new("ctrl-f", Search, Some("Preferences")),
+        ]);
+        let hidden = win::is_hidden();
+        let zoom = cx.global::<Settings>().interface_zoom;
+        let wanted = size(px(SIZE.0 * zoom.max(1.0)), px(SIZE.1 * zoom.max(1.0)));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, wanted, cx))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(t("Settings", "Настройки").into()),
+                ..TitleBar::title_bar_options()
+            }),
+            show: !hidden,
+            focus: !hidden,
+            window_min_size: Some(size(px(700.0), px(440.0))),
+            app_id: Some("folio".into()),
+            inactive_frame_interval: None,
+            ..TitleBar::window_options()
+        };
+        let opening =
+            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Preferences::new(page, window, cx)));
+        cx.spawn(async move |cx| {
+            let (window, view) = match opening.await {
+                Ok(opened) => opened,
+                Err(error) => return eprintln!("Could not open the settings: {error:#}"),
+            };
+            let dressed = window.update(cx, |_, window, cx| {
+                cx.set_global(Shown(window.window_handle(), view.downgrade()));
+                win::dress(window, cx)
+            });
+            // Only from out here: the window hears of its new size while it is moved.
+            if let (Ok(hwnd), true) = (dressed, hidden) {
+                win::park(hwnd, (wanted.width.into(), wanted.height.into()));
+            }
+        })
+        .detach();
+    });
+}
+
+type Pick = Entity<SelectState<SearchableVec<SharedString>>>;
+
+/// A long list with a field for looking through it.
+struct LongList {
+    state: Pick,
+    _events: Subscription,
+}
+
+pub struct Preferences {
+    page: Page,
+    focus: FocusHandle,
+    search: Entity<InputState>,
+    fields: Fields,
+    scroll: ScrollHandle,
+    recording: Recording,
+    /// Fonts of the text, of the code, encodings: made when they are first shown.
+    fonts: [Option<LongList>; 2],
+    charsets: Option<LongList>,
+    css: Entity<TextareaState>,
+    /// Languages there are dictionaries for. Nothing: nobody has asked Windows yet.
+    dictionaries: Option<Vec<Dictionary>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Preferences {
+    fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search", "Поиск")));
+        let own = cx.global::<Settings>().export_css.clone();
+        let css = cx.new(|cx| TextareaState::new(window, cx));
+        css.update(cx, |css, cx| css.set_value(own, window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.scroll.set_offset(Default::default());
+                    this.stop_recording(cx);
+                }
+            }),
+            cx.subscribe(&css, |_, css, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = css.read(cx).value().to_string();
+                    settings::adjust(cx, |s| s.export_css = text);
+                }
+            }),
+            cx.observe_global::<Settings>(|_, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, _, cx| theme::apply(cx)),
+        ];
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            page,
+            focus,
+            search,
+            fields: Fields::default(),
+            scroll: ScrollHandle::new(),
+            recording: Recording::default(),
+            fonts: [None, None],
+            charsets: None,
+            css,
+            dictionaries: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn turn_to(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.recording.refused = None;
+        self.stop_recording(cx);
+        self.look_for("", window, cx);
+    }
+
+    /// Writes into the field of search as if somebody had done it.
+    fn look_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| search.set_value(text.to_string(), window, cx));
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
+    // ---- the parts of a row --------------------------------------------------------------------
+
+    fn setting(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let row_of: &'static Row = &ROWS[n];
+        let settings = cx.global::<Settings>().clone();
+        let name = row_of.name();
+        let about = Some(t(row_of.about.0, row_of.about.1)).filter(|a| !a.is_empty()).map(SharedString::from);
+        let words = |all: &'static [Words]| all.iter().map(|w| t(w.0, w.1).into()).collect::<Vec<SharedString>>();
+        let control = match &row_of.control {
+            Control::Switch(get, set) => {
+                let set = *set;
+                switch(("switch", n), get(&settings), move |on, _, cx| settings::change(cx, |s| set(s, on)), cx)
+                    .into_any_element()
+            }
+            Control::Choice(all, get, set) => {
+                let set = *set;
+                let choose = move |n: usize, _: &mut Window, cx: &mut App| settings::change(cx, |s| set(s, n));
+                choice(("choice", n), WIDTH, get(&settings), words(all), choose, cx)
+            }
+            Control::Segments(all, get, set) => {
+                let set = *set;
+                let choose = move |n: usize, _: &mut Window, cx: &mut App| settings::change(cx, |s| set(s, n));
+                segments(row_of.name.0, get(&settings), words(all), choose, cx).into_any_element()
+            }
+            Control::Number(range, get, set) => {
+                let set = *set;
+                let range =
+                    controls::Range { unit: if range.unit == "s" { t("s", "с") } else { range.unit }, ..*range };
+                let heard = move |_: &mut Self, v: f32, _: &mut Window, cx: &mut Context<Self>| {
+                    settings::change(cx, |s| set(s, v));
+                };
+                self.fields.number(field_name(row_of), get(&settings), range, heard, window, cx)
+            }
+            Control::List(hint, get, set) => {
+                let set = *set;
+                let heard = move |_: &mut Self, text: String, _: &mut Window, cx: &mut Context<Self>| {
+                    let all = text.split(',').map(str::trim).filter(|w| !w.is_empty()).map(String::from).collect();
+                    settings::change(cx, |s| set(s, all));
+                };
+                let hint = t(hint.0, hint.1);
+                let field = self.fields.text(field_name(row_of), &get(&settings).join(", "), hint, heard, window, cx);
+                field.w(u(WIDTH)).into_any_element()
+            }
+            Control::Path { folder, hint, get, set } => {
+                let (folder, set) = (*folder, *set);
+                let heard = move |_: &mut Self, text: String, _: &mut Window, cx: &mut Context<Self>| {
+                    settings::change(cx, |s| set(s, text));
+                };
+                let hint = t(hint.0, hint.1);
+                let field = self.fields.text(field_name(row_of), &get(&settings), hint, heard, window, cx);
+                let choose = controls::small_button(("path", n), t("Choose…", "Выбрать…"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_path(folder, set, window, cx)));
+                div().flex().gap(u(8.0)).child(field.w(u(WIDTH))).child(choose).into_any_element()
+            }
+            Control::Themes { dark } => {
+                return tall_row(name, about, self.themes(*dark, cx), cx).into_any_element();
+            }
+            Control::Font { code } => self.font_list(*code, window, cx),
+            Control::Charset => self.charset_list(window, cx),
+            Control::Spelling => self.languages(window, cx),
+            Control::Css => {
+                let look = look(cx).clone();
+                let field = div()
+                    .h(u(132.0))
+                    .rounded(u(7.0))
+                    .bg(look.paper)
+                    .border_1()
+                    .border_color(cx.theme().input)
+                    .p(u(4.0))
+                    .font_family(theme::MONO)
+                    .text_size(u(12.5))
+                    .child(Textarea::new(&self.css).appearance(false).h(gpui_kit::relative(1.0)));
+                return tall_row(name, about, field, cx).into_any_element();
+            }
+            Control::File => controls::small_button("file", t("Show in folder", "Показать в папке"))
+                .on_click(|_, _, cx| {
+                    // It may never have been written yet.
+                    settings::change(cx, |_| ());
+                    settings::keep(cx);
+                    cx.reveal_path(&cx.global::<Settings>().file());
+                })
+                .into_any_element(),
+        };
+        let counts = (row_of.counts)(&settings);
+        row(name, about, control, cx).when(!counts, |row| row.opacity(0.45)).into_any_element()
+    }
+
+    fn choose_path(&self, folder: bool, set: fn(&mut Settings, String), _: &mut Window, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(paths))) = answer.await
+                && let Some(path) = paths.first()
+            {
+                let path = path.display().to_string();
+                cx.update(|cx| settings::change(cx, |s| set(s, path)));
+            }
+        })
+        .detach();
+    }
+
+    /// The themes as small sheets of paper, each in its own colours.
+    fn themes(&self, dark: bool, cx: &mut Context<Self>) -> Div {
+        let look = look(cx).clone();
+        let settings = cx.global::<Settings>();
+        let chosen = if dark { settings.dark_theme.clone() } else { settings.light_theme.clone() };
+        div().flex().flex_wrap().gap(u(12.0)).children(theme::all().filter(|entry| entry.dark == dark).map(|entry| {
+            let now = entry.name == chosen;
+            let bar = |width: f32, colour: gpui_kit::Hsla| div().h(u(4.0)).w(u(width)).rounded_full().bg(colour);
+            let (name, soft) = (entry.name, theme::mix(entry.ink, entry.paper, 0.32));
+            div()
+                .id(entry.name)
+                .tab_index(0)
+                .cursor_pointer()
+                .flex()
+                .flex_col()
+                .gap(u(6.0))
+                .focus_visible(|card| card.opacity(0.8))
+                .on_click(move |_, _, cx| {
+                    settings::change(cx, |s| {
+                        *(if dark { &mut s.dark_theme } else { &mut s.light_theme }) = name.into()
+                    });
+                })
+                .child(
+                    div()
+                        .p(u(2.0))
+                        .rounded(u(11.0))
+                        .border_2()
+                        .border_color(if now { look.accent } else { gpui_kit::transparent_black() })
+                        .child(
+                            div()
+                                .w(u(136.0))
+                                .h(u(84.0))
+                                .p(u(12.0))
+                                .rounded(u(7.0))
+                                .bg(entry.paper)
+                                .border_1()
+                                .border_color(look.ink.opacity(0.14))
+                                .flex()
+                                .flex_col()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(u(20.0))
+                                        .line_height(u(24.0))
+                                        .font_family(theme::DISPLAY)
+                                        .font_weight(gpui_kit::FontWeight::BOLD)
+                                        .text_color(entry.ink)
+                                        .child(t("Aa", "Аа")),
+                                )
+                                .child(div().flex().flex_col().gap(u(5.0)).child(bar(96.0, soft)).child(
+                                    div().flex().gap(u(5.0)).child(bar(30.0, entry.accent)).child(bar(48.0, soft)),
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(u(12.5))
+                        .text_center()
+                        .text_color(if now { look.ink } else { look.soft })
+                        .child(entry.title),
+                )
+        }))
+    }
+
+    fn long_list(
+        names: Vec<SharedString>,
+        now: &str,
+        set: fn(&mut Settings, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LongList {
+        let at = names.iter().position(|n| n.as_ref() == now).map(IndexPath::new);
+        let state = cx.new(|cx| SelectState::new(SearchableVec::new(names), at, window, cx).searchable(true));
+        let events = cx.subscribe(&state, move |_, _, event: &SelectEvent<SearchableVec<SharedString>>, cx| {
+            let SelectEvent::Confirm(Some(name)) = event else { return };
+            let name = name.to_string();
+            settings::change(cx, |s| set(s, name));
+        });
+        LongList { state, _events: events }
+    }
+
+    fn show_list(list: &LongList, now: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let state = list.state.clone();
+        // Another window may have changed it.
+        if state.read(cx).selected_value().map(|v| v.as_ref()) != Some(now) {
+            state.update(cx, |state, cx| state.set_selected_value(&now.to_string().into(), window, cx));
+        }
+        div()
+            .w(u(WIDTH))
+            .child(
+                Select::new(&state)
+                    .small()
+                    .h(u(30.0))
+                    .text_size(u(13.5))
+                    .icon(controls::plain_icon(IconName::ChevronsUpDown, 13.0))
+                    .search_placeholder(t("Search", "Поиск"))
+                    .placeholder(now.to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn font_list(&mut self, code: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let settings = cx.global::<Settings>();
+        let now = if code { settings.code_font.clone() } else { settings.text_font.clone() };
+        let set: fn(&mut Settings, String) = if code { |s, v| s.code_font = v } else { |s, v| s.text_font = v };
+        if self.fonts[code as usize].is_none() {
+            self.fonts[code as usize] = Some(Self::long_list(vec![now.clone().into()], &now, set, window, cx));
+            // Windows takes a while to name them all.
+            let fonts = cx.text_system().clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let mut names = cx.background_spawn(async move { fonts.all_font_names() }).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let ours: &[&str] = if code { &[theme::MONO] } else { &[theme::UI, theme::SERIF] };
+                    names.retain(|n| !n.starts_with(['.', '@']) && !ours.contains(&n.as_str()));
+                    names.sort_by_key(|n| n.to_lowercase());
+                    names.dedup();
+                    let all = ours.iter().map(|n| SharedString::from(*n)).chain(names.into_iter().map(Into::into));
+                    if let Some(list) = &this.fonts[code as usize] {
+                        let all = SearchableVec::new(all.collect::<Vec<_>>());
+                        list.state.update(cx, |state, cx| state.set_items(all, window, cx));
+                        let settings = cx.global::<Settings>();
+                        let now = if code { settings.code_font.clone() } else { settings.text_font.clone() };
+                        list.state.update(cx, |state, cx| state.set_selected_value(&now.into(), window, cx));
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        match &self.fonts[code as usize] {
+            Some(list) => Self::show_list(list, &now, window, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn charset_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let now = cx.global::<Settings>().new_charset.clone();
+        if self.charsets.is_none() {
+            let names = folio_core::Charset::offered().map(|c| c.name().into()).collect();
+            self.charsets = Some(Self::long_list(names, &now, |s, v| s.new_charset = v, window, cx));
+        }
+        match &self.charsets {
+            Some(list) => Self::show_list(list, &now, window, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn languages(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx).clone();
+        let Some(all) = self.dictionaries.clone() else {
+            self.dictionaries = Some(Vec::new());
+            cx.spawn(async move |this, cx| {
+                let found = cx.background_spawn(async { dictionaries::offered(folio_spell::languages()) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.dictionaries = Some(found);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return div().into_any_element();
+        };
+        let chosen = cx.global::<Settings>().spelling_languages.clone();
+        div()
+            .max_w(u(WIDTH + 90.0))
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(u(6.0))
+            .children(all.into_iter().enumerate().map(|(n, Dictionary { id: name, title })| {
+                let on = chosen.contains(&name);
+                div()
+                    .id(("language", n))
+                    .tab_index(0)
+                    .h(u(26.0))
+                    .px(u(10.0))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on { look.accent } else { look.line })
+                    .text_size(u(12.5))
+                    .text_color(if on { look.accent } else { look.soft })
+                    .cursor_pointer()
+                    .hover(|chip| chip.text_color(look.ink))
+                    .on_click(move |_, _, cx| {
+                        let name = name.clone();
+                        settings::change(cx, |s| match s.spelling_languages.iter().position(|l| *l == name) {
+                            Some(at) => drop(s.spelling_languages.remove(at)),
+                            None => s.spelling_languages.push(name),
+                        });
+                    })
+                    .child(title)
+            }))
+            .into_any_element()
+    }
+
+    // ---- the pages -----------------------------------------------------------------------------
+
+    /// Rows with the titles of their groups, and of their pages where they come from several.
+    fn rows(&mut self, which: Vec<usize>, pages: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        let mut last: Option<(Page, Words)> = None;
+        for n in which {
+            let (page, group) = (ROWS[n].page, ROWS[n].group);
+            if last != Some((page, group)) {
+                let title = t(group.0, group.1);
+                let title = if pages { format!("{} — {title}", page.title()) } else { title.to_string() };
+                out.push(group_title(title, out.is_empty(), cx).into_any_element());
+                last = Some((page, group));
+            }
+            out.push(self.setting(n, window, cx));
+        }
+        out
+    }
+
+    fn found(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let which = (0..ROWS.len()).filter(|n| ROWS[*n].fits(query)).collect();
+        let mut out = self.rows(which, true, window, cx);
+        let keys = self.keys_page(query, cx);
+        if !keys.is_empty() {
+            let first = out.is_empty();
+            out.push(page_title(Page::Keys.title(), cx).when(!first, |title| title.pt(u(34.0))).into_any_element());
+            out.extend(keys);
+        }
+        if out.is_empty() {
+            let soft = look(cx).soft;
+            let nothing = t("Nothing found", "Ничего не нашлось");
+            out.push(div().pt(u(24.0)).text_size(u(14.0)).text_color(soft).child(nothing).into_any_element());
+        }
+        out
+    }
+
+    /// Takes the settings of the page back to what they were in the beginning, and can take that back too.
+    fn reset_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.page;
+        let said = t("The page is as it was in the beginning", "Страница снова такая, как вначале");
+        let notice = Notification::new().message(said);
+        let notice = if page == Page::Keys {
+            let before = cx.try_global::<crate::commands::Keys>().cloned().unwrap_or_default();
+            keys::reset_all(cx);
+            self.recording.refused = None;
+            notice.action(move |_, _, cx| {
+                let before = before.clone();
+                undo_button().on_click(cx.listener(move |notice, _, window, cx| {
+                    keys::put_back(before.clone(), cx);
+                    notice.dismiss(window, cx);
+                }))
+            })
+        } else {
+            let before = cx.global::<Settings>().clone();
+            let take = move |from: &Settings, cx: &mut App| {
+                settings::change(cx, |s| ROWS.iter().filter(|r| r.page == page).for_each(|r| r.copy(from, s)));
+            };
+            take(&Settings::default(), cx);
+            self.follow_css(window, cx);
+            let this = cx.entity().downgrade();
+            notice.action(move |_, _, cx| {
+                let (before, this) = (before.clone(), this.clone());
+                undo_button().on_click(cx.listener(move |notice, _, window, cx| {
+                    take(&before, cx);
+                    let _ = this.update(cx, |this, cx| this.follow_css(window, cx));
+                    notice.dismiss(window, cx);
+                }))
+            })
+        };
+        window.push_notification(notice.autohide(true), cx);
+        cx.notify();
+    }
+
+    fn follow_css(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = cx.global::<Settings>().export_css.clone();
+        self.css.update(cx, |css, cx| css.set_value(own, window, cx));
+    }
+
+    fn side(&mut self, searching: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use gpui_kit::{Focusable as _, component::input::Input};
+        let look = look(cx).clone();
+        let focused = self.search.focus_handle(cx).is_focused(window);
+        let hint = t("Search", "Поиск");
+        self.search.update(cx, |search, cx| {
+            if search.presentation().placeholder().as_ref() != hint {
+                search.set_placeholder(hint, window, cx);
+            }
+        });
+        let field = controls::frame(focused, cx)
+            .mx(u(12.0))
+            .mb(u(12.0))
+            .pl(u(9.0))
+            .child(icon(IconName::Search, 14.0).text_color(look.soft))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.search).appearance(false).small().cleanable(true)));
+        div().w(u(216.0)).flex_none().h_full().flex().flex_col().child(field).children(Page::ALL.map(|page| {
+            let now = page == self.page && !searching;
+            div()
+                .id(page.words().0)
+                .tab_index(0)
+                .mx(u(8.0))
+                .mb(u(2.0))
+                .h(u(32.0))
+                .px(u(10.0))
+                .flex()
+                .items_center()
+                .gap(u(10.0))
+                .rounded(u(8.0))
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .text_size(u(13.5))
+                .cursor_pointer()
+                .focus_visible(|row| row.border_color(look.accent))
+                .when(now, |row| row.bg(look.pressed).text_color(look.ink))
+                .when(!now, |row| row.text_color(look.soft))
+                // The chosen one has a look for the pointer too: without one GPUI would believe for ever that the
+                // pointer is still over it.
+                .hover(|row| row.bg(if now { look.pressed } else { look.hover }).text_color(look.ink))
+                .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
+                .child(icon(page.icon(), 15.0).text_color(if now { look.accent } else { look.soft }))
+                .child(div().min_w_0().truncate().child(page.title()))
+        }))
+    }
+}
+
+/// The name of a field among the others.
+fn field_name(row: &Row) -> &'static str {
+    // Two pages may have a setting with the same name, but not with the same words around it.
+    let same = |r: &&Row| std::ptr::eq(*r, row);
+    let n = ROWS.iter().position(|r| same(&r)).unwrap_or(0);
+    NAMES.with(|names| names[n])
+}
+
+thread_local! {
+    static NAMES: Vec<&'static str> =
+        ROWS.iter().map(|r| &*Box::leak(format!("{}/{}", r.group.0, r.name.0).into_boxed_str())).collect();
+}
+
+fn undo_button() -> Button {
+    Button::new("undo").label(t("Take it back", "Вернуть"))
+}
+
+fn page_title(title: &'static str, cx: &App) -> Div {
+    div()
+        .text_size(u(21.0))
+        .line_height(u(28.0))
+        .font_family(theme::DISPLAY)
+        .font_weight(gpui_kit::FontWeight::BOLD)
+        .text_color(look(cx).strong)
+        .child(title)
+}
+
+fn group_title(title: impl Into<SharedString>, first: bool, cx: &App) -> Div {
+    div()
+        .pt(u(if first { 14.0 } else { 30.0 }))
+        .pb(u(4.0))
+        .text_size(u(13.0))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(look(cx).soft)
+        .child(title.into())
+}
+
+impl Render for Preferences {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look(cx).clone();
+        let query = self.search.read(cx).value().trim().to_string();
+        let searching = !query.is_empty();
+        let page = self.page;
+        let title = if searching { t("Found", "Нашлось") } else { page.title() };
+        let rows = if searching {
+            self.found(&query, window, cx)
+        } else if page == Page::Keys {
+            self.keys_page("", cx)
+        } else {
+            let which = (0..ROWS.len()).filter(|n| ROWS[*n].page == page).collect();
+            self.rows(which, false, window, cx)
+        };
+        let side = self.side(searching, window, cx);
+        let reset = (!searching).then(|| {
+            Button::new("reset-page")
+                .ghost()
+                .small()
+                .text_size(u(13.0))
+                .text_color(look.soft)
+                .child(t("As in the beginning", "Вернуть исходное"))
+                .on_click(cx.listener(|this, _, window, cx| this.reset_page(window, cx)))
+        });
+        let close = div()
+            .id("close-window")
+            .w(px(46.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(look.soft)
+            .hover(|button| button.bg(gpui_kit::rgb(0xC42B1C)).text_color(gpui_kit::white()))
+            .window_control_area(WindowControlArea::Close)
+            .child(controls::plain_icon(IconName::WindowClose, 14.0));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .key_context("Preferences")
+            .track_focus(&self.focus)
+            .bg(look.chrome)
+            .text_color(look.ink)
+            .on_action(cx.listener(|this, _: &Leave, window, cx| {
+                if this.search.read(cx).value().is_empty() {
+                    window.remove_window();
+                } else {
+                    this.look_for("", window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.search.update(cx, |s, cx| s.focus(window, cx))))
+            .child(
+                div()
+                    .h(u(42.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("drag")
+                            .flex_1()
+                            .h_full()
+                            .pl(u(20.0))
+                            .flex()
+                            .items_center()
+                            .text_size(u(13.5))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .window_control_area(WindowControlArea::Drag)
+                            .child(t("Settings", "Настройки")),
+                    )
+                    .child(close),
+            )
+            .child(
+                div().flex_1().min_h_0().flex().child(side).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .mr(u(8.0))
+                        .mb(u(8.0))
+                        .bg(look.paper)
+                        .border_1()
+                        .border_color(look.line)
+                        .rounded(u(10.0))
+                        .relative()
+                        .overflow_hidden()
+                        .vertical_scrollbar(&self.scroll)
+                        .child(
+                            div().id("page").size_full().track_scroll(&self.scroll).overflow_y_scroll().child(
+                                div()
+                                    .max_w(u(760.0))
+                                    .mx_auto()
+                                    .px(u(36.0))
+                                    .pt(u(26.0))
+                                    .pb(u(36.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(page_title(title, cx))
+                                            .children(reset),
+                                    )
+                                    .children(rows),
+                            ),
+                        ),
+                ),
+            )
+    }
+}

@@ -17,7 +17,6 @@ use gpui_kit::{
 use crate::{
     i18n,
     settings::{self, Session, Settings, Startup, WindowState},
-    theme::{self, look},
     tick, win,
     workspace::{Request, Workspace},
 };
@@ -126,8 +125,6 @@ pub struct Desk {
     windows: Vec<Open>,
     /// The windows of the last time that nobody has asked for yet.
     asleep: Vec<WindowState>,
-    /// For checks: no window may be seen.
-    offscreen: bool,
     drafts: usize,
     quitting: bool,
 }
@@ -137,9 +134,9 @@ impl Global for Desk {}
 const MOST_RECENT: usize = 40;
 
 impl Desk {
-    pub fn new(folder: PathBuf, offscreen: bool) -> Self {
+    pub fn new(folder: PathBuf) -> Self {
         let Session { recent, windows } = Session::load(&folder);
-        Self { folder, recent, windows: Vec::new(), asleep: windows, offscreen, drafts: 0, quitting: false }
+        Self { folder, recent, windows: Vec::new(), asleep: windows, drafts: 0, quitting: false }
     }
 
     pub fn folder(&self) -> &Path {
@@ -183,7 +180,7 @@ pub fn remember(path: &Path, cx: &mut App) {
     recent.retain(|p| p != path);
     recent.insert(0, path.to_path_buf());
     recent.truncate(MOST_RECENT);
-    if !cx.global::<Desk>().offscreen {
+    if !win::is_hidden() {
         // For the list Windows shows on the button in the taskbar.
         let path = path.to_path_buf();
         cx.background_spawn(async move { win::add_to_jump_list(&path) }).detach();
@@ -271,7 +268,7 @@ pub async fn open_window(
     cx: &mut AsyncApp,
 ) -> Option<(AnyWindowHandle, Entity<Workspace>, isize)> {
     let (opening, offscreen) = cx.update(|cx| {
-        let offscreen = cx.global::<Desk>().offscreen;
+        let offscreen = win::is_hidden();
         let placed = state.place.filter(|_| !offscreen);
         let bounds = match placed {
             Some(([x, y, w, h], _)) => Bounds::new(point(px(x), px(y)), size(px(w.max(480.0)), px(h.max(320.0)))),
@@ -310,9 +307,7 @@ pub async fn open_window(
     let hwnd = window.update(cx, |_, window, cx| {
         // Asked for from within the frame, it comes when the frame is on its way to the screen.
         window.on_next_frame(|_, cx| cx.spawn(async |_| tick("first frame shown")).detach());
-        let (handle, hwnd) = (window.window_handle(), win::handle(window));
-        win::dark_frame(hwnd, look(cx).dark);
-        window.observe_global::<theme::Look>(cx, move |_, cx| win::dark_frame(hwnd, look(cx).dark)).detach();
+        let (handle, hwnd) = (window.window_handle(), win::dress(window, cx));
         window.on_window_should_close(cx, move |window, cx| closing(handle, window, cx));
         cx.global_mut::<Desk>().windows.push(Open {
             window: handle,
@@ -427,11 +422,9 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if hidden {
         wake(window, hwnd, workspace, cx).await;
     } else {
-        cx.update(|cx| {
-            if !cx.global::<Desk>().offscreen {
-                win::bring_up(hwnd);
-            }
-        });
+        if !win::is_hidden() {
+            win::bring_up(hwnd);
+        }
     }
 }
 
@@ -445,21 +438,19 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
         }
         cx.background_executor().timer(Duration::from_millis(1)).await;
     }
-    let offscreen = cx.update(|cx| {
+    cx.update(|cx| {
         let desk = cx.global_mut::<Desk>();
         if let Some(at) = desk.at(window) {
             desk.windows[at].hidden = false;
         }
-        desk.offscreen
     });
-    if offscreen {
-        win::park(hwnd, SIZE);
-        tick("awake");
-        return;
-    }
     // The old picture must not flash up: the window is there, but covered until the new one is drawn.
     win::cover(hwnd, true);
-    win::bring_up(hwnd);
+    if win::is_hidden() {
+        win::park(hwnd, SIZE)
+    } else {
+        win::bring_up(hwnd)
+    }
     let (tell, hear) = async_channel::bounded::<()>(1);
     let _ = window.update(cx, |_, window, cx| {
         window.refresh();

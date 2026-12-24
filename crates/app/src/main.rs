@@ -23,6 +23,7 @@
 extern crate gpui_kit as gpui;
 
 mod commands;
+mod controls;
 mod desk;
 mod drive;
 mod editor;
@@ -59,6 +60,9 @@ fn main() {
             _ => words.push(arg.to_string_lossy().into_owned()),
         }
     }
+    if offscreen {
+        win::hide_everything();
+    }
     let order = Order::read(words);
     let pipe = win::pipe_name(data.as_deref());
     if win::hand_over(&pipe, &order.lines()) || order.quit {
@@ -88,7 +92,7 @@ fn main() {
         workspace::bind(cx);
         let keys = std::fs::read_to_string(folder.join("keys.json")).unwrap_or_default();
         commands::bind(commands::Keys::read(&keys), cx);
-        cx.set_global(Desk::new(folder, offscreen));
+        cx.set_global(Desk::new(folder));
         tick("keys, session");
         cx.spawn(async move |cx| {
             let Some((window, workspace, hwnd)) = desk::begin(order, cx).await else {
