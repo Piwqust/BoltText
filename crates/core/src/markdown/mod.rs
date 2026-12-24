@@ -3,16 +3,38 @@
 //! The editor shows the source itself, dressed up: it hides the marks, sets headings larger, lays tables
 //! out in columns. For that it asks here about one line at a time.
 
+mod own;
 mod parse;
+mod tags;
 
 use std::ops::Range;
 
 pub(crate) use parse::options as parse_options;
-pub use parse::parse;
+pub use parse::{parse, parse_with};
 
 use ropey::Rope;
 
 use crate::buffer::{Change, Lines as _};
+
+/// What is read besides CommonMark and the tables, tasks and strikes of GitHub.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Syntax {
+    /// `H~2~O`, `x^2^`
+    pub sub_sup: bool,
+    /// `==marker==`
+    pub highlight: bool,
+    pub footnotes: bool,
+    pub math: bool,
+    pub alerts: bool,
+    /// Tags do what they say. Otherwise they are text like any other.
+    pub html: bool,
+}
+
+impl Default for Syntax {
+    fn default() -> Self {
+        Self { sub_sup: false, highlight: true, footnotes: true, math: true, alerts: true, html: true }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
@@ -47,10 +69,14 @@ pub enum LineKind {
         row: Row,
     },
     Rule,
+    /// See [`Doc::pages`].
     Html,
-    /// YAML at the very beginning.
+    /// YAML, TOML or JSON at the very beginning.
     Meta(Part),
+    /// Between two `$$`, and those themselves.
     Math(Part),
+    /// `[TOC]`
+    Toc,
     /// `[!NOTE]`
     AlertTitle,
     /// `[name]: address`, which is not shown in the finished text.
@@ -87,6 +113,8 @@ pub struct Line {
     pub prefix: u32,
     /// Where the text begins: after the `#` of a heading, otherwise the same as `prefix`.
     pub body: u32,
+    /// Between `<div align="center">` and `</div>`.
+    pub align: Align,
     inlines: (u32, u32),
     /// Edited since the text was parsed.
     touched: bool,
@@ -94,7 +122,18 @@ pub struct Line {
 
 impl Line {
     pub(crate) const fn new(kind: LineKind) -> Self {
-        Self { kind, quote: 0, alert: None, lists: 0, item: None, prefix: 0, body: 0, inlines: (0, 0), touched: false }
+        Self {
+            kind,
+            quote: 0,
+            alert: None,
+            lists: 0,
+            item: None,
+            prefix: 0,
+            body: 0,
+            align: Align::Left,
+            inlines: (0, 0),
+            touched: false,
+        }
     }
 }
 
@@ -110,8 +149,36 @@ pub enum InlineKind {
     /// An address in the text without any marks.
     Url(u32),
     Math,
+    /// A comment, or a tag that is not one of ours.
     Html,
-    Footnote,
+    /// `[^name]` in the text: the number of the note in [`Doc::notes`].
+    Footnote(u32),
+    /// `[^name]:` before the note itself.
+    Note(u32),
+    /// `^a^` or `<sup>`
+    Super,
+    Sub,
+    /// `==a==` or `<mark>`
+    Highlight,
+    Underline,
+    /// `<kbd>`
+    Key,
+    Small,
+    /// Colours of `<span style="…">`: red, green, blue and how much of it.
+    Span {
+        ink: Option<[u8; 4]>,
+        ground: Option<[u8; 4]>,
+    },
+    /// Tags that change nothing in the look, such as `<a name="…">`.
+    Plain,
+    /// `<br>`
+    Break,
+    /// `<img>`: its number in [`Doc::pictures`].
+    Picture(u32),
+    /// `&copy;`
+    Char(char),
+    /// The `##` after the title of a heading.
+    Closing,
     /// `:smile:` and what it stands for.
     Emoji(&'static str),
     /// `\*`
@@ -144,12 +211,68 @@ pub struct Heading {
     pub title: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Align {
     #[default]
     Left,
     Center,
     Right,
+}
+
+/// What `<img>` says besides its address.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Picture {
+    /// The number of its address in [`Doc::urls`].
+    pub url: u32,
+    pub alt: String,
+    /// In points; a share of the page is negative, `50%` is -0.5.
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub align: Option<Align>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Note {
+    /// In small letters.
+    pub name: String,
+    /// In the order the notes are called in the text, from one. Zero: nothing calls it.
+    pub number: u32,
+    /// The line it is written in.
+    pub line: Option<usize>,
+}
+
+/// A paragraph of an HTML block.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Paragraph {
+    /// Counted from the beginning of the text.
+    pub range: Range<usize>,
+    pub align: Align,
+    /// Of `<h1>`; zero for plain text.
+    pub level: u8,
+}
+
+/// A block of HTML.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Page {
+    pub lines: Range<usize>,
+    /// All of it can be shown as it is meant. Otherwise it stays as it is written.
+    pub known: bool,
+    pub comment: bool,
+    pub paragraphs: Vec<Paragraph>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MetaForm {
+    Yaml,
+    Toml,
+    /// Between `;;;`, or an object with its own brackets.
+    Json,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Meta {
+    pub lines: Range<usize>,
+    pub form: MetaForm,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -183,6 +306,12 @@ pub struct Doc {
     pub headings: Vec<Heading>,
     pub tables: Vec<Table>,
     pub codes: Vec<Code>,
+    pub meta: Option<Meta>,
+    /// The lines of every formula that is a block, with its `$$`.
+    pub maths: Vec<Range<usize>>,
+    pub pages: Vec<Page>,
+    pub pictures: Vec<Picture>,
+    pub notes: Vec<Note>,
 }
 
 impl Doc {
@@ -193,6 +322,39 @@ impl Doc {
     pub fn inlines(&self, line: usize) -> &[Inline] {
         let Some(line) = self.lines.get(line) else { return &[] };
         &self.inlines[line.inlines.0 as usize..line.inlines.1 as usize]
+    }
+
+    /// The marked pieces of several lines together.
+    pub fn inlines_of(&self, lines: Range<usize>) -> &[Inline] {
+        match self.lines.get(lines.start..lines.end.min(self.lines.len())) {
+            Some([]) | None => &[],
+            Some(lines) => &self.inlines[lines[0].inlines.0 as usize..lines[lines.len() - 1].inlines.1 as usize],
+        }
+    }
+
+    /// The number of the formula a line belongs to.
+    pub fn math_of(&self, line: usize) -> Option<usize> {
+        let at = self.maths.partition_point(|m| m.end <= line);
+        self.maths.get(at).filter(|m| m.contains(&line)).map(|_| at)
+    }
+
+    /// The number of the HTML block a line belongs to.
+    pub fn page_of(&self, line: usize) -> Option<usize> {
+        let at = self.pages.partition_point(|p| p.lines.end <= line);
+        self.pages.get(at).filter(|p| p.lines.contains(&line)).map(|_| at)
+    }
+
+    /// The lines of the block of several lines that a line belongs to: code, a formula, HTML, a table.
+    pub fn block_of(&self, line: usize) -> Option<Range<usize>> {
+        match self.line(line).kind {
+            LineKind::Code { code, .. } => self.codes.get(code as usize).map(|c| c.lines.clone()),
+            LineKind::Table { table, .. } => self.tables.get(table as usize).map(|t| t.lines.clone()),
+            LineKind::Meta(_) => self.meta.as_ref().map(|m| m.lines.clone()),
+            LineKind::Math(_) => self.math_of(line).map(|m| self.maths[m].clone()),
+            LineKind::Html => self.page_of(line).map(|p| self.pages[p].lines.clone()),
+            _ => None,
+        }
+        .filter(|lines| lines.contains(&line))
     }
 
     /// The heading a line stands under.
@@ -222,7 +384,14 @@ impl Doc {
             LineKind::Html => LineKind::Html,
             _ => LineKind::Text,
         };
-        let new = Line { quote: old.quote, alert: old.alert, lists: old.lists, touched: true, ..Line::new(kind) };
+        let new = Line {
+            quote: old.quote,
+            alert: old.alert,
+            lists: old.lists,
+            align: old.align,
+            touched: true,
+            ..Line::new(kind)
+        };
         self.lines.splice((first + 1).min(end)..end, std::iter::repeat_n(new, change.lines_inserted));
         let (from, to) = (change.start, change.start + change.removed);
         for inline in self.inlines.iter_mut().filter(|i| i.full.end >= from) {
@@ -245,7 +414,24 @@ impl Doc {
             if line > first { (line + change.lines_inserted).saturating_sub(change.lines_removed) } else { line }
         };
         self.headings.iter_mut().for_each(|h| h.line = below(h.line));
-        for lines in self.tables.iter_mut().map(|t| &mut t.lines).chain(self.codes.iter_mut().map(|c| &mut c.lines)) {
+        self.notes.iter_mut().filter_map(|n| n.line.as_mut()).for_each(|line| *line = below(*line));
+        let last = first + change.lines_removed;
+        for page in &mut self.pages {
+            // What is written in a block of HTML shows it as it is written.
+            if page.lines.start <= last && first < page.lines.end {
+                page.known = false;
+                page.paragraphs.clear();
+            }
+            for part in page.paragraphs.iter_mut().filter(|p| p.range.start >= to) {
+                part.range = part.range.start - change.removed + change.inserted
+                    ..part.range.end - change.removed + change.inserted;
+            }
+        }
+        let tables = self.tables.iter_mut().map(|t| &mut t.lines);
+        let codes = self.codes.iter_mut().map(|c| &mut c.lines);
+        let pages = self.pages.iter_mut().map(|p| &mut p.lines);
+        let meta = self.meta.iter_mut().map(|m| &mut m.lines);
+        for lines in tables.chain(codes).chain(pages).chain(meta).chain(self.maths.iter_mut()) {
             *lines = below(lines.start)..below(lines.end).max(below(lines.start));
         }
     }
@@ -383,6 +569,7 @@ mod tests {
             of(r"\* $x^2$ :smile:"),
             [(Escape, "*".into()), (Math, "x^2".into()), (Emoji("😄"), ":smile:".into())]
         );
+        assert_eq!(of("&copy; 2026"), [(Char('©'), "&copy;".into())]);
         assert_eq!(of("``a ` b``"), [(Code, "a ` b".into())]);
     }
 
@@ -443,8 +630,126 @@ mod tests {
     }
 
     #[test]
+    fn small_letters_and_markers() {
+        use InlineKind::*;
+        let all = Syntax { sub_sup: true, ..Syntax::default() };
+        let of = |text: &str, syntax| -> Vec<_> {
+            let doc = parse_with(text, syntax);
+            doc.inlines(0).iter().map(|i| (i.kind, text[i.inside()].to_string())).collect()
+        };
+        assert_eq!(of("H~2~O x^2^ ~~no~~", all), [(Sub, "2".into()), (Super, "2".into()), (Strike, "no".into())]);
+        assert_eq!(of("~a~ [^x][^y] ^b c^", all), [(Sub, "a".into())]);
+        assert!(of("H~2~O x^2^", Syntax::default()).is_empty());
+        assert_eq!(
+            of("==a **b**== c == d == e", all),
+            [(Highlight, "a **b**".into()), (Strong, "b".into())],
+            "signs with spaces on both sides are no marks"
+        );
+        assert!(of("==a==", Syntax { highlight: false, ..all }).is_empty());
+        assert_eq!(of("**a ==b** c==", all).len(), 1, "not across the end of another piece");
+        assert!(of("$x$ <b>y</b>", Syntax { math: false, html: false, ..all }).is_empty());
+    }
+
+    #[test]
+    fn tags_do_what_they_say() {
+        use InlineKind::*;
+        assert_eq!(
+            insides("<u>a <b>b</b></u> <kbd>Ctrl</kbd><br> <i>open", 0),
+            [
+                (Underline, "a <b>b</b>".into()),
+                (Strong, "b".into()),
+                (Key, "Ctrl".into()),
+                (Break, "".into()),
+                (Html, "<i>".into())
+            ]
+        );
+        let text = "a <img src=\"b.png\" width=\"50%\" align=right> <a href='http://a.b'>c</a>";
+        let doc = parse(text);
+        let picture = &doc.pictures[0];
+        assert_eq!((doc.urls[picture.url as usize].as_str(), picture.width), ("b.png", Some(-0.5)));
+        assert_eq!(picture.align, Some(Align::Right));
+        assert_eq!((doc.inlines(0)[0].kind, doc.inlines(0)[1].kind), (Picture(0), Link(1)));
+    }
+
+    #[test]
+    fn blocks_of_html() {
+        let text = "<p align=\"center\">\n  <a href=\"x\"><img src=\"a.svg\"></a>\n  <img src=\"b.svg\">\n</p>\n\n<div align=\"right\">\n\nword\n\n</div>\n\n<!-- no\n\nno -->\n\n<video src=\"c\">\n\n<h1>T</h1>\nafter\n";
+        let doc = parse(text);
+        let page = |line: usize| &doc.pages[doc.page_of(line).unwrap()];
+        assert_eq!(page(1).lines, 0..4);
+        assert!(page(0).known && !page(0).comment);
+        let [one] = &page(0).paragraphs[..] else { panic!("{:?}", page(0)) };
+        assert_eq!((one.align, text[one.range.clone()].starts_with("<a"), one.level), (Align::Center, true, 0));
+        assert_eq!(doc.inlines_of(0..4).len(), 3);
+        assert_eq!((doc.lines[7].align, doc.lines[7].kind), (Align::Right, LineKind::Text));
+        assert_eq!(doc.lines[12].align, Align::Left);
+        assert!(page(11).comment && page(13).comment && !page(15).known);
+        let levels: Vec<_> = page(17).paragraphs.iter().map(|p| (&text[p.range.clone()], p.level)).collect();
+        assert_eq!(levels, [("T", 1), ("after", 0)]);
+    }
+
+    #[test]
+    fn formulas_are_blocks_whatever_is_in_them() {
+        let kinds_of = |text: &str| {
+            let doc = parse(text);
+            (doc.maths.clone(), doc.headings.len(), doc.codes.len())
+        };
+        assert_eq!(kinds_of("$$\na\n\n- b\n    c\n# d\n$$\nafter\n# e"), (vec![0..7], 1, 0));
+        assert_eq!(kinds_of("a\n$$ x\n= 1 $$\n\n$$y$$\n"), (vec![1..3, 4..5], 0, 0));
+        assert_eq!(kinds_of("$$\nnever closed\n\n# e"), (vec![], 1, 0));
+        assert_eq!(kinds_of("it costs $$ here\n$$ there\n\n$$ x"), (vec![], 0, 0));
+        assert_eq!(kinds_of("```\n$$\na\n$$\n```\n"), (vec![], 0, 1));
+        assert_eq!(kinds_of("> $$\n> a\n> $$\n- $$\n  b\n  $$\n"), (vec![0..3, 3..6], 0, 0));
+        let doc = parse("> $$\n> a\n> $$\nb $$c$$ d");
+        assert_eq!((doc.lines[1].quote, doc.lines[1].prefix), (1, 2));
+        assert_eq!(doc.lines[1].kind, LineKind::Math(Part::Body));
+        assert_eq!(doc.inlines(3)[0].open, 2);
+    }
+
+    #[test]
+    fn properties_in_four_forms() {
+        let form = |text: &str| parse(text).meta.map(|m| (m.lines, m.form));
+        assert_eq!(form("---\na: 1\n\nb: 2\n---\n# t"), Some((0..5, MetaForm::Yaml)));
+        assert_eq!(form("+++\na = 1\n+++\n"), Some((0..3, MetaForm::Toml)));
+        assert_eq!(form(";;;\n\"a\": 1\n;;;\n"), Some((0..3, MetaForm::Json)));
+        assert_eq!(form("{\n\"a\": 1\n}\ntext"), Some((0..3, MetaForm::Json)));
+        assert_eq!(form("---\n\n---\n"), Some((0..3, MetaForm::Yaml)));
+        assert_eq!(form("---\n\ntext\n\n---\n"), None);
+        assert_eq!(form("text\n\n---\na: 1\n---\n"), None);
+        assert_eq!(form("{\nx\n}\n"), None);
+        assert_eq!(kinds("---\na: 1\n---\ntext")[3], LineKind::Text);
+    }
+
+    #[test]
+    fn notes_contents_and_closed_headings() {
+        let text = "a[^b] c[^A] d[^b]\n\n[TOC]\n\n## T ##\n\n[^a]: one\n[^b]: two\n";
+        let doc = parse(text);
+        let notes: Vec<_> = doc.notes.iter().map(|n| (n.name.as_str(), n.number, n.line)).collect();
+        assert_eq!(notes, [("b", 1, Some(7)), ("a", 2, Some(6))]);
+        assert_eq!(doc.inlines(0).len(), 3);
+        assert_eq!(doc.inlines(6)[0].kind, InlineKind::Note(1));
+        assert_eq!((doc.lines[2].kind, doc.headings[0].title.as_str()), (LineKind::Toc, "T"));
+        let closing = &doc.inlines(4)[0];
+        assert_eq!((closing.kind, &text[closing.range.clone()]), (InlineKind::Closing, " ##"));
+        let off = Syntax { footnotes: false, alerts: false, ..Syntax::default() };
+        assert!(parse_with(text, off).notes.is_empty());
+        assert_eq!(parse_with("> [!NOTE]\n> a", off).lines[0].kind, LineKind::Text);
+    }
+
+    #[test]
     fn nothing_breaks_on_any_beginning_of_a_text() {
         // Every state a text goes through while it is typed.
+        let more = "<div align=\"center\">\n<h1>Ж <img src=\"я\" width=\"5\"></h1>\n</div>\n\nа <u>б</u> ==в **г**== &copy;<br>\n\n> $$ я\n> - 1 $$\n\n$$\n\nя\n$$\n## Ж ##\n<!-- ж -->\n<span style=\"color:#f00\">я</span>\n\n[TOC]\n\nа[^я]\n\n[^я]: я^2^\n";
+        for end in (0..=more.len()).filter(|i| more.is_char_boundary(*i)) {
+            for syntax in [Syntax::default(), Syntax { sub_sup: true, math: false, ..Syntax::default() }] {
+                check(&parse_with(&more[..end], syntax), &more[..end]);
+            }
+        }
+        for form in ["+++\nя = 1\n\n+++\nт\n", ";;;\n\"я\": 1\n;;;\n# т\n", "{\n\"я\": 1\n}\nт\n"] {
+            for end in (0..=form.len()).filter(|i| form.is_char_boundary(*i)) {
+                check(&parse(&form[..end]), &form[..end]);
+            }
+        }
         let text = "---\nt: 1\n---\n# **Заголовок** `x`\n> - [ ] a ~~b~~ [c](d \"e\")\n>   ```js\n>   1\n>   ```\n\n|a|b|\n|-|-|\n|`1`|2|\n\n$$\nx\n$$\n[^1] ![i](j) :tada: \\_ www.a.ru\n\n[^1]: note\n* * *\n";
         for end in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
             let part = &text[..end];
@@ -475,11 +780,31 @@ mod tests {
             }
             start += line.len() + 1;
         }
+        // Blocks follow one another and are in the text; every line of a formula or of HTML knows its block.
+        let count = doc.lines.len();
+        let pages: Vec<_> = doc.pages.iter().map(|p| p.lines.clone()).collect();
+        for blocks in [&doc.maths, &pages] {
+            assert!(blocks.iter().all(|b| b.start <= b.end && b.end <= count), "{text:?}: {blocks:?}");
+            assert!(blocks.windows(2).all(|b| b[0].end <= b[1].start), "{text:?}: {blocks:?}");
+        }
+        for page in &doc.pages {
+            for part in &page.paragraphs {
+                assert!(text.get(part.range.clone()).is_some_and(|t| !t.trim().is_empty()), "{text:?}: {page:?}");
+            }
+        }
+        for note in &doc.notes {
+            assert!(note.line.is_none_or(|line| line < count.max(1)), "{text:?}: {note:?}");
+        }
+        for inline in &doc.inlines {
+            if let InlineKind::Picture(at) = inline.kind {
+                assert!(doc.urls.get(doc.pictures[at as usize].url as usize).is_some());
+            }
+        }
     }
 
     #[test]
     fn a_shifted_text_still_fits_together() {
-        let text = "# **я** a\n\n- [ ] **жир** `к` [x](y)\n  - 😄 :tada:\n\n> цитата *два\nряда*\n\n```rust\nкод\n```\n|a|б|\n|-|-|\n|`1`|2|\n";
+        let text = "# **я** a\n\n- [ ] **жир** `к` [x](y)\n  - 😄 :tada:\n\n> цитата *два\nряда*\n\n```rust\nкод\n```\n|a|б|\n|-|-|\n|`1`|2|\n$$\nя\n$$\n\n<p>ж <b>я</b>\n<img src=\"я\"></p>\n\n[^я]: ==ж== [^я]\n";
         let news = ["", "ж", "\n", "\n\nя\n", "**", "😄"];
         let whole = parse(text);
         let places: Vec<usize> = (0..=text.len()).filter(|i| text.is_char_boundary(*i)).collect();
