@@ -120,13 +120,15 @@ pub fn cover(hwnd: isize, on: bool) {
     unsafe { DwmSetWindowAttribute(hwnd as HWND, DWMWA_CLOAK as u32, ptr::from_ref(&on).cast(), 4) };
 }
 
-/// Draws the window before this returns, and lets the screen take the picture over. Not to be called while the window or
-/// the program is being changed: it comes back to them.
+/// Draws the window before this returns. Not to be called while the window or the program is being changed: it comes
+/// back to them.
 pub fn paint_now(hwnd: isize) {
-    unsafe {
-        RedrawWindow(hwnd as HWND, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
-        DwmFlush();
-    }
+    unsafe { RedrawWindow(hwnd as HWND, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW) };
+}
+
+/// Waits until the screen has taken over what was drawn, for one refresh at the most.
+pub fn settle() {
+    unsafe { DwmFlush() };
 }
 
 /// Gives back the memory that is not needed while nobody works here. It comes again by itself.
