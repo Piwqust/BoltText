@@ -377,20 +377,14 @@ fn swap(new: &Path, old: &Path) -> io::Result<()> {
     }
 }
 
-/// A new file in the place of the old one: who owns it, who may read it and what else is noted about it goes along. Where
-/// that cannot be done (somebody else's file that we may write, or one with several names) the text goes into the old file
-/// itself.
+/// A new file in the place of the old one: who owns it, who may read it and what else is noted about it goes along. An error
+/// where that cannot be done, for a file of somebody else that we may write: then the text goes into the old file itself.
 #[cfg(unix)]
 fn swap(new: &Path, old: &Path) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, chown};
     let (was, is) = (fs::metadata(old)?, fs::metadata(new)?);
-    let same_owner = (was.uid(), was.gid()) == (is.uid(), is.gid());
-    if was.nlink() > 1 || !same_owner && chown(new, Some(was.uid()), Some(was.gid())).is_err() {
-        let mut file = File::options().write(true).open(old)?;
-        let length = io::copy(&mut File::open(new)?, &mut file)?;
-        file.set_len(length)?;
-        file.sync_all()?;
-        return fs::remove_file(new);
+    if (was.uid(), was.gid()) != (is.uid(), is.gid()) {
+        chown(new, Some(was.uid()), Some(was.gid()))?;
     }
     copy_notes(old, new);
     // Some disks, such as a stick from Windows, know no permissions.
