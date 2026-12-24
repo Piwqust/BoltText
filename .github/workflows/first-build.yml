@@ -63,3 +63,54 @@ jobs:
           shared-key: first
           cache-on-failure: true
       - run: cargo clippy --workspace --all-targets --keep-going
+  test:
+    name: Test ${{ matrix.part }} (${{ matrix.on }})
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2025, macos-26, ubuntu-24.04]
+        part: [libraries, app, window]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    env:
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: packaging/linux/ci-setup.sh build
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+        with:
+          toolchain: "1.100.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ matrix.part }}
+          cache-on-failure: true
+      - name: Libraries
+        if: matrix.part == 'libraries'
+        run: cargo test --locked --no-fail-fast -p bolttext-core -p bolttext-diagrams -p bolttext-spell -p bolttext-icons
+      - name: App
+        if: matrix.part == 'app'
+        run: cargo test --locked --no-fail-fast -p bolttext
+      - name: Window
+        if: matrix.part == 'window'
+        shell: bash
+        run: |
+          blind=
+          if [ "$RUNNER_OS" = macOS ]; then
+            metal=$(xcrun swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() == nil ? "absent" : "there")')
+            echo "Metal is $metal"; [ "$metal" = there ] || blind=--blind
+            cargo build --locked --profile local -p bolttext --features pictures
+          else
+            cargo build --locked --profile local -p bolttext
+          fi
+          python=python3; exe=bolttext; [ "$RUNNER_OS" != Windows ] || { python=python; exe=bolttext.exe; }
+          $python tools/smoke.py target/local/$exe --out pictures $blind
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.part == 'window' }}
+        with:
+          name: pictures-${{ matrix.on }}
+          path: pictures
+          if-no-files-found: ignore
