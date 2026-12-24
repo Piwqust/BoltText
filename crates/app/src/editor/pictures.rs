@@ -70,6 +70,67 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Whether every bracket of a text has its other half, not counting those behind a backslash.
+fn is_paired(text: &str, open: char, close: char) -> bool {
+    let (mut depth, mut escaped) = (0, false);
+    for letter in text.chars() {
+        depth += (!escaped && letter == open) as i32 - (!escaped && letter == close) as i32;
+        if depth < 0 {
+            return false;
+        }
+        escaped = letter == '\\' && !escaped;
+    }
+    depth == 0 && !escaped
+}
+
+/// Words as they can stand between the square brackets of a link or a picture: one without its other half would end them.
+pub(super) fn bracketed(text: &str) -> String {
+    if is_paired(text, '[', ']') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    let mut escaped = false;
+    for letter in text.chars() {
+        if !escaped && matches!(letter, '[' | ']') {
+            out.push('\\');
+        }
+        out.push(letter);
+        escaped = letter == '\\' && !escaped;
+    }
+    // One backslash at the very end would take the bracket behind it for a letter.
+    if escaped {
+        out.push('\\');
+    }
+    out
+}
+
+/// An address that was copied as it can stand between round brackets. It stays as it is as long as that works.
+pub(super) fn parenthesed(address: &str) -> String {
+    if is_paired(address, '(', ')') { address.to_string() } else { encoded(address) }
+}
+
+/// Where the square bracket is that ends what begins the text.
+fn closing(text: &str) -> Option<usize> {
+    let (mut depth, mut escaped) = (0, false);
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '[' if !escaped => depth += 1,
+            ']' if !escaped && depth == 0 => return Some(at),
+            ']' if !escaped => depth -= 1,
+            _ => {}
+        }
+        escaped = letter == '\\' && !escaped;
+    }
+    None
+}
+
+/// The words of a title without the signs it is written with.
+fn untitled(text: &str) -> String {
+    let signs = [('"', '"'), ('\'', '\''), ('(', ')')];
+    let inside = signs.iter().find_map(|(open, close)| text.strip_prefix(*open)?.strip_suffix(*close));
+    inside.unwrap_or(text).replace("\\\"", "\"")
+}
+
 impl Shown {
     /// Reads `![alt](address "title")` or `<img src="…">`.
     pub fn read(text: &str) -> Option<Self> {
@@ -86,13 +147,14 @@ impl Shown {
                 others,
             });
         }
-        let (alt, rest) = text.strip_prefix("![")?.split_once("](")?;
-        let rest = rest.strip_suffix(')')?.trim();
-        let (address, title) = match rest.find([' ', '\t']).filter(|_| !rest.starts_with('<')) {
-            Some(at) => (&rest[..at], rest[at..].trim().trim_matches(['"', '\''])),
-            None => (rest.trim_start_matches('<').trim_end_matches('>'), ""),
+        let inside = text.strip_prefix("![")?;
+        let (alt, rest) = inside.split_at(closing(inside)?);
+        let rest = rest.strip_prefix("](")?.strip_suffix(')')?.trim();
+        let (address, title) = match rest.strip_prefix('<').and_then(|rest| rest.split_once('>')) {
+            Some(parts) => parts,
+            None => rest.split_at(rest.find([' ', '\t']).unwrap_or(rest.len())),
         };
-        Some(Self { address: address.into(), alt: alt.into(), title: title.into(), ..Self::default() })
+        Some(Self { address: address.into(), alt: alt.into(), title: untitled(title.trim()), ..Self::default() })
     }
 
     /// The height goes with the width, or the picture would be out of shape.
@@ -104,8 +166,9 @@ impl Shown {
     /// In Markdown as long as that can say it all.
     pub fn write(&self) -> String {
         if self.width.is_none() && self.align.is_none() && self.others.is_empty() {
-            let title = if self.title.is_empty() { String::new() } else { format!(" \"{}\"", self.title) };
-            return format!("![{}]({}{title})", self.alt, encoded(&self.address));
+            let title = self.title.replace('"', "\\\"");
+            let title = if title.is_empty() { title } else { format!(" \"{title}\"") };
+            return format!("![{}]({}{title})", bracketed(&self.alt), encoded(&self.address));
         }
         let value =
             |text: &str| text.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
@@ -360,7 +423,29 @@ mod tests {
         assert_eq!((other.width.as_deref(), other.others.len()), (Some("50%"), 2));
         assert_eq!(other.write(), "<img src=\"a.png\" width=\"50%\" class=\"x\" loading=\"\">");
         assert_eq!(of("![](<a b.png>)").address, "a b.png");
+        // What was read is written the same, whatever stands in it.
+        for text in [
+            "![a [b](c) d](e.png)",
+            "![a \\] b](Папка/в%20скобках%281%29.png \"say \\\"hi\\\"\")",
+            "![](a.png \"it's\")",
+        ] {
+            assert_eq!(of(text).write(), text);
+        }
+        assert_eq!(of("![](<a b.png> 'c d')").write(), "![](a%20b.png \"c d\")");
+        assert_eq!(of("![](a.png (c))").title, "c");
+        let typed = Shown { address: "a (1.png".into(), alt: "1] да".into(), ..Shown::default() };
+        assert_eq!(typed.write(), "![1\\] да](a%20%281.png)");
         assert_eq!(Shown::read("text"), None);
+    }
+
+    #[test]
+    fn links_hold_whatever_is_in_them() {
+        assert_eq!(bracketed("a [b] c"), "a [b] c");
+        assert_eq!(bracketed("a] [b"), "a\\] \\[b");
+        assert_eq!(bracketed("a\\] b"), "a\\] b");
+        assert_eq!(bracketed("a\\"), "a\\\\");
+        assert_eq!(parenthesed("https://a.b/Лист_(1)"), "https://a.b/Лист_(1)");
+        assert_eq!(parenthesed("https://a.b/x)"), "https://a.b/x%29");
     }
 
     #[test]

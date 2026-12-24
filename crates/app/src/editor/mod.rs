@@ -192,6 +192,9 @@ pub struct Editor {
     composed: usize,
     /// The column that moving up and down keeps to.
     goal: Option<f32>,
+    /// The caret stands at the end of a row that is broken at this place, not at the beginning of the next row: in the text
+    /// both are one place.
+    behind: Option<usize>,
     /// What is touched, for showing the marks around it.
     touch: Range<usize>,
 
@@ -270,11 +273,13 @@ pub struct Editor {
     tools: tools::Tools,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Bring {
     /// Only as far as needed.
     Near,
     Middle,
+    /// So far that it is at this height in the window.
+    At(f64),
 }
 
 impl Editor {
@@ -297,6 +302,7 @@ impl Editor {
             marked: None,
             composed: 0,
             goal: None,
+            behind: None,
             touch: 0..0,
             language,
             colouring: None,
@@ -776,6 +782,7 @@ impl Editor {
     }
 
     fn moved(&mut self, bring: Bring, cx: &mut Context<Self>) {
+        self.behind = None;
         self.reveal_caret();
         if self.drag.is_none() {
             self.touch_here();
@@ -1402,12 +1409,40 @@ impl Editor {
         self.grid_row(line, &grid, row, window, cx).spot(src)
     }
 
+    /// Where the caret is, from the top left corner of its line.
+    fn caret_spot(&mut self, window: &mut Window, cx: &mut App) -> Spot {
+        let head = self.selection.head;
+        let line = self.rope().line_of(head);
+        let src = head - self.rope().line_range(line).start;
+        if self.behind == Some(head)
+            && let Some(spot) = self.layout(line, window, cx).spot_behind(src)
+        {
+            return spot;
+        }
+        self.spot(line, src, window, cx)
+    }
+
+    /// The end of the selection has come to a place with the mouse: whether the row that ends there was meant, or the one
+    /// that begins there.
+    fn meet_row(&mut self, point: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let head = self.selection.head;
+        let line = self.rope().line_of(head);
+        let src = head - self.rope().line_range(line).start;
+        let top = self.frame.lines.iter().find(|p| p.number == line).map(|p| p.y as f32);
+        let layout = self.layout(line, window, cx);
+        let above = |top: f32| {
+            let down = f32::from(point.y - self.frame.bounds.origin.y) - top;
+            layout.spot_behind(src).is_some() && down < layout.spot(src).y
+        };
+        self.behind = Some(head).filter(|_| top.is_some_and(above));
+    }
+
     fn locate(&mut self, line: usize, x: f32, y: f64, window: &mut Window, cx: &mut App) -> usize {
         let layout = self.layout(line, window, cx);
         let start = self.rope().line_range(line).start;
         let Some(grid) = layout.grid else { return start + layout.locate(x, y as f32) };
         let row = ((y / grid.row as f64).max(0.0) as usize).min(grid.rows - 1);
-        start + self.grid_row(line, &grid, row, window, cx).locate(x, row as f32 * grid.row)
+        start + self.grid_row(line, &grid, row, window, cx).locate(x, row as f32 * grid.row).0
     }
 
     /// The byte nearest to a point of the window.
@@ -1513,7 +1548,8 @@ impl Editor {
         let height = f32::from(self.frame.bounds.size.height) as f64;
         let line = self.rope().line_of(at);
         let src = at - self.rope().line_range(line).start;
-        let spot = self.spot(line, src, window, cx);
+        let spot =
+            if at == self.selection.head { self.caret_spot(window, cx) } else { self.spot(line, src, window, cx) };
         let typewriter = cx.global::<Settings>().typewriter;
         let settings_margin = (spot.height as f64 * 2.0).min(height * 0.2);
         let top = self.scroll.line;
@@ -1528,8 +1564,9 @@ impl Editor {
         let middle = height * 0.42;
         let seen = y.is_some_and(|y| y >= settings_margin && y + spot.height as f64 <= height - settings_margin);
         match y {
-            _ if seen && !typewriter => {}
+            _ if seen && !typewriter && !matches!(bring, Bring::At(_)) => {}
             Some(y) if typewriter => self.glide_by(y - middle, window, cx),
+            Some(y) if let Bring::At(place) = bring => self.glide_by(y - place, window, cx),
             Some(y) if bring == Bring::Near => {
                 self.glide = 0.0;
                 let bottom = y + spot.height as f64 + settings_margin - height;

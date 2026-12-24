@@ -540,7 +540,7 @@ impl Editor {
             self.caret_seen = None;
             return;
         };
-        let spot = self.spot(line, head - self.rope().line_range(line).start, window, cx);
+        let spot = self.caret_spot(window, cx);
         // As tall as the letters rather than the row.
         let tall = (spot.height * 0.82).round().min(spot.height);
         let to = point(picture.left + spot.x - 1.0, (y + spot.y as f64) as f32 + ((spot.height - tall) / 2.0).round());

@@ -723,7 +723,7 @@ impl Env<'_> {
         whole: Range<usize>,
         base: Style,
         room: f32,
-    ) -> (Flow, Option<(usize, Made)>) {
+    ) -> (Flow, Option<(usize, Made)>, Range<usize>) {
         let text = &s.text[cell.clone()];
         let mut from = cell.start + text.len() - text.trim_start().len();
         let mut to = cell.start + text.trim_end().len();
@@ -738,7 +738,7 @@ impl Env<'_> {
         flow.hide(whole.start..from);
         let open = self.inline(&mut flow, s, s.doc.inlines(s.number), from..to, base, room);
         flow.hide(to..whole.end);
-        (flow, open)
+        (flow, open, from..to)
     }
 
     /// The room around the text of a cell.
@@ -774,14 +774,15 @@ impl Env<'_> {
         for (at, range) in cells.iter().take(count).enumerate() {
             let end = if at + 1 == count { len } else { range.end };
             let room = s.columns[at] - cell.0 * 2.0;
-            let (flow, open) = self.cell_flow(s, range.clone(), from..end, style, room);
+            let (flow, open, ends) = self.cell_flow(s, range.clone(), from..end, style, room);
             let along = match table.aligns.get(at) {
                 Some(Align::Center) => Along::Center,
                 Some(Align::Right) => Along::End,
                 _ => Along::Start,
             };
             let rows = Rows { width: Some(room), height, hang: false, along };
-            let block = self.block(flow, x + cell.0, cell.1, rows);
+            let mut block = self.block(flow, x + cell.0, cell.1, rows);
+            block.ends = ends;
             out.height = out.height.max(block.height() + cell.1 * 2.0);
             out.blocks.push(block);
             self.bubble(out, open);
@@ -829,7 +830,7 @@ impl Env<'_> {
                 ..Style::new(Face::Text, self.ty.text_size, self.look.ink)
             };
             for (width, cell) in widths.iter_mut().zip(markdown::cells(row.text, row.line.prefix as usize)) {
-                let (flow, _) = self.cell_flow(&row, cell.clone(), cell, style, room);
+                let (flow, ..) = self.cell_flow(&row, cell.clone(), cell, style, room);
                 let block =
                     self.block(flow, 0.0, 0.0, Rows { width: None, height: 1.0, hang: false, along: Along::Start });
                 *width = width.max(block.width().ceil() + 1.0);

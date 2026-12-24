@@ -192,6 +192,10 @@ impl Editor {
         let doc = self.doc.as_ref()?;
         let at = self.selection.head;
         let number = self.rope().line_of(at);
+        // In a line as long as a book nobody waits for a list, and it would be read with every letter.
+        if self.rope().line_range(number).len() > crate::editor::LONG_LINE {
+            return None;
+        }
         let (line, start) = (doc.line(number), self.start_of(number));
         let text = self.text_at(number);
         let (here, prefix) = (at - start, line.prefix as usize);

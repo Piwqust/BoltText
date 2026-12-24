@@ -229,7 +229,7 @@ impl Editor {
         }
         let (range, drag) = match event.click_count {
             1 => (at..at, Drag::Letters),
-            2 => (self.rope().word_at(at), Drag::Words),
+            2 => (self.word_of(at), Drag::Words),
             _ => (self.whole_line(at), Drag::Lines),
         };
         self.drag = Some(drag);
@@ -244,14 +244,38 @@ impl Editor {
         if event.modifiers.shift && event.click_count == 1 {
             self.drag_from = self.selection.anchor..self.selection.anchor;
         }
+        self.meet_row(event.position, window, cx);
         self.wake_caret(cx);
         cx.emit(EditorEvent::Moved);
         cx.notify();
     }
 
+    /// What three clicks select. In a finished text it is the words of a paragraph, a heading, an item or a cell, without
+    /// their marks and without the end of the line: what is written in their place is to remain one.
     fn whole_line(&self, at: usize) -> Range<usize> {
-        let line = self.rope().line_range(self.rope().line_of(at));
-        line.start..(line.end + 1).min(self.rope().len())
+        let number = self.rope().line_of(at);
+        let line = self.rope().line_range(number);
+        let Some(doc) = self.doc.as_ref().filter(|_| self.is_live()) else {
+            return line.start..(line.end + 1).min(self.rope().len());
+        };
+        if let Some(cell) = self.row_places(number).into_iter().find(|cell| at <= cell.end) {
+            return cell;
+        }
+        (line.start + doc.line(number).body as usize).min(line.end)..line.end
+    }
+
+    /// The word around a place. `_` belongs to a name like any letter, but not where it is a mark of the word.
+    fn word_of(&self, at: usize) -> Range<usize> {
+        let mut word = self.rope().word_at(at);
+        let Some(doc) = self.doc.as_ref().filter(|_| self.is_live()) else { return word };
+        for inline in doc.inlines(self.rope().line_of(at)) {
+            let inside = inline.inside();
+            let is_marked = matches!(inline.kind, InlineKind::Emphasis | InlineKind::Strong);
+            if is_marked && word.start.max(inside.start) < word.end.min(inside.end) {
+                word = word.start.max(inside.start)..word.end.min(inside.end);
+            }
+        }
+        word
     }
 
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -283,7 +307,7 @@ impl Editor {
         let inside = point(position.x, position.y.clamp(bounds.top() + px(1.0), bounds.bottom() - px(1.0)));
         let at = self.at_point(inside, window, cx);
         let here = match self.drag {
-            Some(Drag::Words) => self.rope().word_at(at),
+            Some(Drag::Words) => self.word_of(at),
             Some(Drag::Lines) => self.whole_line(at),
             _ => at..at,
         };
@@ -299,6 +323,7 @@ impl Editor {
             self.caret_on = true;
             cx.emit(EditorEvent::Moved);
         }
+        self.meet_row(inside, window, cx);
         cx.notify();
     }
 

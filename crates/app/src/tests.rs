@@ -325,6 +325,17 @@ async fn a_file_that_is_only_read_follows_the_disk_too(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+async fn an_address_over_words_makes_a_link_that_holds(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("1) да] нет");
+    on_clipboard(&mut desk, "https://a.b/c)", None);
+    desk.edit(|editor, cx| editor.choose("1) ".len(), "1) да]".len(), cx));
+    desk.press("ctrl-v");
+    assert_eq!(desk.text(), "1) [да\\]](https://a.b/c%29)| нет");
+}
+
+#[gpui_kit::test]
 async fn line_ends_of_every_kind_are_pasted(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;

@@ -51,6 +51,15 @@ impl Desk<'_> {
         self.let_go(at, Modifiers::default());
     }
 
+    /// Clicks quickly one after another.
+    fn clicks(&mut self, at: Point<Pixels>, count: usize) {
+        for click_count in 1..=count {
+            let (position, modifiers, button) = (at, Modifiers::default(), MouseButton::Left);
+            self.tell(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+            self.tell(MouseUpEvent { button, position, modifiers, click_count });
+        }
+    }
+
     fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
         self.hold(from);
         self.pull(point(from.x + px(8.0), from.y + px(8.0)), Modifiers::default());
@@ -205,6 +214,52 @@ async fn tables_are_changed_with_the_mouse(cx: &mut TestAppContext) {
     desk.click(point(menu.center().x, menu.bottom() - px(20.0)));
     assert_eq!(desk.plain(), "| а   | б   | в   |\n| --- | --- | --- |\n| 4   | 5   | 6   |\n\nконец");
     assert_eq!(desk.undo(), text);
+}
+
+#[gpui_kit::test]
+async fn a_click_stays_in_its_cell(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for (row, column, after) in [(2, 2, "| 4 | 5 | 6x |"), (2, 1, "| 4 | 5x | 6 |")] {
+        desk.new_page(TABLE);
+        let part = table::Part { line: 0, row: Some(row), column: Some(column) };
+        let cell = desk.ask(|e, window, cx| e.part_box(&part, window, cx)).expect("a cell");
+        desk.click(point(cell.right() - px(14.0), cell.center().y));
+        desk.write("x");
+        assert!(desk.plain().ends_with(after), "{}", desk.plain());
+    }
+}
+
+#[gpui_kit::test]
+async fn what_stands_behind_the_last_column_is_not_lost(cx: &mut TestAppContext) {
+    use crate::editor::tables::{Change, Stand};
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "| а | б |\n| - | - |\n| 1 | 2 | три |";
+    desk.new_page(text);
+    desk.edit(|e, cx| e.change_table(0, Change::Stand(0, Stand::Right), cx));
+    assert_eq!(desk.plain(), "|   а | б   |     |\n| --: | --- | --- |\n|   1 | 2   | три |");
+    assert_eq!(desk.undo(), text);
+}
+
+#[gpui_kit::test]
+async fn two_and_three_clicks_take_no_marks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for (text, word, count, after) in [
+        ("# Раз два\n\nещё", "два", 3, "# x\n\nещё"),
+        ("Раз два\n\nещё", "два", 3, "x\n\nещё"),
+        ("- раз\n- [ ] два\n- три", "два", 3, "- раз\n- [ ] x\n- три"),
+        ("| раз | два |\n|---|---|", "два", 3, "| раз | x |\n|---|---|"),
+        ("_раз_ два", "раз", 2, "_x_ два"),
+        ("раз_два три", "два", 2, "x три"),
+    ] {
+        desk.new_page(text);
+        let at = desk.spot(text.find(word).unwrap() + "д".len());
+        desk.clicks(at, count);
+        desk.write("x");
+        assert_eq!(desk.plain(), after, "{text:?}");
+    }
 }
 
 #[gpui_kit::test]

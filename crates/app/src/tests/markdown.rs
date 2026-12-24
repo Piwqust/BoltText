@@ -454,6 +454,61 @@ async fn tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_caret_goes_from_cell_to_cell(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "| a¦ | b |\n|---|---|", "right" => "| a | ¦b |\n|---|---|";
+        "| a | ¦b |\n|---|---|", "left" => "| a¦ | b |\n|---|---|";
+        "| a | b¦ |\n|---|---|\n| c | d |", "right" => "| a | b |\n|---|---|\n| ¦c | d |";
+        "| a | b |\n|---|---|\n| ¦c | d |", "left" => "| a | b¦ |\n|---|---|\n| c | d |";
+        "| a | b¦ |\n|---|---|", "right" => "| a | b¦ |\n|---|---|";
+        "x\n\n| ¦a |\n|---|", "left" => "x\n¦\n| a |\n|---|";
+        "| ab | ¦c |\n|---|---|", "ctrl-left" => "| ab¦ | c |\n|---|---|";
+        // Whatever is written stays in a cell that can be seen.
+        "| a | b¦ |\n|---|---|", "home 'x" => "| a | x¦b |\n|---|---|";
+        "| ¦a | b |\n|---|---|", "home end 'x" => "| ax¦ | b |\n|---|---|";
+        "x¦\n\n| a |\n|---|\n| b |", "ctrl-end 'x" => "x\n\n| a |\n|---|\n| bx¦ |";
+        "| a¦ |\n|---|", "ctrl-home 'x" => "| x¦a |\n|---|";
+        "¦| a |\n|---|", "'x" => "| x¦a |\n|---|";
+        "| a |¦\n|---|", "'x" => "| ax¦ |\n|---|";
+        // A bar is a letter there.
+        "| a¦ |\n|---|", "'|" => "| a\\|¦ |\n|---|";
+        "| a\\¦ |\n|---|", "'|" => "| a\\|¦ |\n|---|";
+        // Over several cells.
+        "| ‹a | b› |\n|---|---|", "'x" => "| x¦ |  |\n|---|---|";
+        "| a‹b | c |\n|---|---|\n| d |› e |", "'x" => "| ax¦ |  |\n|---|---|\n|  | e |";
+        // Word by word, but not over the bars.
+        "| a b¦ | c |\n|---|---|", "ctrl-backspace" => "| a ¦ | c |\n|---|---|";
+        "| a | ¦c |\n|---|---|", "ctrl-backspace" => "| a¦ | c |\n|---|---|";
+        "| a¦ | c |\n|---|---|", "ctrl-delete" => "| a¦ | c |\n|---|---|";
+        "| ¦a | c |\n|---|---|", "ctrl-delete" => "| ¦ | c |\n|---|---|";
+        // A row above; before the head stands an empty line.
+        "| a |\n|---|\n| b¦ |", "ctrl-shift-enter" => "| a |\n|---|\n| ¦  |\n| b |";
+        "| a¦ |\n|---|", "ctrl-shift-enter" => "¦\n| a |\n|---|";
+    );
+    super::on_clipboard(&mut desk, "1 | 2\n3", None);
+    keys!(desk; "| a¦ |\n|---|", "ctrl-v" => "| a1 \\| 2<br/>3¦ |\n|---|";);
+}
+
+#[gpui_kit::test]
+async fn words_go_without_halves_of_marks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "a b|", "ctrl-backspace" => "a |";
+        "a |b", "ctrl-delete" => "a |";
+        "- [ ] |a", "ctrl-backspace" => "|a";
+        "- [ ] a|", "ctrl-backspace" => "- [ ] |";
+        "a\n\n|b", "ctrl-backspace" => "a|b";
+        "a|\n\nb", "ctrl-delete" => "a|b";
+        "**ab|** c", "ctrl-backspace" => "| c";
+        "> a\n> b|", "ctrl-shift-enter" => "> a\n> |\n> b";
+        "a\nb|", "ctrl-shift-enter" => "a\n|\nb";
+    );
+}
+
+#[gpui_kit::test]
 async fn comments_stand_before_blanks_of_any_length(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;

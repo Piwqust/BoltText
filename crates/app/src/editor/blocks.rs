@@ -96,6 +96,10 @@ impl Editor {
         self.rope().line_range(line).end
     }
 
+    pub(super) fn text_of(&self, range: Range<usize>) -> String {
+        self.rope().text(range).into_owned()
+    }
+
     pub(super) fn text_at(&self, line: usize) -> String {
         self.rope().line_text(line).into_owned()
     }

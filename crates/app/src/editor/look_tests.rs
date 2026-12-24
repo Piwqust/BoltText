@@ -312,6 +312,59 @@ async fn the_end_key_goes_to_the_end(cx: &mut TestAppContext) {
     assert_eq!(desk.text(), "раз **два**!|\nтри");
 }
 
+#[gpui_kit::test]
+async fn the_end_of_a_broken_row_is_a_place_of_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    // Chinese is broken between any two letters: the end of one row and the beginning of the next are one place.
+    let text = "字".repeat(400);
+    desk.new_page(&text).press("ctrl-home end");
+    let place = |desk: &mut Desk| desk.look(|e, window, cx| (e.caret(), e.caret_spot(window, cx)));
+    let (first, rows) = desk.look(|e, window, cx| {
+        let layout = e.layout(0, window, cx);
+        (layout.spot(0), layout.blocks[0].rows.len())
+    });
+    let (at, spot) = place(&mut desk);
+    assert!(rows > 3 && at > 0 && at < text.len(), "{rows} rows, {at}");
+    assert!(spot.y == first.y && spot.x > first.x + 100.0, "{first:?} {spot:?}");
+    for keys in ["end", "down up", "home end"] {
+        desk.press(keys);
+        assert_eq!(place(&mut desk), (at, spot), "{keys}");
+    }
+    desk.press("home");
+    assert_eq!(place(&mut desk), (0, first));
+    // Behind the end of the row comes the second letter of the next one.
+    desk.press("end right");
+    assert_eq!(place(&mut desk).0, at + "字".len());
+}
+
+#[gpui_kit::test]
+async fn a_page_goes_past_the_caret(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.choose(|s| s.smooth_scrolling = false);
+    desk.new_page(&"строка\n\n".repeat(300)).press("ctrl-home down down down down");
+    let place = |desk: &mut Desk| {
+        desk.look(|e, window, cx| {
+            let line = e.caret_line();
+            let top = e.frame.lines.iter().find(|p| p.number == line).expect("on the screen").y;
+            (top + e.caret_spot(window, cx).y as f64, e.top_line(), line)
+        })
+    };
+    let before = place(&mut desk);
+    desk.press("pagedown");
+    let after = place(&mut desk);
+    assert!((before.0 - after.0).abs() < 1.0 && after.1 > before.1 + 5, "{before:?} {after:?}");
+    desk.press("pageup");
+    assert_eq!(place(&mut desk).2, before.2);
+    // Who only reads has no caret to be led by.
+    desk.look(|e, _, cx| e.set_reading(true, cx));
+    let (caret, top) = desk.look(|e, _, _| (e.caret(), e.top_line()));
+    desk.press("pagedown down");
+    let now = desk.look(|e, _, _| (e.caret(), e.top_line()));
+    assert!(now.0 == caret && now.1 > top + 5, "{top} {now:?}");
+}
+
 /// Sections are folded and opened at random while the text is written. The caret always stands in a line that
 /// is seen.
 #[gpui_kit::test]
