@@ -206,6 +206,8 @@ pub struct Editor {
     folds: Folds,
     /// How far the lines of code that are not broken are moved to the left, by the first line of the block.
     pushed: HashMap<usize, f32>,
+    /// How large the SVG pictures of the text were asked for.
+    svg_scale: f32,
 
     setting: Option<Setting>,
     /// Layouts made before this number changed are of no use.
@@ -295,6 +297,7 @@ impl Editor {
             sketches: Sketches::default(),
             folds: Folds::default(),
             pushed: HashMap::new(),
+            svg_scale: 1.0,
             setting: None,
             epoch: 0,
             layouts: HashMap::new(),
@@ -849,7 +852,7 @@ impl Editor {
             return 0;
         }
         let mut hash = DefaultHasher::new();
-        if self.touch.start <= range.end && range.start <= self.touch.end {
+        if self.is_touched(range) {
             self.touch.hash(&mut hash);
         }
         self.is_block_touched(line).hash(&mut hash);
@@ -867,7 +870,15 @@ impl Editor {
         block.and_then(|b| self.pushed.get(&b.start)).copied().unwrap_or(0.0)
     }
 
+    /// The marks in this part of the text are shown. Who only reads never sees them.
+    fn is_touched(&self, range: &Range<usize>) -> bool {
+        !self.reading && self.touch.start <= range.end && range.start <= self.touch.end
+    }
+
     fn is_block_touched(&self, line: usize) -> bool {
+        if self.reading {
+            return false;
+        }
         let Some(doc) = &self.doc else { return false };
         let caret = self.rope().line_of(self.touch.start);
         !matches!(doc.line(line).kind, LineKind::Table { .. })
@@ -918,7 +929,7 @@ impl Editor {
             return (env.code(&text, self.highlighter.spans(line), width), true);
         };
         let info = doc.line(line);
-        let touched = self.touch.start <= range.end && range.start <= self.touch.end;
+        let touched = self.is_touched(&range);
         let part = self.block_part(line, &doc, &env, window, cx);
         let (mut closed, mut under, mut note, mut whole) = (None, None, None, None);
         match part {
@@ -1086,7 +1097,8 @@ impl Editor {
         };
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
             let zoom = self.setting.as_ref().map_or(1.0, |s| s.ty.zoom);
-            let file = SvgFile::new(path, window.scale_factor() * zoom);
+            self.svg_scale = window.scale_factor() * zoom;
+            let file = SvgFile::new(path, self.svg_scale);
             let opened = if self.drawing {
                 window.use_asset::<SvgFiles>(&file, cx)
             } else {
@@ -1654,6 +1666,7 @@ impl Editor {
     pub fn reload_pictures(&mut self, cx: &mut Context<Self>) {
         let addresses = self.doc.iter().flat_map(|doc| doc.urls.iter());
         for path in addresses.filter_map(|address| self.local(address)) {
+            cx.remove_asset::<SvgFiles>(&SvgFile::new(path.clone(), self.svg_scale));
             cx.remove_asset::<ImgResourceLoader>(&Resource::Path(path.into()));
         }
         self.epoch += 1;

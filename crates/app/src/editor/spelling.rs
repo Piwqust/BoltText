@@ -58,7 +58,15 @@ fn prose(text: &str, start: usize, line: &markdown::Line, inlines: &[markdown::I
     for inline in inlines {
         let (from, to) = (inline.range.start.saturating_sub(start), inline.range.end.saturating_sub(start));
         match inline.kind {
-            InlineKind::Strong | InlineKind::Emphasis | InlineKind::Strike | InlineKind::Link(_) => {
+            InlineKind::Strong
+            | InlineKind::Emphasis
+            | InlineKind::Strike
+            | InlineKind::Link(_)
+            | InlineKind::Highlight
+            | InlineKind::Underline
+            | InlineKind::Small
+            | InlineKind::Span { .. }
+            | InlineKind::Plain => {
                 blank(from..from + inline.open);
                 blank(to.saturating_sub(inline.close)..to);
             }

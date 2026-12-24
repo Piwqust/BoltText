@@ -205,7 +205,7 @@ fn raster(tree: &usvg::Tree, room: f32, scale: f32) -> Result<Sketch, String> {
     let (w, h) = (pixmap.width(), pixmap.height());
     let mut data = pixmap.take();
     // GPUI wants blue first and colours that know nothing of how much of them there is.
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         let alpha = pixel[3] as u32;
         if alpha > 0 && alpha < 255 {
             for part in &mut pixel[..3] {

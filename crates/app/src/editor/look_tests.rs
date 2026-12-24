@@ -250,3 +250,68 @@ async fn the_end_key_goes_to_the_end(cx: &mut TestAppContext) {
     desk.new_page("раз **два**\nтри").press("ctrl-home end").write("!");
     assert_eq!(desk.text(), "раз **два**!|\nтри");
 }
+
+/// Sections are folded and opened at random while the text is written. The caret always stands in a line that
+/// is seen.
+#[gpui_kit::test]
+async fn folding_goes_along_with_writing(cx: &mut TestAppContext) {
+    const KEYS: &[&str] = &[
+        "enter",
+        "backspace",
+        "delete",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "ctrl-home",
+        "ctrl-end",
+        "shift-down",
+        "shift-up",
+        "ctrl-x",
+        "ctrl-v",
+        "ctrl-z",
+        "ctrl-y",
+        "alt-up",
+        "alt-down",
+        "pagedown",
+        "ctrl-a",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for seed in 1..=4_u64 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut dice = |sides: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % sides as u64) as usize
+        };
+        desk.new_page("# а\n\nб\n## в\n$$\nг\n$$\n# д\n| е |\n| - |\n| ж |\n### з\nи\n## к");
+        let mut done = Vec::new();
+        for _ in 0..200 {
+            let step = dice(5);
+            match step {
+                0 => drop(desk.write(["# ", "x", "\n## ", "\n"][dice(4)])),
+                1 => {
+                    let number = dice(12);
+                    done.push(format!("fold {number}"));
+                    desk.look(|editor, _, cx| {
+                        let line = editor.doc().and_then(|d| d.headings.get(number).map(|h| h.line));
+                        line.into_iter().for_each(|line| editor.toggle_fold(line, cx));
+                    });
+                }
+                _ => {
+                    let key = KEYS[dice(KEYS.len())];
+                    done.push(key.to_string());
+                    desk.press(key);
+                }
+            }
+            let hidden = desk.look(|editor, _, _| {
+                editor.selection.is_empty() && editor.is_out_of_sight(editor.rope().line_of(editor.selection.head))
+            });
+            assert!(!hidden, "seed {seed}: the caret is out of sight after {}", done.join(", "));
+        }
+    }
+}

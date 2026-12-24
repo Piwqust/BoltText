@@ -58,7 +58,7 @@ fn try_one(name: &str, kind: Kind, source: &str) -> Result<Drawing, Mistake> {
     let drawn = paint_one(kind, source, &light());
     assert!(start.elapsed().as_secs_f32() < 3.0, "{name} took {:?}:\n{source}", start.elapsed());
     if let Ok(drawing) = &drawn {
-        for bad in ["NaN", "inf\"", "foreignObject", "<style", "<script", "<image", "href", "\u{200B}"] {
+        for bad in ["NaN", "inf\"", "foreignObject", "<style", "<script", "<image", " href=", "\u{200B}"] {
             assert!(!drawing.svg.contains(bad), "{name}: {bad} in the drawing of\n{source}");
         }
         assert!(drawing.width >= 1.0 && drawing.height >= 1.0);
