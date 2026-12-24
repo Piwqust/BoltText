@@ -296,15 +296,13 @@ impl Editor {
                 Change::NewColumn(column + 1),
             ))
             .child(bar_line(look))
-            .child(
-                part(
-                    "delete",
-                    IconName::Trash,
-                    false,
-                    t("Delete column", "Удалить столбец"),
-                    Change::DeleteColumn(column),
-                ),
-            );
+            .child(part(
+                "delete",
+                IconName::Trash,
+                false,
+                t("Delete column", "Удалить столбец"),
+                Change::DeleteColumn(column),
+            ));
         let number = line * 1000 + column;
         let card = card.with_animation(
             ("column-bar", number),

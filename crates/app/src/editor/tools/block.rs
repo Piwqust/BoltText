@@ -355,18 +355,16 @@ impl Editor {
                 },
             ))
             .child(line(look))
-            .child(
-                item(
-                    "delete",
-                    IconName::Trash,
-                    t("Delete", "Удалить"),
-                    key("edit.delete-paragraph"),
-                    |e, lines, _, cx| {
-                        e.with_block(&lines, false, cx);
-                        e.delete_block(cx);
-                    },
-                ),
-            )
+            .child(item(
+                "delete",
+                IconName::Trash,
+                t("Delete", "Удалить"),
+                key("edit.delete-paragraph"),
+                |e, lines, _, cx| {
+                    e.with_block(&lines, false, cx);
+                    e.delete_block(cx);
+                },
+            ))
             .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 // The handle closes its menu by itself.
                 if !this.handle_box(first).is_some_and(|handle| handle.contains(&event.position)) {
