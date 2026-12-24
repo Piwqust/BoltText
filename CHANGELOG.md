@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+The first version for everybody: a fast, native editor for Markdown and any other text, on Windows, macOS and Linux.
+
 ### Changed
 
 - The program is called **BoltText**. It was Folio before, a name a dozen Markdown editors have already.
