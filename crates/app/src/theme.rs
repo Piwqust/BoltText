@@ -19,7 +19,7 @@ pub const DISPLAY: &str = "Inter Display";
 pub const SERIF: &str = "Noto Serif";
 pub const MONO: &str = "JetBrains Mono";
 
-const FONTS: [&[u8]; 16] = [
+pub const FONTS: [&[u8]; 16] = [
     include_bytes!("../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),

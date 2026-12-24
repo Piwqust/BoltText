@@ -6,22 +6,43 @@
 use std::{ops::Range, sync::Arc};
 
 use folio_core::{
-    markdown::{self, Alert, Align, Doc, Inline, InlineKind, Line, LineKind, Part, Row as TableRow},
+    markdown::{self, Alert, Align, Doc, Inline, InlineKind, Line, LineKind, MetaForm, Part, Row as TableRow},
     syntax::Span,
 };
-use gpui_kit::{Hsla, RenderImage};
+use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
 
-use super::layout::{Along, Env, Face, Flow, LineLayout, Mark, Rect, Rows, Style};
+use super::{
+    drawn::{Closed, Panel, Shown},
+    layout::{Along, Bubble, Env, Face, Flow, LineLayout, Mark, Object, Plate, Rect, Rows, Style, Thing},
+    math::Made,
+};
 use crate::{i18n::t, theme::mix};
 
-/// The room around the text of a code block, and of a cell.
-pub const PAD: f32 = 18.0;
+/// The room around the text of a cell.
 const CELL: (f32, f32) = (14.0, 7.0);
+/// A formula by itself against one in a sentence, and that against the text: as KaTeX has it.
+const FORMULA: f32 = 1.12;
 
 pub enum Picture {
+    /// With its own size in points.
     Ready(Arc<RenderImage>, (f32, f32)),
     Loading,
     Missing,
+    /// On the internet, from where nothing is fetched.
+    Remote,
+}
+
+/// What the person has chosen about the look of a text, and the state of this line.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Ways {
+    pub code_numbers: bool,
+    /// Long lines of code are cut off instead of broken; so far they are moved to the left.
+    pub cut_code: Option<f32>,
+    pub right_to_left: bool,
+    /// An empty paragraph with the caret says what may be done there.
+    pub hint: bool,
+    /// What stands under this heading is not shown.
+    pub folded: bool,
 }
 
 pub struct Source<'a> {
@@ -40,7 +61,14 @@ pub struct Source<'a> {
     pub spans: &'a [Span],
     /// The widths of the columns of the table the line is in.
     pub columns: &'a [f32],
-    pub picture: Option<Picture>,
+    /// The pictures in the line, in their order.
+    pub pictures: &'a [Picture],
+    pub ways: Ways,
+    /// The line is the first of a block that is shown finished, not as it is written.
+    pub closed: Option<Closed>,
+    /// What stands under the last line of a block that is being written, and what is wrong in it.
+    pub under: Option<Shown>,
+    pub note: Option<SharedString>,
 }
 
 impl Source<'_> {
@@ -56,13 +84,19 @@ impl Source<'_> {
     }
 }
 
-/// The picture a line consists of, if it is nothing but a picture.
-pub fn only_picture<'a>(text: &str, start: usize, line: &Line, doc: &'a Doc, number: usize) -> Option<&'a Inline> {
-    let first = doc.inlines(number).first()?;
+/// Pictures as they are met in a text.
+pub fn is_picture(inline: &Inline) -> bool {
+    matches!(inline.kind, InlineKind::Image(_) | InlineKind::Picture(_))
+}
+
+/// Whether a line is nothing but one picture.
+pub fn only_picture(text: &str, start: usize, line: &Line, doc: &Doc, number: usize) -> bool {
+    let Some(first) = doc.inlines(number).first().filter(|i| line.kind == LineKind::Text && is_picture(i)) else {
+        return false;
+    };
     let body = &text[line.body as usize..];
     let from = start + line.body as usize + body.len() - body.trim_start().len();
-    let whole = first.range == (from..start + text.trim_end().len());
-    (line.kind == LineKind::Text && matches!(first.kind, InlineKind::Image(_)) && whole).then_some(first)
+    first.range == (from..start + text.trim_end().len())
 }
 
 fn alert_colour(env: &Env<'_>, alert: Alert) -> Hsla {
@@ -72,6 +106,16 @@ fn alert_colour(env: &Env<'_>, alert: Alert) -> Hsla {
         Alert::Important => env.look.purple,
         Alert::Warning => env.look.yellow,
         Alert::Caution => env.look.red,
+    }
+}
+
+fn alert_icon(alert: Alert) -> IconName {
+    match alert {
+        Alert::Note => IconName::Info,
+        Alert::Tip => IconName::Lightbulb,
+        Alert::Important => IconName::MessageSquareWarning,
+        Alert::Warning => IconName::TriangleAlert,
+        Alert::Caution => IconName::OctagonAlert,
     }
 }
 
@@ -86,7 +130,7 @@ fn alert_name(alert: Alert) -> &'static str {
 }
 
 /// Size against the text, weight, room above and below in lines.
-fn heading(level: u8) -> (f32, f32, f32, f32) {
+pub fn heading(level: u8) -> (f32, f32, f32, f32) {
     match level {
         1 => (1.95, 700.0, 0.55, 0.3),
         2 => (1.5, 700.0, 0.6, 0.22),
@@ -103,31 +147,45 @@ impl Env<'_> {
         let (size, line_height) = (ty.text_size, ty.text_line());
         let em = size;
         let quote_step = (em * 1.15).round();
-        let list_step = (em * 1.6).round();
-        let quotes = s.line.quote as f32 * quote_step;
-        let left = quotes + s.line.lists as f32 * list_step;
+        let left = self.indent(&s.line);
         let mut out = LineLayout::default();
         let quoted = s.line.quote > 0 && s.line.alert.is_none();
         let mut base = Style::new(Face::Text, size, if quoted { self.look.soft } else { self.look.ink });
         if s.line.item.and_then(|i| i.task).is_some_and(|t| t.1) {
             base.colour = self.look.soft;
         }
-        let width = (self.width - left).max(60.0);
+        let width = self.room(&s.line);
         let rows = |height: f32| Rows { width: Some(width), height, hang: false, along: Along::Start };
         let small = Style::new(Face::Code, ty.small_code(), self.look.faint);
         let len = s.text.len();
         let (prefix, body) = (s.line.prefix as usize, s.line.body as usize);
+        let along = Along::from(s.line.align);
+        let ends = |lines: &Range<usize>| (s.number == lines.start, s.number + 1 == lines.end);
 
         match s.line.kind {
+            _ if let Some(closed) = &s.closed => {
+                self.beginning(s, &mut Flow::default(), &mut out, left, base, line_height, 0.0);
+                self.closed(s, &mut out, left, width, closed, base);
+            }
             LineKind::Blank => {
                 let mut flow = Flow::default();
                 self.beginning(s, &mut flow, &mut out, left, base, line_height, 0.0);
                 flow.show(prefix, &s.text[prefix..], base);
                 out.blocks.push(self.block(flow, left, 0.0, rows(line_height)));
-                // Air between paragraphs. While something is written here the line is as tall as any other.
-                out.height = (line_height * 0.62).round();
+                if s.ways.hint && s.text.is_empty() {
+                    let words = t("Type / to insert…", "Введите / — вставить блок");
+                    let line = Box::new(self.word(words, &Style { colour: self.look.faint, ..base }));
+                    out.marks.push(Mark::Label { x: left + 3.0, y: 0.0, height: line_height, line });
+                }
+                // Air between paragraphs, less of it between the items of a list.
+                out.height = (line_height * if s.line.lists > 0 { 0.42 } else { 0.62 }).round();
                 let up = (line_height - out.height) / 2.0;
                 out.blocks.iter_mut().for_each(|b| b.y -= up);
+                for mark in &mut out.marks {
+                    if let Mark::Label { y, .. } = mark {
+                        *y -= up;
+                    }
+                }
             }
             LineKind::Heading(level) => {
                 let (scale, weight, above, below) = heading(level);
@@ -156,10 +214,16 @@ impl Env<'_> {
                         flow.hide(prefix..body);
                     }
                 }
-                self.inline(&mut flow, s, body..len, style);
-                let block = self.block(flow, left, above, rows(height));
+                let open = self.inline(&mut flow, s, s.doc.inlines(s.number), body..len, style, width);
+                let block = self.block(flow, left, above, Rows { along, ..rows(height) });
                 out.height = above + block.height() + (below * line_height).round();
+                if s.ways.folded {
+                    let end = block.spot(len);
+                    let line = Box::new(self.word("…", &Style { colour: self.look.soft, ..style }));
+                    out.marks.push(Mark::Label { x: end.x + em * 0.4, y: end.y, height: end.height, line });
+                }
                 out.blocks.push(block);
+                self.bubble(&mut out, open);
             }
             LineKind::Underline(_) => {
                 let mut flow = Flow::default();
@@ -186,18 +250,53 @@ impl Env<'_> {
             }
             LineKind::Code { code, part } => {
                 let info = &s.doc.codes[code as usize];
-                let last = s.number + 1 == info.lines.end;
-                let label = if part == Part::Open { info.language.clone() } else { String::new() };
-                let ends = (part == Part::Open || !info.fenced && s.number == info.lines.start, last);
-                self.panel_line(s, &mut out, left, width, part, ends, &label);
+                let body = info.body();
+                self.panel_line(
+                    s,
+                    &mut out,
+                    left,
+                    width,
+                    Panel {
+                        ends: ends(&info.lines),
+                        fence: part != Part::Body,
+                        label: if part == Part::Open { &info.language } else { "" },
+                        number: s.ways.code_numbers.then(|| (s.number.saturating_sub(body.start), body.len())),
+                    },
+                );
             }
-            LineKind::Meta(part) | LineKind::Math(part) => {
-                let math = matches!(s.line.kind, LineKind::Math(_));
-                let label = if math { t("formula", "формула") } else { t("properties", "свойства") };
-                let label = if part == Part::Open { label } else { "" };
-                self.panel_line(s, &mut out, left, width, part, (part == Part::Open, part == Part::Close), label);
+            LineKind::Meta(part) => {
+                let meta = s.doc.meta.as_ref();
+                // The brackets of an object belong to it.
+                let bare = meta.is_some_and(|m| m.form == MetaForm::Json) && !s.text.starts_with(';');
+                let bare = bare && (part == Part::Body || s.text.starts_with(['{', '}']));
+                let ends = meta.map_or((false, false), |m| ends(&m.lines));
+                let label = if part == Part::Open { t("properties", "свойства") } else { "" };
+                let panel = Panel { ends, fence: part != Part::Body && !bare, label, number: None };
+                self.panel_line(s, &mut out, left, width, panel);
             }
-            LineKind::Html | LineKind::Define => {
+            LineKind::Math(part) => {
+                let lines = s.doc.math_of(s.number).map(|m| s.doc.maths[m].clone());
+                let ends = lines.map_or((false, false), |lines| ends(&lines));
+                let label = if ends.0 { t("formula", "формула") } else { "" };
+                let sign = part != Part::Body && s.text[prefix..].trim() == "$$";
+                self.panel_line(s, &mut out, left, width, Panel { ends, fence: sign, label, number: None });
+            }
+            LineKind::Html => {
+                let page = s.doc.page_of(s.number).map(|p| &s.doc.pages[p]);
+                let mut flow = Flow::default();
+                flow.hide(0..prefix);
+                let soft = Style { colour: self.look.soft, ..small };
+                if page.is_none_or(|p| p.comment) {
+                    flow.show(prefix, &s.text[prefix..], small);
+                } else {
+                    self.coloured(&mut flow, &s.text[prefix..], prefix, s.spans, soft);
+                }
+                let block = self.block(flow, left, 0.0, rows(ty.small_code_line()));
+                out.height = block.height();
+                out.blocks.push(block);
+            }
+            LineKind::Toc => self.contents(s, &mut out, left, width, small),
+            LineKind::Define => {
                 let mut flow = Flow::default();
                 flow.hide(0..prefix);
                 flow.show(prefix, &s.text[prefix..], Style { colour: self.look.soft, ..small });
@@ -210,41 +309,51 @@ impl Env<'_> {
                 let style = Style { weight: 600.0, colour: alert_colour(self, alert), ..base };
                 let mut flow = Flow::default();
                 self.beginning(s, &mut flow, &mut out, left, base, line_height, 0.0);
+                let side = (em * 0.98).round();
+                let mut x = left;
                 if s.touched {
                     flow.show(prefix, &s.text[prefix..], style);
                 } else {
                     flow.replace(prefix..len, alert_name(alert), style);
+                    let rect = Rect { x, y: ((line_height - side) / 2.0).round(), w: side, h: side };
+                    out.marks.push(Mark::Icon { rect, icon: alert_icon(alert), colour: style.colour });
+                    x += side + (em * 0.42).round();
                 }
                 out.height = line_height;
-                out.blocks.push(self.block(flow, left, 0.0, rows(line_height)));
+                out.blocks.push(self.block(flow, x, 0.0, rows(line_height)));
             }
             LineKind::Table { row, .. } => self.table_row(s, &mut out, left, row, base),
             LineKind::Text => {
                 let air = if s.line.lists > 0 { (size * 0.12).round() } else { 0.0 };
                 let mut flow = Flow::default();
                 self.beginning(s, &mut flow, &mut out, left, base, line_height, air);
-                let alone = only_picture(s.text, s.start, &s.line, s.doc, s.number);
-                let mut y = air;
-                if let (Some(_), Some(picture)) = (alone, &s.picture) {
-                    if s.touched {
-                        self.inline(&mut flow, s, body..len, base);
-                        let block = self.block(flow, left, y, rows(line_height));
-                        y += block.height();
-                        out.blocks.push(block);
-                    } else {
-                        flow.hide(body..len);
-                        flow.show(len, "", base);
-                        out.blocks.push(self.block(flow, left, y, rows(line_height)));
+                let inlines = s.doc.inlines(s.number);
+                let alone = only_picture(s.text, s.start, &s.line, s.doc, s.number) && !s.pictures.is_empty();
+                let own = inlines.first().filter(|_| alone).and_then(|i| self.picture_info(s.doc, i));
+                let along = own.and_then(|p| p.align).map_or(along, Along::from);
+                let style = match inlines.first() {
+                    Some(Inline { kind: InlineKind::Note(_), .. }) => base.sized(0.94),
+                    _ => base,
+                };
+                let open = self.inline(&mut flow, s, inlines, body..len, style, width);
+                let block = self.block(flow, left, air, Rows { along, ..rows(line_height) });
+                let mut y = air + block.height();
+                out.blocks.push(block);
+                self.bubble(&mut out, open);
+                if alone && s.touches(&inlines[0].full) {
+                    // While its address is written the picture stands below.
+                    let object = self.picture(s.doc, &inlines[0], &s.pictures[0], width, true);
+                    let x = left + put(along, width, object.width);
+                    out.marks.push(Mark::Object { x, y: y + 6.0 + object.up, object });
+                    if let Some(Mark::Object { object, .. }) = out.marks.last() {
+                        y += object.up + object.down + 12.0;
                     }
-                    y = self.picture(s, &mut out, left, y, width, picture);
-                } else {
-                    self.inline(&mut flow, s, body..len, base);
-                    let block = self.block(flow, left, y, rows(line_height));
-                    y += block.height();
-                    out.blocks.push(block);
                 }
                 out.height = y + air;
             }
+        }
+        if s.under.is_some() || s.note.is_some() {
+            self.under(s, &mut out, left, width);
         }
         if s.line.quote > 0 {
             let colour = match s.line.alert {
@@ -255,6 +364,9 @@ impl Env<'_> {
                 let rect = Rect { x: depth as f32 * quote_step, y: 0.0, w: 3.0, h: out.height };
                 out.marks.push(Mark::Plate { rect, colour, radii: [0.0; 4] });
             }
+        }
+        if s.ways.right_to_left && !matches!(s.line.kind, LineKind::Code { .. } | LineKind::Meta(_)) {
+            out.mirror(self.width);
         }
         out
     }
@@ -311,90 +423,71 @@ impl Env<'_> {
         }
     }
 
-    /// A line of a code block, or of something written like one.
-    #[allow(clippy::too_many_arguments)]
-    fn panel_line(
+    /// What `<img>` says about a picture.
+    fn picture_info<'a>(&self, doc: &'a Doc, inline: &Inline) -> Option<&'a markdown::Picture> {
+        match inline.kind {
+            InlineKind::Picture(at) => doc.pictures.get(at as usize),
+            _ => None,
+        }
+    }
+
+    /// A picture as large as it is, as it is told to be, or as there is room for. `alone`: in a line of its own.
+    pub fn picture(&self, doc: &Doc, inline: &Inline, picture: &Picture, room: f32, alone: bool) -> Object {
+        const TALLEST: f32 = 620.0;
+        let info = self.picture_info(doc, inline);
+        let zoom = self.ty.zoom;
+        let length = |l: Option<f32>| l.map(|l| if l < 0.0 { -l * room } else { l * zoom });
+        let (wide, tall) = (length(info.and_then(|p| p.width)), info.and_then(|p| p.height).filter(|h| *h > 0.0));
+        let tall = tall.map(|h| h * zoom);
+        let own = match picture {
+            Picture::Ready(_, (w, h)) => Some((w * zoom, h * zoom)),
+            _ => None,
+        };
+        let size = match (wide, tall, own) {
+            (Some(w), Some(h), _) => Some((w, h)),
+            (Some(w), None, Some(own)) => Some((w, own.1 * w / own.0)),
+            (None, Some(h), Some(own)) => Some((own.0 * h / own.1, h)),
+            (None, None, Some(own)) => {
+                let share = (TALLEST * zoom / own.1).min(1.0);
+                Some((own.0 * share, own.1 * share))
+            }
+            _ => None,
+        };
+        let fitted = size.map(|(w, h)| {
+            let share = (room / w).min(1.0);
+            ((w * share).round().max(1.0), (h * share).round().max(1.0))
+        });
+        if let (Picture::Ready(image, _), Some((width, up))) = (picture, fitted) {
+            let radius = (width.min(up) * 0.12).min(8.0);
+            return Object { width, up, down: 0.0, kind: Thing::Picture(image.clone(), radius) };
+        }
+        let url = match (inline.kind, info) {
+            (InlineKind::Image(url), _) => Some(url),
+            (_, info) => info.map(|p| p.url),
+        };
+        let address = url.and_then(|url| doc.urls.get(url as usize)).map_or("", |u| u.as_str());
+        let alt = info.map_or("", |p| p.alt.trim());
+        self.frame(picture, address, alt, room, alone, fitted)
+    }
+
+    /// The formula of a piece of a line.
+    fn formula(&self, source: &str, style: &Style, alone: bool) -> Made {
+        self.maths.get(self.system, source, style.size * FORMULA, alone)
+    }
+
+    /// Text with its marks: `range` of the line, counted from its beginning. Gives back the formula the
+    /// caret is in: its place and what it looks like so far.
+    fn inline(
         &self,
+        flow: &mut Flow,
         s: &Source<'_>,
-        out: &mut LineLayout,
-        left: f32,
-        width: f32,
-        part: Part,
-        ends: (bool, bool),
-        label: &str,
-    ) {
-        let size = self.ty.small_code();
-        let height = self.ty.small_code_line();
-        let prefix = s.line.prefix as usize;
-        let mut flow = Flow::default();
-        flow.hide(0..prefix);
-        let text = &s.text[prefix..];
-        let base = Style::new(Face::Code, size, self.look.ink);
-        let mut y = 0.0;
-        if part == Part::Body {
-            self.coloured(&mut flow, text, prefix, s.spans, base);
-            y = if ends.0 { PAD * 0.7 } else { 0.0 };
-        } else {
-            let faint = Style { colour: self.look.faint, ..base };
-            if s.block_touched {
-                flow.show(prefix, text, faint);
-            } else {
-                flow.hide(prefix..s.text.len());
-                flow.show(s.text.len(), "", faint);
-                if !label.is_empty() {
-                    let line = self.word(label, &Style::new(Face::Text, (size * 0.86).round(), self.look.soft));
-                    let x = left + width - PAD * 0.8 - f32::from(line.width());
-                    out.marks.push(Mark::Label { x, y: 3.0, height, line: Box::new(line) });
-                }
-            }
-            if part == Part::Open {
-                y = 3.0;
-            }
-        }
-        let room = Rows { width: Some(width - PAD * 2.0), height, hang: true, along: Along::Start };
-        let block = self.block(flow, left + PAD, y, room);
-        out.height = y
-            + block.height()
-            + if ends.1 && part == Part::Body { PAD * 0.7 } else { 0.0 }
-            + if part == Part::Open { 1.0 } else { 0.0 };
-        out.blocks.push(block);
-        let (top, bottom) = (if ends.0 { 10.0 } else { 0.0 }, if ends.1 { 10.0 } else { 0.0 });
-        let rect = Rect { x: left, y: 0.0, w: width, h: out.height };
-        out.marks.insert(0, Mark::Plate { rect, colour: self.look.panel, radii: [top, top, bottom, bottom] });
-    }
-
-    fn picture(&self, s: &Source<'_>, out: &mut LineLayout, left: f32, y: f32, width: f32, picture: &Picture) -> f32 {
-        let y = y + 6.0;
-        match picture {
-            Picture::Ready(image, (w, h)) => {
-                let scale = (width / w).min(620.0 / h).min(1.0);
-                let rect = Rect { x: left, y, w: (w * scale).round(), h: (h * scale).round() };
-                out.marks.push(Mark::Picture { rect, image: image.clone() });
-                y + rect.h + 6.0
-            }
-            Picture::Loading | Picture::Missing => {
-                let height = (self.ty.text_line() * 2.2).round();
-                let rect = Rect { x: left, y, w: width.min(420.0), h: height };
-                out.marks.push(Mark::Plate { rect, colour: self.look.panel, radii: [10.0; 4] });
-                if matches!(picture, Picture::Missing) {
-                    let name = s.doc.inlines(s.number).first().and_then(|i| match i.kind {
-                        InlineKind::Image(url) => s.doc.urls.get(url as usize),
-                        _ => None,
-                    });
-                    let text = format!("{}  {}", t("No picture:", "Нет картинки:"), name.map_or("", |n| n.as_str()));
-                    let line =
-                        self.word(&text, &Style::new(Face::Text, (self.ty.text_size * 0.82).round(), self.look.soft));
-                    out.marks.push(Mark::Label { x: left + PAD, y, height, line: Box::new(line) });
-                }
-                y + height + 6.0
-            }
-        }
-    }
-
-    /// Text with its marks: `range` of the line, counted from its beginning.
-    fn inline(&self, flow: &mut Flow, s: &Source<'_>, range: Range<usize>, base: Style) {
-        let inlines = s.doc.inlines(s.number);
+        inlines: &[Inline],
+        range: Range<usize>,
+        base: Style,
+        room: f32,
+    ) -> Option<(usize, Made)> {
         let place = |at: usize| at.saturating_sub(s.start).clamp(range.start, range.end);
+        let words = matches!(s.closed, Some(Closed { shown: Shown::Page(_), .. }));
         let mut cuts = vec![range.start, range.end];
         for inline in inlines {
             let inside = inline.inside();
@@ -402,13 +495,21 @@ impl Env<'_> {
         }
         cuts.sort_unstable();
         cuts.dedup();
+        let mut open_formula = None;
+        let mut pictures = s.pictures.iter();
+        // One picture for every place of one, in the order of the text.
+        let pictures: Vec<_> = inlines.iter().map(|i| if is_picture(i) { pictures.next() } else { None }).collect();
+        let alone = self.is_picture_alone(s, inlines, &cuts, place);
         for cut in cuts.windows(2) {
             let (from, to) = (cut[0], cut[1]);
             let text = &s.text[from..to];
             let mut style = base;
             let mut shown: Option<String> = None;
             let (mut hidden, mut mark) = (false, false);
-            for inline in inlines {
+            // Something drawn stands for the whole piece; its first cut brings it.
+            let mut object: Option<Option<Object>> = None;
+            let mut after: Option<Object> = None;
+            for (inline, picture) in inlines.iter().zip(&pictures) {
                 let (start, end) = (place(inline.range.start), place(inline.range.end));
                 if from < start || to > end || start == end {
                     continue;
@@ -416,11 +517,12 @@ impl Env<'_> {
                 let inside = inline.inside();
                 let open = s.touches(&inline.full);
                 let is_mark = from < place(inside.start) || from >= place(inside.end);
-                let plain_code = inline.kind == InlineKind::Code;
                 if is_mark {
                     if open {
                         mark = true;
-                    } else if plain_code {
+                    } else if inline.kind == InlineKind::Key {
+                        shown = Some("\u{202F}\u{202F}".into());
+                    } else if inline.kind == InlineKind::Code {
                         // Thin spaces stand where the ticks are: room at the ends of the plate. No row is
                         // broken at such a space, or a sliver of the plate would stay behind.
                         shown = Some("\u{202F}".into());
@@ -436,43 +538,104 @@ impl Env<'_> {
                         style.colour = self.look.soft;
                     }
                     InlineKind::Code => {
-                        style = Style {
-                            face: Face::Code,
-                            size: (style.size * 0.88 * 2.0).round() / 2.0,
-                            plate: true,
-                            ..style
-                        };
+                        style = Style { face: Face::Code, plate: Some(Plate::Code), ..style.sized(0.88) };
+                    }
+                    InlineKind::Key => {
+                        style = Style { plate: Some(Plate::Key), weight: 500.0, ..style.sized(0.82) };
                     }
                     InlineKind::Link(_) | InlineKind::Url(_) if !is_mark => {
                         style.colour = self.look.accent;
                         style.underline = Some(self.look.accent.opacity(0.35));
                     }
-                    InlineKind::Image(_) if !is_mark => {
-                        style.colour = self.look.accent;
-                        style.italic = true;
+                    InlineKind::Image(_) | InlineKind::Picture(_) => {
+                        let make = |picture: &Picture| self.picture(s.doc, inline, picture, room, alone);
+                        if !open {
+                            object = Some(picture.filter(|_| from == start).map(make));
+                        } else {
+                            if matches!(inline.kind, InlineKind::Picture(_)) {
+                                style = Style { face: Face::Code, colour: self.look.faint, ..style.sized(0.84) };
+                            } else if !is_mark {
+                                (style.colour, style.italic) = (self.look.accent, true);
+                            }
+                            if to == end && !only_picture(s.text, s.start, &s.line, s.doc, s.number) {
+                                after = picture.map(make);
+                            }
+                        }
                     }
                     InlineKind::Math => {
-                        style = Style {
-                            face: Face::Code,
-                            size: (style.size * 0.9 * 2.0).round() / 2.0,
-                            italic: true,
-                            colour: self.look.purple,
-                            ..style
-                        };
+                        let source = &s.text[place(inside.start)..place(inside.end)];
+                        let made = self.formula(source, &style, inline.open > 1);
+                        match &made {
+                            Ok(formula) if !open => {
+                                let share = (room / formula.width).min(1.0);
+                                let fitted = match share < 1.0 {
+                                    true => self.formula(source, &style.sized(share), inline.open > 1).ok(),
+                                    false => None,
+                                };
+                                let formula = fitted.unwrap_or_else(|| formula.clone());
+                                object = Some((from == start).then(|| Object::formula(formula, style.colour)));
+                            }
+                            _ => {
+                                (mark, hidden) = (mark || is_mark, false);
+                                let wrong = made.is_err() && !open;
+                                let colour = if wrong { self.look.red } else { self.look.purple };
+                                style = Style { face: Face::Code, colour, ..style.sized(0.9) };
+                                style.underline = wrong.then(|| self.look.red.opacity(0.4));
+                                if open {
+                                    if let Some(formula) = made.as_ref().ok().filter(|_| to == end) {
+                                        after = Some(Object::strut(formula.up, formula.down));
+                                    }
+                                    open_formula = Some((start, made));
+                                }
+                            }
+                        }
                     }
                     InlineKind::Html => {
-                        style = Style {
-                            face: Face::Code,
-                            size: (style.size * 0.84 * 2.0).round() / 2.0,
-                            colour: self.look.faint,
-                            ..style
-                        };
+                        style = Style { face: Face::Code, colour: self.look.faint, ..style.sized(0.84) };
                     }
-                    InlineKind::Footnote => {
+                    InlineKind::Super => {
+                        style.rise += style.size * 0.34;
+                        style = style.sized(0.72);
+                    }
+                    InlineKind::Sub => {
+                        style.rise -= style.size * 0.14;
+                        style = style.sized(0.72);
+                    }
+                    InlineKind::Highlight => style.plate = Some(Plate::Marker(self.look.found)),
+                    InlineKind::Underline => style.underline = Some(style.colour.opacity(0.75)),
+                    InlineKind::Small => style = style.sized(0.84),
+                    InlineKind::Span { ink, ground } => {
+                        if let Some(ink) = ink {
+                            style.colour = given(ink);
+                            // It was chosen for another paper: its light is changed so far that it can be read.
+                            if ground.is_none() {
+                                let l = style.colour.l;
+                                style.colour.l = if self.look.dark { l.max(0.6) } else { l.min(0.46) };
+                            }
+                        }
+                        if let Some(ground) = ground {
+                            style.plate = Some(Plate::Marker(given(ground)));
+                        }
+                    }
+                    InlineKind::Break if !open => object = Some(Some(Object::line_break())),
+                    InlineKind::Footnote(note) => {
                         style.colour = self.look.accent;
-                        style.size = (style.size * 0.8).round();
+                        if !open && let Some(note) = s.doc.notes.get(note as usize) {
+                            shown = Some(note.number.to_string());
+                            style.rise += style.size * 0.34;
+                            style = Style { weight: 600.0, ..style.sized(0.72) };
+                        }
+                    }
+                    InlineKind::Note(note) => {
+                        style.colour = if open { self.look.faint } else { self.look.accent };
+                        if !open && let Some(note) = s.doc.notes.get(note as usize) {
+                            shown = Some(if note.number > 0 { note.number.to_string() } else { note.name.clone() });
+                            style.rise += style.size * 0.34;
+                            style = Style { weight: 600.0, ..style.sized(0.72) };
+                        }
                     }
                     InlineKind::Emoji(emoji) if !open => shown = Some(emoji.into()),
+                    InlineKind::Char(letter) if !open => shown = Some(letter.into()),
                     _ => {}
                 }
             }
@@ -480,18 +643,87 @@ impl Env<'_> {
                 style.colour = self.look.faint;
                 style.underline = None;
             }
-            match shown {
+            match (object, shown) {
+                // Two halves of what is hidden or drawn already.
+                (Some(None), _) => flow.hide(from..to),
+                (Some(Some(object)), _) => flow.object(from..to, object),
                 _ if hidden => flow.hide(from..to),
-                Some(shown) => flow.replace(from..to, &shown, style),
-                None => flow.show(from, text, style),
+                (_, Some(shown)) => flow.replace(from..to, &shown, style),
+                _ if words => flow.show_words(from, text, style),
+                _ => flow.show(from, text, style),
+            }
+            if let Some(object) = after {
+                flow.object(to..to, object);
             }
         }
         if range.is_empty() {
             flow.show(range.start, "", base);
         }
+        open_formula
     }
 
-    fn cell_flow(&self, s: &Source<'_>, cell: Range<usize>, whole: Range<usize>, base: Style) -> Flow {
+    /// There is one picture and nothing else to be seen.
+    fn is_picture_alone(
+        &self,
+        s: &Source<'_>,
+        inlines: &[Inline],
+        cuts: &[usize],
+        place: impl Fn(usize) -> usize,
+    ) -> bool {
+        if inlines.iter().filter(|i| is_picture(i)).count() != 1 {
+            return false;
+        }
+        cuts.windows(2).all(|cut| {
+            let hidden = |i: &Inline| {
+                let inside = i.inside();
+                let marks = cut[1] <= place(inside.start) || cut[0] >= place(inside.end) || is_picture(i);
+                place(i.range.start) <= cut[0] && cut[1] <= place(i.range.end) && marks
+            };
+            s.text[cut[0]..cut[1]].trim().is_empty() || inlines.iter().any(hidden)
+        })
+    }
+
+    /// Shows under its row what the formula at the caret looks like.
+    fn bubble(&self, out: &mut LineLayout, open: Option<(usize, Made)>) {
+        let Some((at, made)) = open else { return };
+        let spot = out.spot(at);
+        let object = match made {
+            Ok(formula) => Ok(Object::formula(formula, self.look.ink)),
+            Err(words) if words.is_empty() => return,
+            Err(words) => Err(self.word(&words, &Style::new(Face::Text, self.ty.text_size, self.look.red).sized(0.78))),
+        };
+        out.bubble = Some(Bubble { x: spot.x, y: spot.y + spot.height, object });
+    }
+
+    /// One paragraph of a block of HTML.
+    pub fn paragraph(
+        &self,
+        s: &Source<'_>,
+        range: Range<usize>,
+        inlines: &[Inline],
+        level: u8,
+        base: Style,
+        room: f32,
+    ) -> (Flow, f32) {
+        let (mut style, mut height) = (base, self.ty.text_line());
+        if level > 0 {
+            let (scale, weight, ..) = heading(level);
+            style = Style { weight, face: Face::Display, colour: self.look.strong, ..base.sized(scale) };
+            height = (style.size * 1.32).round();
+        }
+        let mut flow = Flow::default();
+        self.inline(&mut flow, s, inlines, range, style, room);
+        (flow, height)
+    }
+
+    fn cell_flow(
+        &self,
+        s: &Source<'_>,
+        cell: Range<usize>,
+        whole: Range<usize>,
+        base: Style,
+        room: f32,
+    ) -> (Flow, Option<(usize, Made)>) {
         let text = &s.text[cell.clone()];
         let mut from = cell.start + text.len() - text.trim_start().len();
         let mut to = cell.start + text.trim_end().len();
@@ -504,9 +736,14 @@ impl Env<'_> {
         }
         let mut flow = Flow::default();
         flow.hide(whole.start..from);
-        self.inline(&mut flow, s, from..to, base);
+        let open = self.inline(&mut flow, s, s.doc.inlines(s.number), from..to, base, room);
         flow.hide(to..whole.end);
-        flow
+        (flow, open)
+    }
+
+    /// The room around the text of a cell.
+    fn cell_room(&self) -> (f32, f32) {
+        ((CELL.0 * self.ty.zoom).round(), (CELL.1 * self.ty.zoom).round())
     }
 
     fn table_row(&self, s: &Source<'_>, out: &mut LineLayout, left: f32, row: TableRow, base: Style) {
@@ -526,6 +763,7 @@ impl Env<'_> {
             ));
             return;
         }
+        let cell = self.cell_room();
         let style =
             if row == TableRow::Head { Style { weight: 600.0, colour: self.look.strong, ..base } } else { base };
         let height = (self.ty.text_line() * 0.94).round();
@@ -533,20 +771,22 @@ impl Env<'_> {
         let count = s.columns.len().min(cells.len());
         let mut x = left;
         let mut from = 0;
-        for (at, cell) in cells.iter().take(count).enumerate() {
-            let end = if at + 1 == count { len } else { cell.end };
-            let flow = self.cell_flow(s, cell.clone(), from..end, style);
+        for (at, range) in cells.iter().take(count).enumerate() {
+            let end = if at + 1 == count { len } else { range.end };
+            let room = s.columns[at] - cell.0 * 2.0;
+            let (flow, open) = self.cell_flow(s, range.clone(), from..end, style, room);
             let along = match table.aligns.get(at) {
                 Some(Align::Center) => Along::Center,
                 Some(Align::Right) => Along::End,
                 _ => Along::Start,
             };
-            let room = Rows { width: Some(s.columns[at] - CELL.0 * 2.0), height, hang: false, along };
-            let block = self.block(flow, x + CELL.0, CELL.1, room);
-            out.height = out.height.max(block.height() + CELL.1 * 2.0);
+            let rows = Rows { width: Some(room), height, hang: false, along };
+            let block = self.block(flow, x + cell.0, cell.1, rows);
+            out.height = out.height.max(block.height() + cell.1 * 2.0);
             out.blocks.push(block);
+            self.bubble(out, open);
             x += s.columns[at];
-            from = cell.end;
+            from = range.end;
         }
         if out.blocks.is_empty() {
             let mut flow = Flow::default();
@@ -554,10 +794,10 @@ impl Env<'_> {
             out.blocks.push(self.block(
                 flow,
                 left,
-                CELL.1,
+                cell.1,
                 Rows { width: None, height, hang: false, along: Along::Start },
             ));
-            out.height = height + CELL.1 * 2.0;
+            out.height = height + cell.1 * 2.0;
         }
         let whole = s.columns.iter().sum::<f32>();
         let last = s.number + 1 == table.lines.end;
@@ -589,17 +829,32 @@ impl Env<'_> {
                 ..Style::new(Face::Text, self.ty.text_size, self.look.ink)
             };
             for (width, cell) in widths.iter_mut().zip(markdown::cells(row.text, row.line.prefix as usize)) {
-                let flow = self.cell_flow(&row, cell.clone(), cell, style);
+                let (flow, _) = self.cell_flow(&row, cell.clone(), cell, style, room);
                 let block =
                     self.block(flow, 0.0, 0.0, Rows { width: None, height: 1.0, hang: false, along: Along::Start });
                 *width = width.max(block.width().ceil() + 1.0);
             }
         }
-        let least = self.ty.text_size * 2.5;
-        widths.iter_mut().for_each(|w| *w = w.max(least) + CELL.0 * 2.0);
+        let (least, cell) = (self.ty.text_size * 2.5, self.cell_room());
+        widths.iter_mut().for_each(|w| *w = w.max(least) + cell.0 * 2.0);
         squeeze(&mut widths, room);
         widths
     }
+}
+
+/// Where something `wide` begins in a room.
+pub fn put(along: Along, room: f32, wide: f32) -> f32 {
+    match along {
+        Along::Start => 0.0,
+        Along::Center => ((room - wide) / 2.0).max(0.0).round(),
+        Along::End => (room - wide).max(0.0).round(),
+    }
+}
+
+/// A colour that is written in the text.
+fn given([r, g, b, a]: [u8; 4]) -> Hsla {
+    let part = |x: u8| x as f32 / 255.0;
+    Rgba { r: part(r), g: part(g), b: part(b), a: part(a) }.into()
 }
 
 /// Takes room from the widest columns until all of them fit.

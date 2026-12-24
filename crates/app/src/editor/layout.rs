@@ -3,14 +3,15 @@
 //! What stands on the screen is not always what stands in the file: marks are hidden, `:smile:` is one
 //! picture, a tab is several spaces. So every piece of text keeps a map between the two.
 
-use std::{ops::Range, sync::Arc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
-use folio_core::syntax::Span;
+use folio_core::{markdown::Align, syntax::Span};
 use gpui_kit::{
     Font, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString, StrikethroughStyle, TextRun,
-    UnderlineStyle, WindowTextSystem, px,
+    UnderlineStyle, WindowTextSystem, assets::IconName, px,
 };
 
+use super::math::{Formula, Maths};
 use crate::theme::{self, Look};
 
 /// The fonts and sizes of a document.
@@ -25,6 +26,8 @@ pub struct Type {
     pub tab: usize,
     /// The height of a row of text against its letters.
     pub line: f32,
+    /// How much larger than usual everything is.
+    pub zoom: f32,
 }
 
 impl Type {
@@ -53,6 +56,17 @@ pub enum Face {
     Code,
 }
 
+/// What lies under some letters of a row.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Plate {
+    /// Code inside a sentence.
+    Code,
+    /// A key of the keyboard.
+    Key,
+    /// A marker pen.
+    Marker(Hsla),
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Style {
     pub face: Face,
@@ -62,13 +76,77 @@ pub struct Style {
     pub colour: Hsla,
     pub underline: Option<Hsla>,
     pub strike: bool,
-    /// Code inside a sentence lies on a plate.
-    pub plate: bool,
+    pub plate: Option<Plate>,
+    /// How far above the line of the others the letters stand, in points.
+    pub rise: f32,
 }
 
 impl Style {
     pub fn new(face: Face, size: f32, colour: Hsla) -> Self {
-        Self { face, size, weight: 400.0, italic: false, colour, underline: None, strike: false, plate: false }
+        Self {
+            face,
+            size,
+            weight: 400.0,
+            italic: false,
+            colour,
+            underline: None,
+            strike: false,
+            plate: None,
+            rise: 0.0,
+        }
+    }
+
+    /// Smaller or larger, and never between two halves of a point.
+    pub fn sized(self, share: f32) -> Self {
+        Self { size: (self.size * share * 2.0).round() / 2.0, ..self }
+    }
+}
+
+/// Something that stands in a row like one large letter.
+pub struct Object {
+    pub width: f32,
+    /// How far it goes above and below the line the letters stand on.
+    pub up: f32,
+    pub down: f32,
+    pub kind: Thing,
+}
+
+pub enum Thing {
+    Formula(Rc<Formula>, Hsla),
+    /// With the radius of its corners.
+    Picture(Arc<RenderImage>, f32),
+    /// A frame in place of a picture that is not there.
+    Frame {
+        line: Box<ShapedLine>,
+        colour: Hsla,
+    },
+    /// The row ends here.
+    Break,
+    /// Nothing, but as tall as what stood here before the caret came: the row keeps its height.
+    Strut,
+}
+
+impl Object {
+    pub fn formula(formula: Rc<Formula>, colour: Hsla) -> Self {
+        Self { width: formula.width, up: formula.up, down: formula.down, kind: Thing::Formula(formula, colour) }
+    }
+
+    pub fn strut(up: f32, down: f32) -> Self {
+        Self { width: 0.0, up, down, kind: Thing::Strut }
+    }
+
+    pub fn line_break() -> Self {
+        Self { width: 0.0, up: 0.0, down: 0.0, kind: Thing::Break }
+    }
+
+    /// The letter it is for the search of places where a row may end.
+    fn sign(&self) -> &'static str {
+        match self.kind {
+            Thing::Formula(..) => "x",
+            Thing::Picture(..) | Thing::Frame { .. } => "\u{FFFC}",
+            Thing::Break => "\u{2028}",
+            Thing::Strut => "\u{2060}",
+        }
     }
 }
 
@@ -83,16 +161,24 @@ struct Seg {
     same: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Text(Style),
+    /// Its number among the objects.
+    Object(usize),
+}
+
 /// Text being put together for a [`Block`].
 #[derive(Default)]
 pub struct Flow {
     text: String,
     map: Vec<Seg>,
-    parts: Vec<(Range<usize>, Style)>,
+    parts: Vec<(Range<usize>, Part)>,
+    objects: Vec<Rc<Object>>,
 }
 
 impl Flow {
-    fn add(&mut self, src: usize, len: usize, shown: &str, same: bool, style: Option<Style>) {
+    fn add(&mut self, src: usize, len: usize, shown: &str, same: bool, part: Option<Part>) {
         let at = self.text.len();
         self.text.push_str(shown);
         match self.map.last_mut() {
@@ -102,11 +188,40 @@ impl Flow {
             }
             _ => self.map.push(Seg { src, len, at, shown: shown.len(), same }),
         }
-        let Some(style) = style.filter(|_| !shown.is_empty()) else { return };
+        let Some(part) = part.filter(|_| !shown.is_empty()) else { return };
         match self.parts.last_mut() {
-            Some((range, last)) if *last == style => range.end = self.text.len(),
-            _ => self.parts.push((at..self.text.len(), style)),
+            Some((range, last)) if *last == part => range.end = self.text.len(),
+            _ => self.parts.push((at..self.text.len(), part)),
         }
+    }
+
+    /// Puts something drawn in place of a piece of the line.
+    pub fn object(&mut self, src: Range<usize>, object: Object) {
+        let sign = object.sign();
+        self.objects.push(Rc::new(object));
+        self.add(src.start, src.len(), sign, false, Some(Part::Object(self.objects.len() - 1)));
+    }
+
+    /// Text of HTML: any number of spaces and line ends is one space.
+    pub fn show_words(&mut self, src: usize, text: &str, style: Style) {
+        let mut at = 0;
+        while at < text.len() {
+            let space = text[at..].starts_with(char::is_whitespace);
+            let end = text[at..].find(|c: char| c.is_whitespace() != space).map_or(text.len(), |n| at + n);
+            if !space {
+                self.show(src + at, &text[at..end], style);
+            } else if self.text.is_empty() || self.text.ends_with(char::is_whitespace) {
+                self.hide(src + at..src + end);
+            } else {
+                self.replace(src + at..src + end, " ", style);
+            }
+            at = end;
+        }
+    }
+
+    /// There is nothing to be seen in it.
+    pub fn is_empty(&self) -> bool {
+        self.objects.iter().all(|o| matches!(o.kind, Thing::Break)) && self.text.trim().is_empty()
     }
 
     /// Shows a piece of the line that begins at `src` as it is. What cannot be seen gets a sign.
@@ -114,7 +229,7 @@ impl Flow {
         let mut from = 0;
         for (at, letter) in text.char_indices().filter(|(_, c)| c.is_control() || is_unseen(*c)) {
             if from < at {
-                self.add(src + from, at - from, &text[from..at], true, Some(style));
+                self.add(src + from, at - from, &text[from..at], true, Some(Part::Text(style)));
             }
             from = at + letter.len_utf8();
             let sign: Option<char> = match letter {
@@ -123,16 +238,22 @@ impl Flow {
                 _ => Some('·'),
             };
             let faint = Style { colour: style.colour.opacity(0.4), ..style };
-            self.add(src + at, letter.len_utf8(), sign.unwrap_or('·').encode_utf8(&mut [0; 4]), false, Some(faint));
+            self.add(
+                src + at,
+                letter.len_utf8(),
+                sign.unwrap_or('·').encode_utf8(&mut [0; 4]),
+                false,
+                Some(Part::Text(faint)),
+            );
         }
         if from < text.len() || text.is_empty() {
-            self.add(src + from, text.len() - from, &text[from..], true, Some(style));
+            self.add(src + from, text.len() - from, &text[from..], true, Some(Part::Text(style)));
         }
     }
 
     /// Shows something else in place of a piece of the line.
     pub fn replace(&mut self, src: Range<usize>, shown: &str, style: Style) {
-        self.add(src.start, src.len(), shown, false, Some(style));
+        self.add(src.start, src.len(), shown, false, Some(Part::Text(style)));
     }
 
     pub fn hide(&mut self, src: Range<usize>) {
@@ -163,17 +284,27 @@ pub struct Piece {
 pub struct Row {
     pub y: f32,
     pub x: f32,
+    /// With everything that stands out above and below.
     pub height: f32,
+    /// Where the letters are in it: how far down, and how tall a row without anything else is.
+    pub top: f32,
+    pub line: f32,
     /// Bytes on the screen.
     range: Range<usize>,
-    pub pieces: Vec<Piece>,
-    /// From where to where the plates of code go.
-    pub plates: Vec<(f32, f32)>,
+    pieces: Vec<Piece>,
+    /// What is drawn among the letters: from the left end of the row, and the line the letters stand on.
+    objects: Vec<(f32, f32, Rc<Object>)>,
+    /// From where to where the plates go.
+    pub plates: Vec<(f32, f32, Plate)>,
 }
 
 impl Row {
     pub fn pieces(&self) -> impl Iterator<Item = (f32, f32, &ShapedLine)> {
-        self.pieces.iter().map(|p| (self.x + p.x, self.y + p.y, &p.line))
+        self.pieces.iter().map(|p| (self.x + p.x, self.y + self.top + p.y, &p.line))
+    }
+
+    pub fn objects(&self) -> impl Iterator<Item = (f32, f32, &Object)> {
+        self.objects.iter().map(|(x, y, object)| (self.x + x, self.y + y, &**object))
     }
 }
 
@@ -183,6 +314,8 @@ pub struct Block {
     pub src: Range<usize>,
     pub x: f32,
     pub y: f32,
+    /// From where to where a click means it, counted from `x`; its text may be narrower.
+    across: (f32, f32),
     pub rows: Vec<Row>,
     text: String,
     map: Vec<Seg>,
@@ -190,12 +323,24 @@ pub struct Block {
     xs: Vec<f32>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Along {
     Start,
     Center,
     End,
 }
 
+impl From<Align> for Along {
+    fn from(align: Align) -> Self {
+        match align {
+            Align::Left => Self::Start,
+            Align::Center => Self::Center,
+            Align::Right => Self::End,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Rows {
     /// `None`: one row, however long.
     pub width: Option<f32>,
@@ -221,6 +366,12 @@ pub struct Rect {
     pub h: f32,
 }
 
+impl Rect {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+
 /// What is drawn besides the text.
 pub enum Mark {
     Plate {
@@ -244,9 +395,21 @@ pub enum Mark {
         height: f32,
         line: Box<ShapedLine>,
     },
-    Picture {
+    /// `y` is the line it stands on.
+    Object {
+        x: f32,
+        y: f32,
+        object: Object,
+    },
+    Icon {
         rect: Rect,
-        image: Arc<RenderImage>,
+        icon: IconName,
+        colour: Hsla,
+    },
+    /// Leads to another line when it is clicked.
+    Entry {
+        rect: Rect,
+        line: usize,
     },
 }
 
@@ -266,12 +429,38 @@ pub struct LineLayout {
     pub blocks: Vec<Block>,
     pub marks: Vec<Mark>,
     pub grid: Option<Grid>,
+    /// Several lines together: it answers for so many of them, the ones after it are not drawn.
+    pub drawn: Option<Drawing>,
+    /// Text and marks are cut off outside of this strip.
+    pub clip: Option<(f32, f32)>,
+    pub bubble: Option<Bubble>,
     /// How far the text begins from the left, for the lines that show the indent of code.
     pub indent: usize,
 }
 
+/// What a formula in a sentence looks like while it is written. It floats under its row.
+pub struct Bubble {
+    pub x: f32,
+    pub y: f32,
+    pub object: Result<Object, ShapedLine>,
+}
+
+/// What stands in place of a block while the caret is elsewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawing {
+    pub lines: Range<usize>,
+    /// How many bytes the lines have.
+    pub len: usize,
+    pub rect: Rect,
+    /// The first and the last place in the text of the block, from the beginning of the first line. The caret
+    /// goes to the last one when the drawing is clicked.
+    pub start: usize,
+    pub enter: usize,
+}
+
 pub struct Env<'a> {
     pub system: &'a WindowTextSystem,
+    pub maths: &'a Maths,
     pub look: &'a Look,
     pub ty: &'a Type,
     /// The column the text stands in.
@@ -319,17 +508,33 @@ impl Env<'_> {
 
     pub fn block(&self, flow: Flow, x: f32, y: f32, rows: Rows) -> Block {
         let src = flow.src_range();
-        let Flow { text, map, parts } = flow;
+        let Flow { text, map, parts, objects } = flow;
         let mut xs = vec![0.0_f32; text.len() + 1];
         // Letters of one size are shaped together.
-        let mut shaped: Vec<(Range<usize>, f32, ShapedLine)> = Vec::new();
+        let mut shaped: Vec<(Range<usize>, f32, ShapedLine, f32)> = Vec::new();
+        let mut standing: Vec<(Range<usize>, Rc<Object>)> = Vec::new();
         let (mut at, mut left) = (0, 0.0_f32);
         while at < parts.len() {
-            let size = parts[at].1.size;
-            let end = at + parts[at..].iter().take_while(|(_, style)| style.size == size).count();
-            let range = parts[at].0.start..parts[end - 1].0.end;
-            let runs: Vec<TextRun> = parts[at..end].iter().map(|(r, style)| self.run(r.len(), style)).collect();
-            let line = self.system.shape_line(SharedString::new(&text[range.clone()]), px(size), &runs, None);
+            let (first, style) = match &parts[at] {
+                (range, Part::Text(style)) => (range.start, *style),
+                (range, Part::Object(number)) => {
+                    let object = objects[*number].clone();
+                    xs[range.clone()].fill(left);
+                    left += object.width;
+                    xs[range.end] = left;
+                    standing.push((range.clone(), object));
+                    at += 1;
+                    continue;
+                }
+            };
+            let alike = parts[at..].iter().map_while(|(range, part)| match part {
+                Part::Text(other) if (other.size, other.rise) == (style.size, style.rise) => Some((range, other)),
+                _ => None,
+            });
+            let runs: Vec<TextRun> = alike.map(|(range, style)| self.run(range.len(), style)).collect();
+            let end = at + runs.len();
+            let range = first..parts[end - 1].0.end;
+            let line = self.system.shape_line(SharedString::new(&text[range.clone()]), px(style.size), &runs, None);
             let places = &mut xs[range.start..=range.end];
             places.fill(f32::NAN);
             for glyph in line.runs.iter().flat_map(|run| run.glyphs.iter()) {
@@ -348,7 +553,7 @@ impl Env<'_> {
             }
             left += f32::from(line.width());
             xs[range.end] = left;
-            shaped.push((range, xs[parts[at].0.start], line));
+            shaped.push((range, xs[first], line, style.rise));
             at = end;
         }
 
@@ -359,15 +564,15 @@ impl Env<'_> {
             }
             _ => 0.0,
         };
-        let ends = match rows.width {
-            Some(width) if xs[text.len()] > width => breaks(&text, &xs, width, hang),
-            _ => vec![text.len()],
-        };
+        let broken = standing.iter().any(|(_, object)| matches!(object.kind, Thing::Break));
+        let width = rows.width.unwrap_or(f32::MAX);
+        let ends = if xs[text.len()] > width || broken { breaks(&text, &xs, width, hang) } else { vec![text.len()] };
         // The first font of the row says where its letters stand.
         let stand = |line: &ShapedLine| (f32::from(line.ascent) - f32::from(line.descent)) / 2.0;
-        let mut out = Vec::with_capacity(ends.len());
-        let mut start = 0;
-        let mut cursors: Vec<_> = shaped.iter().map(|(range, x, line)| (range.clone(), *x, line.cursor())).collect();
+        let mut out: Vec<Row> = Vec::with_capacity(ends.len());
+        let (mut start, mut down) = (0, 0.0);
+        let mut cursors: Vec<_> =
+            shaped.iter().map(|(range, x, line, rise)| (range.clone(), *x, line.cursor(), *rise)).collect();
         for (number, end) in ends.iter().copied().enumerate() {
             let width = xs[start + text[start..end].trim_end().len()] - xs[start];
             let indent = if number > 0 { hang } else { 0.0 };
@@ -377,8 +582,9 @@ impl Env<'_> {
                 Along::Center => (room / 2.0).max(0.0),
                 Along::End => room.max(0.0),
             };
+            let mut first: Option<f32> = None;
             let mut pieces: Vec<Piece> = Vec::new();
-            for (range, _, cursor) in &mut cursors {
+            for (range, _, cursor, rise) in &mut cursors {
                 let (from, to) = (range.start.max(start), range.end.min(end));
                 if from < to {
                     let line = if range.start == from && range.end == to && ends.len() == 1 {
@@ -386,27 +592,70 @@ impl Env<'_> {
                     } else {
                         cursor.take_until(to - range.start)
                     };
-                    let y = pieces.first().map_or(0.0, |first| (stand(&first.line) - stand(&line)).round());
-                    pieces.push(Piece { x: xs[from] - xs[start], y, line });
+                    let first = *first.get_or_insert(stand(&line));
+                    pieces.push(Piece { x: xs[from] - xs[start], y: (first - stand(&line) - *rise).round(), line });
                 }
             }
-            let plates = parts.iter().filter(|(_, style)| style.plate).filter_map(|(range, _)| {
-                let (from, to) = (range.start.max(start), range.end.min(end));
-                (from < to).then(|| (xs[from] - xs[start], xs[to] - xs[start]))
-            });
-            let plates = plates.collect();
-            out.push(Row {
-                y: number as f32 * rows.height,
+            let mut row = Row {
+                y: down,
                 x: moved,
                 height: rows.height,
+                top: 0.0,
+                line: rows.height,
                 range: start..end,
                 pieces,
-                plates,
-            });
+                objects: Vec::new(),
+                plates: Vec::new(),
+            };
+            let inside = standing.iter().filter(|(range, _)| start <= range.start && range.end <= end);
+            let inside: Vec<_> = inside.filter(|(_, object)| object.up + object.down > 0.0).collect();
+            if !inside.is_empty() {
+                let most = |side: fn(&Object) -> f32| inside.iter().map(|(_, o)| side(o)).fold(0.0, f32::max);
+                let (up, below) = (most(|o| o.up), most(|o| o.down));
+                let only_pictures = !row.pieces.iter().any(|p| !p.line.text.trim().is_empty())
+                    && inside.iter().all(|(_, o)| matches!(o.kind, Thing::Picture(..) | Thing::Frame { .. }));
+                let stands = rows.height / 2.0 + first.unwrap_or_else(|| self.stand_of_text());
+                let base = if only_pictures {
+                    // Nobody needs the room of the letters where there are none. All stand on the same line.
+                    row.height = most(|o| o.up + o.down) + 6.0;
+                    row.line = row.height;
+                    row.height - 3.0
+                } else {
+                    row.top = (up + 2.0 - stands).max(0.0).ceil();
+                    let bottom = (below + 2.0 - (rows.height - stands)).max(0.0).ceil();
+                    row.height = row.top + rows.height + bottom;
+                    row.top + stands
+                };
+                let place = |object: &Object| (base - if only_pictures { object.down } else { 0.0 }).round();
+                row.objects = inside.iter().map(|(r, o)| (xs[r.start] - xs[start], place(o), o.clone())).collect();
+            }
+            for (range, part) in &parts {
+                let Part::Text(Style { plate: Some(plate), .. }) = part else { continue };
+                let (from, to) = (range.start.max(start), range.end.min(end));
+                if from >= to {
+                    continue;
+                }
+                let (from, to) = (xs[from] - xs[start], xs[to] - xs[start]);
+                match row.plates.last_mut() {
+                    Some(last) if last.2 == *plate && last.1 == from => last.1 = to,
+                    _ => row.plates.push((from, to, *plate)),
+                }
+            }
+            down += row.height;
+            out.push(row);
             start = end;
         }
         drop(cursors);
-        Block { src, x, y, rows: out, text, map, xs }
+        let mut block = Block { src, x, y, across: (0.0, 0.0), rows: out, text, map, xs };
+        block.across.1 = rows.width.unwrap_or_else(|| block.width());
+        block
+    }
+
+    /// Where the letters of the text stand below the middle of their row.
+    fn stand_of_text(&self) -> f32 {
+        let font = self.system.resolve_font(&self.font(&Style::new(Face::Text, self.ty.text_size, self.look.ink)));
+        let size = px(self.ty.text_size);
+        (f32::from(self.system.ascent(font, size)) - f32::from(self.system.descent(font, size)).abs()) / 2.0
     }
 }
 
@@ -416,8 +665,10 @@ fn breaks(text: &str, xs: &[f32], width: f32, hang: f32) -> Vec<usize> {
     let mut ends = Vec::new();
     let mut start = 0;
     let mut last = 0;
-    let places = unicode_linebreak::linebreaks(text).map(|(at, _)| at).chain(Some(text.len()));
-    for place in places {
+    let places = unicode_linebreak::linebreaks(text)
+        .map(|(at, kind)| (at, kind == unicode_linebreak::BreakOpportunity::Mandatory))
+        .chain(Some((text.len(), true)));
+    for (place, must) in places {
         loop {
             let room = if ends.is_empty() { width } else { width - hang };
             let word_end = start + text[start..place.max(start)].trim_end().len();
@@ -446,6 +697,11 @@ fn breaks(text: &str, xs: &[f32], width: f32, hang: f32) -> Vec<usize> {
                 break;
             }
         }
+        if must && place < text.len() && start < place {
+            ends.push(place);
+            start = place;
+            last = place;
+        }
     }
     if ends.last() != Some(&text.len()) {
         ends.push(text.len());
@@ -454,6 +710,18 @@ fn breaks(text: &str, xs: &[f32], width: f32, hang: f32) -> Vec<usize> {
 }
 
 impl Block {
+    /// See [`LineLayout::mirror`]: every row ends where it would have begun.
+    pub fn mirror(&mut self, width: f32) {
+        for number in 0..self.rows.len() {
+            let row = &self.rows[number];
+            let words = self.text[row.range.clone()].trim_end().len();
+            let wide = self.xs[row.range.start + words] - self.xs[row.range.start];
+            self.rows[number].x = width - 2.0 * self.x - self.rows[number].x - wide;
+        }
+        let flipped = |at: f32| width - 2.0 * self.x - at;
+        self.across = (flipped(self.across.1), flipped(self.across.0));
+    }
+
     pub fn height(&self) -> f32 {
         self.rows.iter().map(|r| r.height).sum()
     }
@@ -499,7 +767,7 @@ impl Block {
     pub fn spot(&self, src: usize) -> Spot {
         let shown = self.shown(src);
         let row = &self.rows[self.row_of(shown)];
-        Spot { x: self.x_in(row, shown), y: self.y + row.y, height: row.height }
+        Spot { x: self.x_in(row, shown), y: self.y + row.y + row.top, height: row.line }
     }
 
     /// The byte of the line nearest to `x` in a row.
@@ -509,7 +777,10 @@ impl Block {
         let wanted = x - self.x - row.x + self.xs[row.range.start];
         // The place after the space a row ends with belongs to the next row.
         let words = &self.text[row.range.clone()];
-        let end = if last { row.range.end } else { row.range.start + words.trim_end().len().max(1).min(words.len()) };
+        let least = words.chars().next().map_or(0, char::len_utf8);
+        let end = if last { row.range.end } else { row.range.start + words.trim_end().len().max(least) };
+        // Far to the right means the end; so large a number would swallow the places themselves.
+        let wanted = wanted.min(self.xs[end] + 1.0);
         let mut best = (row.range.start, f32::MAX);
         let mut before = f32::NAN;
         let places =
@@ -559,8 +830,11 @@ impl LineLayout {
 
     /// The byte of the line nearest to a point in it.
     pub fn locate(&self, x: f32, y: f32) -> usize {
+        if let Some(drawing) = self.drawn.as_ref().filter(|_| self.blocks.is_empty()) {
+            return drawing.enter;
+        }
         let far = |b: &Block| {
-            let across = (b.x - x).max(x - (b.x + b.width())).max(0.0);
+            let across = (b.x + b.across.0 - x).max(x - b.x - b.across.1).max(0.0);
             let down = (b.y - y).max(y - (b.y + b.height())).max(0.0);
             across + down * 4.0
         };
@@ -570,6 +844,9 @@ impl LineLayout {
 
     pub fn strips(&self, src: Range<usize>) -> Vec<Rect> {
         let mut out = Vec::new();
+        if let Some(drawing) = self.drawn.as_ref().filter(|d| self.blocks.is_empty() && src.start < d.len) {
+            out.push(drawing.rect);
+        }
         for block in self.blocks.iter().filter(|b| b.src.start < src.end && src.start < b.src.end) {
             block.strips(&src, &mut out);
         }
@@ -586,6 +863,9 @@ impl LineLayout {
 
     /// The place in the first or the last row.
     pub fn edge(&self, x: f32, last: bool) -> usize {
+        if let Some(drawing) = self.drawn.as_ref().filter(|_| self.blocks.is_empty()) {
+            return if last { drawing.enter } else { drawing.start };
+        }
         let y = if last {
             self.blocks.iter().map(|b| b.y + b.height()).fold(0.0, f32::max) - 1.0
         } else {

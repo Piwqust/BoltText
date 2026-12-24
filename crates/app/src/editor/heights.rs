@@ -29,6 +29,10 @@ impl Heights {
         self.lines.len()
     }
 
+    pub fn at(&self, line: usize) -> f32 {
+        self.lines.get(line).copied().unwrap_or(0.0)
+    }
+
     pub fn total(&self) -> f64 {
         self.sums.iter().sum()
     }

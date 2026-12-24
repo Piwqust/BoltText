@@ -1,0 +1,180 @@
+//! Blocks the parser does not know, or knows too little of: the properties at the very beginning, and
+//! formulas between two `$$`, in which an empty line or a line with a minus must not begin something else.
+//!
+//! They are found first and their letters are covered up, so that the parser sees plain text of the same
+//! length there.
+
+use std::{borrow::Cow, ops::Range};
+
+use super::{Meta, MetaForm, Part, Syntax};
+
+pub(super) struct Own<'a> {
+    pub meta: Option<Meta>,
+    pub maths: Vec<Range<usize>>,
+    /// The text without them.
+    pub covered: Cow<'a, str>,
+}
+
+/// Which part of a block of several lines a line is.
+pub(super) fn part_of(line: usize, lines: &Range<usize>) -> Part {
+    if lines.len() == 1 {
+        Part::Body
+    } else if line == lines.start {
+        Part::Open
+    } else if line + 1 == lines.end {
+        Part::Close
+    } else {
+        Part::Body
+    }
+}
+
+/// `starts` are the first bytes of all lines.
+pub(super) fn find<'a>(text: &'a str, starts: &[usize], syntax: Syntax) -> Own<'a> {
+    let line = |n: usize| {
+        let end = starts.get(n + 1).map_or(text.len(), |next| next - 1);
+        &text[starts[n]..end]
+    };
+    let meta = meta(starts.len(), line);
+    let first = meta.as_ref().map_or(0, |m| m.lines.end);
+    let maths = if syntax.math && memchr::memmem::find(text.as_bytes(), b"$$").is_some() {
+        maths(first..starts.len(), line)
+    } else {
+        Vec::new()
+    };
+    if meta.is_none() && maths.is_empty() {
+        return Own { meta, maths, covered: Cow::Borrowed(text) };
+    }
+    let mut covered = text.as_bytes().to_vec();
+    let mut cover = |n: usize, from: usize, sign: u8| {
+        let start = starts[n] + from;
+        covered[start..starts[n] + line(n).len()].fill(sign);
+    };
+    if let Some(meta) = &meta {
+        for n in meta.lines.clone() {
+            // The last line looks like a rule: what comes right after it is a paragraph of its own.
+            let last = n + 1 == meta.lines.end && line(n).trim_end().len() == 3;
+            if !line(n).trim().is_empty() {
+                cover(n, 0, if last { b'*' } else { b'x' });
+            }
+        }
+    }
+    for lines in &maths {
+        let (quotes, most) = begin(line(lines.start));
+        for n in lines.clone().filter(|n| !line(*n).trim().is_empty()) {
+            let text = line(n);
+            let from = if n == lines.start { most } else { quoted(text, quotes).unwrap_or(0) };
+            let spaces = text[from..].bytes().take_while(|b| *b == b' ').count();
+            let from = if n == lines.start { from } else { from + spaces.min(most.saturating_sub(from)) };
+            cover(n, from, b'x');
+        }
+    }
+    // Whole lines from some letter on were filled with signs of one byte.
+    let covered = String::from_utf8(covered).unwrap_or_else(|_| text.to_string());
+    Own { meta, maths, covered: Cow::Owned(covered) }
+}
+
+fn meta<'a>(count: usize, line: impl Fn(usize) -> &'a str) -> Option<Meta> {
+    let (form, close): (_, &[&str]) = match line(0).trim_end() {
+        "---" => (MetaForm::Yaml, &["---", "..."]),
+        "+++" => (MetaForm::Toml, &["+++"]),
+        ";;;" => (MetaForm::Json, &[";;;"]),
+        "{" => (MetaForm::Json, &["}"]),
+        _ => return None,
+    };
+    let end = (1..count).find(|n| close.contains(&line(*n).trim_end()))?;
+    let begins = (1..end).find(|n| !line(*n).trim().is_empty());
+    let fits = match begins {
+        // `---` with an empty line after it is a rule, unless nothing at all is written yet.
+        Some(n) if close != ["}"] => n == 1,
+        Some(n) => line(n).trim_start().starts_with('"'),
+        None => end > 1 && close != ["}"],
+    };
+    fits.then_some(Meta { lines: 0..end + 1, form })
+}
+
+fn maths<'a>(lines: Range<usize>, line: impl Fn(usize) -> &'a str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    // The sign and the length of the fence of a code block we are in.
+    let mut fence: Option<(u8, usize)> = None;
+    let mut n = lines.start;
+    while n < lines.end {
+        let text = line(n);
+        let body = text.trim_start_matches([' ', '\t', '>']);
+        let sign = body.as_bytes().first().copied().unwrap_or(b' ');
+        let length = body.bytes().take_while(|b| *b == sign).count();
+        if let Some((open, least)) = fence {
+            if sign == open && length >= least && body.trim_end().len() == length {
+                fence = None;
+            }
+        } else if matches!(sign, b'`' | b'~') && length >= 3 {
+            if sign == b'~' || !body[length..].contains('`') {
+                fence = Some((sign, length));
+            }
+        } else if let Some(end) = math_at(n, lines.end, &line) {
+            out.push(n..end);
+            n = end;
+            continue;
+        }
+        n += 1;
+    }
+    out
+}
+
+/// The end of the formula that begins in this line.
+fn math_at<'a>(first: usize, end: usize, line: impl Fn(usize) -> &'a str) -> Option<usize> {
+    let text = line(first);
+    let (quotes, from) = begin(text);
+    let after = text[from..].strip_prefix("$$")?;
+    let after = after.trim_end();
+    if let Some(inside) = after.strip_suffix("$$").filter(|t| !t.trim().is_empty()) {
+        return (!inside.contains("$$")).then_some(first + 1);
+    }
+    if after.contains("$$") {
+        return None;
+    }
+    let alone = after.trim().is_empty();
+    for n in first + 1..end {
+        let text = line(n);
+        let body = text[quoted(text, quotes)?..].trim();
+        if let Some(before) = body.strip_suffix("$$") {
+            return (!before.contains("$$")).then_some(n + 1);
+        }
+        // `$$ and more` somewhere in a text is no formula unless it ends in the same paragraph.
+        if !alone && body.is_empty() || body.contains("$$") {
+            return None;
+        }
+    }
+    None
+}
+
+/// How many signs of a quote a line begins with, and where the text after them and after the marker of a
+/// list begins.
+fn begin(text: &str) -> (usize, usize) {
+    let quotes = text.bytes().take_while(|b| matches!(b, b' ' | b'\t' | b'>')).filter(|b| *b == b'>').count();
+    let mut at = text.len() - text.trim_start_matches([' ', '\t', '>']).len();
+    let rest = &text[at..];
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let marker = match rest.as_bytes().get(digits) {
+        Some(b'-' | b'*' | b'+') if digits == 0 => 1,
+        Some(b'.' | b')') if (1..10).contains(&digits) => digits + 1,
+        _ => 0,
+    };
+    let spaces = rest[marker..].len() - rest[marker..].trim_start_matches(' ').len();
+    if marker > 0 && spaces > 0 {
+        at += marker + spaces;
+    }
+    (quotes, at)
+}
+
+/// Where the text after so many signs of a quote begins. None: there are fewer.
+fn quoted(text: &str, count: usize) -> Option<usize> {
+    let mut end = 0;
+    for _ in 0..count {
+        let spaces = text[end..].bytes().take_while(|b| *b == b' ').count();
+        if text.as_bytes().get(end + spaces) != Some(&b'>') {
+            return None;
+        }
+        end += spaces + 1;
+    }
+    Some(end)
+}

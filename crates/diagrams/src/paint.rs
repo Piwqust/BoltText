@@ -104,7 +104,7 @@ fn light([r, g, b]: Rgb) -> f32 {
 
 /// Black or white, whichever reads better on `ground`.
 pub fn on(ground: Rgb) -> Rgb {
-    if light(ground) > 0.3 { [0x14, 0x14, 0x14] } else { [0xff, 0xff, 0xff] }
+    if light(ground) > 0.25 { [0x14, 0x14, 0x14] } else { [0xff, 0xff, 0xff] }
 }
 
 fn hue([r, g, b]: Rgb) -> f32 {
