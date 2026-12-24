@@ -1043,6 +1043,25 @@ async fn bytes_that_are_no_text_are_not_lost_without_a_question(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn bytes_that_are_no_letters_outlive_a_draft_and_another_name(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, file, copy) = (dir.path().join("data"), dir.path().join("a.log"), dir.path().join("b.log"));
+    let bytes = [b"\xD0 cut\n".as_slice(), "строка\n".repeat(100).as_bytes()].concat();
+    std::fs::write(&file, &bytes).unwrap();
+    {
+        let mut desk = open(&data, &[&file], cx).await;
+        desk.write("я");
+        desk.close();
+    }
+    let mut desk = open(&data, &[], cx).await;
+    desk.dispatch(workspace::SaveAs);
+    desk.cx.simulate_new_path_selection(|_| Some(copy.clone()));
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read(&copy).unwrap(), ["я".as_bytes(), &bytes].concat());
+}
+
+#[gpui_kit::test]
 async fn closing_all_asks_about_each(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let files: Vec<_> = ["1.txt", "2.txt", "3.txt"].iter().map(|n| dir.path().join(n)).collect();
