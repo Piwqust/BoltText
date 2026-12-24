@@ -301,6 +301,17 @@ impl Preferences {
                     .child(Textarea::new(&self.css).appearance(false).h(gpui_kit::relative(1.0)));
                 return tall_row(name, about, field, cx).into_any_element();
             }
+            Control::SignIn => {
+                let view = cx.entity().downgrade();
+                let flip = move |on: bool, _: &mut Window, cx: &mut App| {
+                    win::start_with_windows(on);
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                };
+                switch("sign-in", win::starts_with_windows(), flip, cx).into_any_element()
+            }
+            Control::Defaults => controls::small_button("defaults", t("Open the list…", "Открыть список…"))
+                .on_click(|_, _, cx| cx.open_url("ms-settings:defaultapps?registeredAppUser=Folio"))
+                .into_any_element(),
             Control::File => controls::small_button("file", t("Show in folder", "Показать в папке"))
                 .on_click(|_, _, cx| {
                     // It may never have been written yet.

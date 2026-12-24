@@ -41,6 +41,10 @@ pub enum Control {
     Css,
     /// Where all of this is written.
     File,
+    /// Getting ready when the person signs in. Windows keeps this, not the settings.
+    SignIn,
+    /// Which files open in Folio. Windows keeps this too.
+    Defaults,
 }
 
 pub struct Row {
@@ -82,7 +86,7 @@ impl Row {
             Control::Charset => to.new_charset = from.new_charset.clone(),
             Control::Spelling => to.spelling_languages = from.spelling_languages.clone(),
             Control::Css => to.export_css = from.export_css.clone(),
-            Control::File => {}
+            Control::File | Control::SignIn | Control::Defaults => {}
         }
     }
 }
@@ -198,6 +202,24 @@ pub static ROWS: &[Row] = &[
             "После закрытия окна Folio остаётся в памяти, и следующий файл открывается сразу.",
         ),
         switch!(stay_ready),
+    ),
+    row(
+        Page::General,
+        START,
+        ("Get ready when Windows starts", "Готовиться при входе в Windows"),
+        (
+            "The first file of the day opens at once too. No window appears.",
+            "Тогда и первый файл за день откроется сразу. Окно не появляется.",
+        ),
+        Control::SignIn,
+    )
+    .only(|s| s.stay_ready),
+    row(
+        Page::General,
+        START,
+        ("Files that open in Folio", "Какие файлы открывать в Folio"),
+        ("Windows keeps this list.", "Этот список хранит Windows."),
+        Control::Defaults,
     ),
     row(
         Page::General,
@@ -643,7 +665,7 @@ mod tests {
                 Control::Charset => other.new_charset = "Windows-1251".into(),
                 Control::Spelling => other.spelling_languages = vec!["ru-RU".into()],
                 Control::Css => other.export_css = "p {}".into(),
-                Control::File => {}
+                Control::File | Control::SignIn | Control::Defaults => {}
             }
         }
         other

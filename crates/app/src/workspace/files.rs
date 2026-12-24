@@ -143,6 +143,10 @@ impl Workspace {
         // The one to be seen comes first, the others while it is being read.
         self.pending.sort_by_key(|(number, _)| (*number != active, *number));
         let queue = self.pending.clone();
+        if queue.is_empty() && requests.is_empty() {
+            // The keys of the window work without a text too.
+            self.focus_page(window, cx);
+        }
         if !requests.is_empty() {
             self.open(requests, window, cx);
         }
