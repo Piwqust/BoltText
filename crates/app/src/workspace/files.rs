@@ -229,7 +229,7 @@ impl Workspace {
     /// Shows a folder in the panel: beside those that are there, or instead of them.
     pub fn open_folder(&mut self, folder: PathBuf, add: bool, _: &mut Window, cx: &mut Context<Self>) {
         desk::remember(&folder, cx);
-        if cx.global::<Settings>().folders_in_new_window && !add && !self.sidebar.read(cx).roots().is_empty() {
+        if cx.global::<Settings>().folders_in_new_window && !add && !self.sidebar.read(cx).given().is_empty() {
             let state = WindowState { folders: vec![folder], ..WindowState::default() };
             return cx.spawn(async move |_, cx| drop(desk::open_window(state, Vec::new(), true, cx).await)).detach();
         }

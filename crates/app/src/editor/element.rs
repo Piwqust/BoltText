@@ -234,6 +234,7 @@ impl Editor {
             }
         };
         self.frame.bounds = bounds;
+        self.count_soon(cx);
         self.settle(Setting { ty: ty.clone(), room, wrap, live, look: looks.version, ways }, syntax, cx);
 
         self.hold(window, cx);

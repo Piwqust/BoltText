@@ -126,7 +126,7 @@ impl Workspace {
         files.extend(self.pending.iter().map(|(_, file)| file.clone()));
         self.state.active = self.state.active.min(files.len().saturating_sub(1));
         self.state.files = files;
-        self.state.folders = self.sidebar.read(cx).roots().to_vec();
+        self.state.folders = self.sidebar.read(cx).given().to_vec();
         desk::note_down(self.window, self.state.clone(), cx);
     }
 

@@ -513,7 +513,10 @@ impl Render for Workspace {
         // The themes stand beside the text too: it is what they are judged by.
         let gallery =
             self.gallery.as_ref().map(|(gallery, _)| (gallery.clone(), gallery::size(window_width / zoom).1 * zoom));
-        let room = window_width - strip - if open { width } else { 0.0 } - gallery.as_ref().map_or(0.0, |g| g.1);
+        let room = window_width - strip - if open { width } else { 0.0 };
+        // Where they would leave too little of it they lie over it.
+        let beside_themes = room - gallery.as_ref().map_or(0.0, |g| g.1);
+        let room = if beside_themes >= 340.0 * zoom { beside_themes } else { room };
         // The contents give way before the text has to.
         let contents = settings.toc && self.contents.read(cx).has_any(cx) && room - settings.toc_width * zoom > 480.0;
         let contents = contents.then(|| self.contents_column(cx).into_any_element());

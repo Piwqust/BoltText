@@ -349,7 +349,7 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Look,
         MOTION,
-        ("Sliding caret", "Плавный курсор"),
+        ("Animated cursor", "Плавный курсор"),
         (
             "It slides to its next place. A selection never waits for it.",
             "Скользит к новому месту. При выделении не отстаёт.",

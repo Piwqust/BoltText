@@ -647,6 +647,81 @@ async fn the_folder_is_a_tree_of_files(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_panel_shows_the_folder_of_the_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (one, two) = (dir.path().join("один"), dir.path().join("два"));
+    for folder in [&one, &two] {
+        std::fs::create_dir_all(folder.join("внутри")).unwrap();
+        std::fs::write(folder.join("а.txt"), "а").unwrap();
+        std::fs::write(folder.join("внутри/б.txt"), "б").unwrap();
+    }
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    let show = |desk: &mut Desk, path: std::path::PathBuf| {
+        desk.with(|workspace, window, cx| workspace.open(vec![Request::new(path)], window, cx));
+        desk.settle();
+        desk.with(|workspace, _, cx| workspace.shown_folders(cx))
+    };
+    // Nobody opened a folder: it is the one of the file.
+    assert_eq!(show(&mut desk, one.join("а.txt")), std::slice::from_ref(&one));
+    // A file further down is in it too.
+    assert_eq!(show(&mut desk, one.join("внутри/б.txt")), std::slice::from_ref(&one));
+    assert_eq!(show(&mut desk, two.join("внутри/б.txt")), [two.join("внутри")]);
+    // One that was opened stays for its own files and gives way to those of others.
+    desk.with(|workspace, window, cx| workspace.open_folder(one.clone(), false, window, cx));
+    desk.settle();
+    assert_eq!(desk.with(|workspace, _, cx| workspace.shown_folders(cx)), std::slice::from_ref(&one));
+    assert_eq!(show(&mut desk, two.join("а.txt")), std::slice::from_ref(&two));
+    assert_eq!(show(&mut desk, one.join("внутри/б.txt")), std::slice::from_ref(&one));
+}
+
+#[gpui_kit::test]
+async fn a_theme_is_tried_on_and_taken_off(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let worn = |desk: &mut Desk| {
+        desk.settle();
+        desk.cx.update(|cx| (theme::look(cx).name, cx.global::<Settings>().light_theme.clone()))
+    };
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.appearance = crate::settings::Appearance::Light));
+    let before = worn(&mut desk);
+    desk.dispatch(workspace::PickTheme);
+    desk.settle();
+    desk.press("right");
+    desk.cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    assert_ne!(worn(&mut desk).0, before.0, "the window wears it");
+    // What is changed meanwhile stays.
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.wrap = false));
+    desk.press("escape");
+    assert_eq!(worn(&mut desk), before);
+    assert!(!desk.cx.update(|cx| cx.global::<Settings>().wrap));
+    // Enter keeps it.
+    desk.dispatch(workspace::PickTheme);
+    desk.settle();
+    desk.press("right");
+    desk.cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    desk.settle();
+    desk.press("enter");
+    assert_ne!(worn(&mut desk).1, before.1);
+}
+
+#[gpui_kit::test]
+async fn the_caret_does_not_lag_behind_a_selection(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("раз два три");
+    desk.settle();
+    desk.press("home");
+    desk.settle();
+    assert!(desk.edit(|editor, _| editor.is_caret_moving()), "it slides to the beginning of the line");
+    desk.press("shift-end");
+    assert!(!desk.edit(|editor, _| editor.is_caret_moving()));
+    assert_eq!(desk.edit(|editor, _| editor.stats().words), 3);
+    desk.press("home shift-ctrl-right");
+    desk.settle();
+    assert_eq!(desk.edit(|editor, _| editor.stats().words), 1);
+}
+
+#[gpui_kit::test]
 async fn files_only_looked_at_take_one_tab(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let files: Vec<_> = ["1.txt", "2.txt", "3.txt"].iter().map(|n| dir.path().join(n)).collect();

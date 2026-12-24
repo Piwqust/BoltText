@@ -39,6 +39,11 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub fn shown_folders(&self, cx: &App) -> Vec<PathBuf> {
+        self.sidebar.read(cx).shown().to_vec()
+    }
+
+    #[cfg(test)]
     pub fn tab_count(&self) -> usize {
         self.tabs.len()
     }

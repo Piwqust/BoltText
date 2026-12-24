@@ -133,7 +133,7 @@ impl Tree {
 
 impl Sidebar {
     /// The folders the person opened.
-    pub fn roots(&self) -> &[PathBuf] {
+    pub fn given(&self) -> &[PathBuf] {
         &self.tree.given
     }
 

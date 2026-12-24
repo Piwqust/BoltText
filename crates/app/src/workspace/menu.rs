@@ -412,7 +412,7 @@ impl Workspace {
                 || matches!(command.id, "view.source" | "file.export-html" | "file.export-pdf" | "file.export-pandoc")
                 || command.id == "file.print";
             let of_file = matches!(command.id, "file.move" | "file.rename" | "file.reveal" | "file.copy-path");
-            let no_folder = command.id == "file.close-folder" && self.sidebar.read(cx).roots().is_empty();
+            let no_folder = command.id == "file.close-folder" && self.sidebar.read(cx).given().is_empty();
             of_text && editor.is_none()
                 || of_markdown && !markdown
                 || command.place == Place::Code && markdown
@@ -528,6 +528,8 @@ impl Workspace {
     /// Closes or opens the panel. The keys go to the text: a field that is not drawn would swallow them.
     pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_moved += 1;
+        // The icons that came to the edge are beside the panel now, or were until now.
+        self.coming = Default::default();
         settings::change(cx, |s| s.sidebar = !s.sidebar);
         cx.notify();
     }

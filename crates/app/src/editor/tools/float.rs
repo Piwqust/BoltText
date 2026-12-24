@@ -38,7 +38,8 @@ pub fn beside(
 ) -> Point<Pixels> {
     let (gap, edge) = (px(gap), px(EDGE));
     let (above, below) = (target.top() - gap - own.height, target.bottom() + gap);
-    let (fits_above, fits_below) = (above >= room.top() + edge, below + own.height <= room.bottom() - edge);
+    // Above the text is the title of the window: there it may go to the very edge.
+    let (fits_above, fits_below) = (above >= room.top(), below + own.height <= room.bottom() - edge);
     let y = match side {
         Side::Above if fits_above || !fits_below => above,
         Side::Below if fits_below || !fits_above => below,
@@ -53,7 +54,7 @@ pub fn beside(
     let within = |at: Pixels, own: Pixels, from: Pixels, to: Pixels| at.min(to - edge - own).max(from + edge);
     point(
         within(x, own.width, room.left(), room.right()).round(),
-        within(y, own.height, room.top(), room.bottom()).round(),
+        y.min(room.bottom() - edge - own.height).max(room.top()).round(),
     )
 }
 

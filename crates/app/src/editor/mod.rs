@@ -258,6 +258,9 @@ pub struct Editor {
 
     stats: Stats,
     counting: Option<Task<()>>,
+    /// The numbers of what is selected: of which part, in which version of the text.
+    chosen: Option<(Range<usize>, u64, Stats)>,
+    counting_chosen: Option<Task<()>>,
     spelling: Option<spelling::Spelling>,
     /// What one step of indent is in this file.
     indent: String,
@@ -336,6 +339,8 @@ impl Editor {
             find_error: None,
             stats: Stats::default(),
             counting: None,
+            chosen: None,
+            counting_chosen: None,
             spelling: None,
             indent,
             state: formats::StateCache::default(),
@@ -404,11 +409,62 @@ impl Editor {
     }
 
     pub fn stats(&self) -> Stats {
-        if self.selection.is_empty() || self.selection.range().len() > 2_000_000 {
-            self.stats
-        } else {
-            Stats::of(self.rope().slice(self.selection.range()))
+        match &self.chosen {
+            _ if self.selection.is_empty() || self.selection.range() == (0..self.rope().len()) => self.stats,
+            Some((_, _, stats)) => *stats,
+            None => Stats::default(),
         }
+    }
+
+    /// Whether the numbers of the selection are of another one.
+    fn is_miscounted(&self) -> bool {
+        let (range, version) = (self.selection.range(), self.version());
+        let counts = !range.is_empty() && range != (0..self.rope().len());
+        counts
+            && self.counting_chosen.is_none()
+            && self.chosen.as_ref().is_none_or(|(of, at, _)| *of != range || *at != version)
+    }
+
+    /// The window is being drawn: whoever shows the numbers can be told only after that.
+    fn count_soon(&mut self, cx: &mut Context<Self>) {
+        if self.is_miscounted() {
+            let this = cx.weak_entity();
+            cx.defer(move |cx| drop(this.update(cx, |this, cx| this.count_chosen(cx))));
+        }
+    }
+
+    /// Counts what is selected, once for every change of it. While a large selection grows the last count stays.
+    fn count_chosen(&mut self, cx: &mut Context<Self>) {
+        if !self.is_miscounted() {
+            return;
+        }
+        let (range, version) = (self.selection.range(), self.version());
+        if range.len() < 60_000 {
+            self.chosen = Some((range.clone(), version, Stats::of(self.rope().slice(range))));
+            return cx.emit(EditorEvent::Moved);
+        }
+        let rope = self.rope().clone();
+        self.counting_chosen = Some(cx.spawn(async move |this, cx| {
+            let part = range.clone();
+            let stats = cx.background_spawn(async move { Stats::of(rope.slice(part)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.counting_chosen = None;
+                this.chosen = Some((range, version, stats));
+                cx.emit(EditorEvent::Moved);
+                // The selection may be another one by now.
+                cx.notify();
+            });
+        }));
+    }
+
+    #[cfg(test)]
+    pub fn is_caret_moving(&self) -> bool {
+        self.caret_move.is_some()
+    }
+
+    /// The mouse is held down in the text.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
     pub fn has_selection(&self) -> bool {

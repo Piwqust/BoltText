@@ -11,10 +11,11 @@ Folio stays in memory for a while after its window is closed, so that the next f
 ## Where things are
 
 - **The menu** is behind the button with three lines at the top left, or the `F10` key.
-- **The strip of icons** at the left: files, finding in a folder, contents, theme, settings.
+- **The icons** for files, finding in a folder, contents, theme and settings come up when the pointer goes to the left edge of the window. They can also be shown always or never: **Settings → Appearance**.
 - **The number of words** stands beside the menu. Click it for characters or lines; point at it to see everything.
 - **At the bottom right** are the encoding, the line ends and the language of the text. Each can be clicked.
 - `Ctrl+Shift+P` or `F1` finds any command by its name.
+- **Themes** stand beside your text. Point at one to try it on, click to keep it.
 
 ## Markdown
 
@@ -30,9 +31,11 @@ All marks are listed in **Help → Markdown in one page**.
 
 ## Folders
 
-`Ctrl+Shift+O` opens a folder. One click shows a file in a tab that the next file will take over. A double click keeps the tab. Files can be made, renamed (`F2`), dragged and moved to the recycle bin (`Delete`).
+`Ctrl+J` opens the side panel. It shows the folder of the file you are in. `Ctrl+Shift+O` opens another folder, and it stays there.
 
-`Ctrl+Shift+F` looks through all files of the folder.
+One click shows a file in a tab that the next file will take over. A double click keeps the tab. Files can be made, renamed (`F2`), dragged and moved to the recycle bin (`Delete`).
+
+`Ctrl+Shift+F` looks through all files of that folder. Its name stands under the field.
 
 ## Keys used most
 

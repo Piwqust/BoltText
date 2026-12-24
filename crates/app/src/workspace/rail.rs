@@ -10,21 +10,26 @@ use crate::{commands, ui::icon};
 #[derive(Default)]
 pub struct Coming {
     out: bool,
-    over: bool,
+    /// The pointer is at the edge, or on the strip: the strip hides from the edge what is over it.
+    over: [bool; 2],
     waiting: Option<Task<()>>,
 }
 
 impl Workspace {
     /// The pointer came to the edge, or left the strip.
-    pub(super) fn over_rail(&mut self, over: bool, cx: &mut Context<Self>) {
-        self.coming.over = over;
+    fn over_rail(&mut self, part: usize, over: bool, cx: &mut Context<Self>) {
+        // Somebody who selects text as far as the edge does not want the icons.
+        let over = over && !self.editor().is_some_and(|e| e.read(cx).is_dragging());
+        self.coming.over[part] = over;
+        let over = self.coming.over.contains(&true);
         // Going past the edge is no wish, and slipping off the strip for a moment is no farewell.
         let wait = Duration::from_millis(if over { 60 } else { 320 });
         self.coming.waiting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {
-                if this.coming.out != this.coming.over {
-                    this.coming.out = this.coming.over;
+                let over = this.coming.over.contains(&true);
+                if this.coming.out != over {
+                    this.coming.out = over;
                     cx.notify();
                 }
             });
@@ -43,7 +48,7 @@ impl Workspace {
             .bottom(u(STATUS))
             .flex()
             .items_center()
-            .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_rail(*over, cx)));
+            .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_rail(0, *over, cx)));
         if !self.coming.out {
             return edge
                 .w(u(16.0))
@@ -51,7 +56,9 @@ impl Workspace {
                 .into_any_element();
         }
         let strip = div()
+            .id("strip-over-text")
             .occlude()
+            .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_rail(1, *over, cx)))
             .bg(look.raised)
             .border_1()
             .border_color(look.line)
