@@ -4,7 +4,7 @@ use std::path::Path;
 
 use gpui_kit::{
     AppContext as _, FileDropEvent, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    TestAppContext, test::TestWindowExt as _,
+    TestAppContext,
 };
 
 use super::*;

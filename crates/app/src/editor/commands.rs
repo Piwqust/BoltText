@@ -10,7 +10,7 @@ use folio_core::{
 use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, InteractiveElement as _, Window};
 
 use super::{
-    Bring, Editor, EditorEvent,
+    Bring, Editor,
     formats::Format,
     keys::*,
     pictures::{Source, is_picture},

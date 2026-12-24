@@ -358,7 +358,7 @@ impl Editor {
         if range.end > self.rope().len() {
             return;
         }
-        let range = if range.len() > 0 && new && self.rope().text(range.clone()).contains('\n') {
+        let range = if !range.is_empty() && new && self.rope().text(range.clone()).contains('\n') {
             range.end..range.end
         } else {
             range

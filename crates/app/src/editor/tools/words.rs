@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use super::{
     float::{Along, Float, Side, beside},
-    pick::languages,
+    pick::{Found, languages},
     *,
 };
 use crate::{editor::layout::Mark, i18n::t, ui::marked};
@@ -28,7 +28,7 @@ pub struct Form {
     /// The first line of the block.
     pub line: usize,
     input: Entity<InputState>,
-    found: Vec<(String, String, Vec<usize>)>,
+    found: Vec<Found>,
     selected: usize,
     list: UniformListScrollHandle,
     _input: Subscription,

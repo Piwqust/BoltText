@@ -11,7 +11,7 @@ use folio_core::{
 };
 use gpui_kit::Context;
 
-use super::{Bring, Editor, blocks::Edits};
+use super::{Editor, blocks::Edits};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -312,7 +312,9 @@ impl Editor {
         for n in self.lines().take(MOST) {
             let line = doc.line(n);
             let places = match line.kind {
-                LineKind::Text | LineKind::Heading(_) => vec![self.start_of(n) + line.body as usize..self.end_of(n)],
+                LineKind::Text | LineKind::Heading(_) => {
+                    Vec::from_iter(Some(self.start_of(n) + line.body as usize..self.end_of(n)))
+                }
                 LineKind::Table { row: Row::Head | Row::Body(_), .. } => self.cells_of(doc, n),
                 _ => continue,
             };
