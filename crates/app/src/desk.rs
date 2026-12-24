@@ -454,7 +454,7 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     let (tell, hear) = async_channel::bounded::<()>(1);
     let _ = window.update(cx, |_, window, cx| {
         window.refresh();
-        let _ = window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
         window.on_next_frame(move |window, _| {
             window.refresh();
             window.on_next_frame(move |_, _| {

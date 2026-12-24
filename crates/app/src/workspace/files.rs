@@ -244,17 +244,16 @@ impl Workspace {
         let Some(path) = self.active_path(cx) else { return };
         let old = name_of(&path);
         let stem = old.rfind('.').filter(|at| *at > 0).unwrap_or(old.len());
-        let act: Rc<dyn Fn(&mut Self, String, &mut Window, &mut Context<Self>)> =
-            Rc::new(move |this, name, window, cx| {
-                if !folder::is_name(&name) {
-                    let said = t("Windows does not take this name", "Windows не примет такое имя");
-                    return this.say(format!("{said}: {name}"), window, cx);
-                }
-                let to = path.with_file_name(name);
-                if to != path {
-                    this.move_on_disk(&path, &to, window, cx);
-                }
-            });
+        let act: ask::ActWithName = Rc::new(move |this, name, window, cx| {
+            if !folder::is_name(&name) {
+                let said = t("Windows does not take this name", "Windows не примет такое имя");
+                return this.say(format!("{said}: {name}"), window, cx);
+            }
+            let to = path.with_file_name(name);
+            if to != path {
+                this.move_on_disk(&path, &to, window, cx);
+            }
+        });
         self.ask_name(t("Rename", "Переименовать"), old, 0..stem, act, window, cx);
     }
 

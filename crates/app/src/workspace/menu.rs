@@ -482,10 +482,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn not_yet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.say(t("Not there yet", "Этого пока нет"), window, cx);
-    }
-
     pub(super) fn resize_text(&mut self, by: f32, cx: &mut Context<Self>) {
         let live = self.editor().is_none_or(|e| e.read(cx).is_live());
         settings::change(cx, |s| {
