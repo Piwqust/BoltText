@@ -463,9 +463,8 @@ impl Dialog {
             (d.name, d.error) = (v, None);
         };
         let field = self.fields.text("name", &name, t("Name of the file", "Имя файла"), heard, window, cx);
-        let target = self.target().ok();
-        let there = target.as_ref().is_some_and(|path| path.exists());
-        let folder = place_of(&target.unwrap_or_else(|| self.place.join("x")));
+        let there = self.target().is_ok_and(|path| path.exists());
+        let folder = place_of(&self.place.join(if name.trim().is_empty() { "x" } else { name.trim() }));
         let note = |text: &'static str| div().flex_none().text_color(look.yellow).child(text);
         div()
             .flex()
