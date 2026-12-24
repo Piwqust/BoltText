@@ -31,8 +31,8 @@ use std::{
 };
 
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId,
+    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
     component::{
         WindowExt as _,
@@ -194,6 +194,8 @@ pub struct Tab {
     strip: Option<Strip>,
     /// Saves by itself after a while.
     saving: Option<Task<()>>,
+    /// Its file went from the disk while the text was as it stood there: the version of the text then.
+    lost: Option<u64>,
 }
 
 impl Tab {
@@ -286,6 +288,12 @@ pub struct Workspace {
     keeping: Option<Task<()>>,
     /// Its texts were let go: what the session says about it is true, not what is here.
     asleep: bool,
+    /// Drafts can't be written, and the person has been told.
+    without_drafts: bool,
+    /// The person has said that what cannot be kept may be lost.
+    may_lose: bool,
+    /// Texts on their way to the disk, and how each is to be saved once more after that.
+    writing: HashMap<EntityId, Option<files::Saving>>,
     /// Stamps a question was already asked about.
     asked: HashMap<PathBuf, Option<Stamp>>,
     on_top: bool,
@@ -306,6 +314,7 @@ impl Workspace {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     desk::used(window.window_handle(), cx);
+                    settings::follow_file(cx);
                     this.look_at_disk(window, cx);
                     this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
                 } else {
@@ -328,7 +337,7 @@ impl Workspace {
                 let going = this.update_in(cx, |this, window, cx| {
                     if window.is_window_active() {
                         this.look_at_disk(window, cx);
-                        this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
+                        this.sidebar.update(cx, |sidebar, cx| sidebar.look_again(cx));
                     }
                 });
                 if going.is_err() {
@@ -357,6 +366,9 @@ impl Workspace {
             opening: None,
             keeping: None,
             asleep: false,
+            without_drafts: false,
+            may_lose: false,
+            writing: HashMap::new(),
             asked: HashMap::new(),
             on_top: false,
             counts: title::Counts::default(),
@@ -389,6 +401,10 @@ impl Workspace {
     }
 
     fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // A file may come from outside while a question is asked. The keys belong to the question.
+        if window.has_active_dialog(cx) || self.palette.is_some() {
+            return;
+        }
         let focus = self.active_tab().map_or(self.focus.clone(), |tab| tab.focus(cx));
         window.focus(&focus, cx);
     }
@@ -439,9 +455,11 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Follows a link of a text. Whoever wrote the text may be a stranger: a link never starts a program. Pages and
+    /// letters go to the browser, a file is opened here and shown, whatever it is.
     fn open_link(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor().cloned() else { return };
-        if address.starts_with("https://") || address.starts_with("http://") || address.starts_with("mailto:") {
+        if is_for_browser(&address) {
             return cx.open_url(&address);
         }
         let (file, heading) =
@@ -458,11 +476,91 @@ impl Workspace {
             }
             return;
         }
-        match editor.read(cx).local(file).filter(|p| p.exists()) {
-            Some(path) if path.is_dir() => cx.reveal_path(&path),
-            Some(path) => self.open(vec![Request::new(path)], window, cx),
-            None => self.say(format!("{}: {file}", t("There is no such file", "Такого файла нет")), window, cx),
+        let nowhere = format!("{}: {file}", t("There is no such file", "Такого файла нет"));
+        let Some(path) = editor.read(cx).local(file).filter(|path| !is_device(path)) else {
+            return self.say(nowhere, window, cx);
+        };
+        let here = editor.read(cx).file.path.as_deref().and_then(computer_of);
+        match computer_of(&path).filter(|there| here.as_ref() != Some(there)) {
+            None => self.go_to_file(path, nowhere, window, cx),
+            Some(there) => {
+                // Windows would tell that computer who is asking, just to see whether the file is there.
+                let title = format!("{} «{there}»?", t("Open a file from the computer", "Открыть файл с компьютера"));
+                let body = format!(
+                    "{}\n{}",
+                    path.display(),
+                    t(
+                        "The link leads into the network, and Windows will introduce you there. Open it if you trust this document.",
+                        "Ссылка ведёт в сеть, и Windows назовёт там ваше имя. Открывайте, если доверяете этому документу.",
+                    )
+                );
+                let act: Act = Rc::new(move |this, window, cx| {
+                    this.go_to_file(path.clone(), nowhere.clone(), window, cx);
+                });
+                self.ask(title, body, vec![(t("Open", "Открыть"), Weight::Danger, act)], window, cx);
+            }
         }
+    }
+
+    /// The disk is asked on another thread: it may be far away.
+    fn go_to_file(&mut self, path: PathBuf, nowhere: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = path.clone();
+            let (there, folder) = cx.background_spawn(async move { (asked.exists(), asked.is_dir()) }).await;
+            let _ = this.update_in(cx, |this, window, cx| match there {
+                false => this.say(nowhere, window, cx),
+                true if folder => cx.reveal_path(&path),
+                true => this.open(vec![Request::new(path)], window, cx),
+            });
+        })
+        .detach();
+    }
+}
+
+/// Whether an address goes to the program of the person that opens addresses. Only these kinds do: others may start
+/// something.
+fn is_for_browser(address: &str) -> bool {
+    let kind = |kind: &str| address.get(..kind.len()).is_some_and(|start| start.eq_ignore_ascii_case(kind));
+    kind("https://") || kind("http://") || kind("mailto:")
+}
+
+/// `\\.\` leads to disks, ports and pipes, not to files.
+fn is_device(path: &Path) -> bool {
+    path.to_string_lossy().replace('/', "\\").starts_with(r"\\.\")
+}
+
+/// The computer in the network a path leads to: `server` of `\\server\folder\file`.
+fn computer_of(path: &Path) -> Option<String> {
+    let path = path.to_string_lossy().replace('/', "\\");
+    let rest = match path.strip_prefix(r"\\?\") {
+        Some(long) => long.strip_prefix(r"UNC\")?,
+        None => path.strip_prefix(r"\\")?,
+    };
+    rest.split('\\').next().filter(|name| !name.is_empty()).map(str::to_lowercase)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_starts_no_program() {
+        for good in ["https://a.b", "HTTP://a.b/c?d=e", "mailto:a@b.c"] {
+            assert!(is_for_browser(good), "{good}");
+        }
+        for bad in ["file:///C:/a.exe", "javascript:alert(1)", "ms-msdt:/id", "C:/a.bat", "a.lnk", "https", "привет"] {
+            assert!(!is_for_browser(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_path_tells_which_computer_it_leads_to() {
+        let of = |path: &str| computer_of(Path::new(path));
+        assert_eq!(of(r"\\Server\share\a.md").as_deref(), Some("server"));
+        assert_eq!(of("//server/share/a.md").as_deref(), Some("server"));
+        assert_eq!(of(r"\\?\UNC\server\share\a.md").as_deref(), Some("server"));
+        assert_eq!((of(r"C:\a.md"), of(r"\\?\C:\a.md"), of("a/b.md"), of("/a/b.md")), (None, None, None, None));
+        assert!(is_device(Path::new(r"\\.\COM1")) && is_device(Path::new("//./pipe/x")) && !is_device(Path::new(r"C:\.\a")));
     }
 }
 

@@ -70,15 +70,13 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         CloseTab => |this, window, cx| this.close(this.active, window, cx),
         CloseOtherTabs => |this, window, cx| this.close_many(this.active_tab().map(|t| t.id), window, cx),
         CloseSavedTabs => |this, window, cx| this.close_many(None, window, cx),
-        CloseAllTabs => |this, window, cx| {
-            this.close_many(None, window, cx);
-            this.close(0, window, cx);
-        },
+        CloseAllTabs => |this, window, cx| this.close_all(window, cx),
         KeepTab => |this, window, cx| this.keep_tab(cx),
         TabToNewWindow => |this, window, cx| this.tab_to_new_window(window, cx),
         ShowMenu => |this, window, cx| this.open_menu(window, cx),
         CloseWindow => |this, window, cx| win::ask_to_close(win::handle(window)),
-        Quit => |this, window, cx| window.defer(cx, |_, cx| desk::quit(cx)),
+        // Not by way of the window: it could not be asked then what is to be written down.
+        Quit => |this, window, cx| cx.defer(desk::quit),
         Find => |this, window, cx| this.open_find(false, window, cx),
         Replace => |this, window, cx| this.open_find(true, window, cx),
         FindNext => |this, window, cx| this.find_next(true, cx),

@@ -69,6 +69,7 @@ impl Workspace {
             guide: None,
             strip: None,
             saving: None,
+            lost: None,
         }
     }
 
@@ -82,7 +83,8 @@ impl Workspace {
         let place = if self.active_tab().is_some_and(blank) {
             Some(self.active)
         } else {
-            self.tabs.iter().position(|t| t.preview && preview)
+            // Not one that holds something: how it is written may have been changed, or its file may be gone.
+            self.tabs.iter().position(|t| t.preview && preview && !t.is_changed(cx))
         };
         if let Some(at) = place {
             self.tabs[at] = tab;
@@ -134,48 +136,59 @@ impl Workspace {
     }
 
     pub(super) fn close(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_then(at, None, window, cx);
+    }
+
+    /// Closes all tabs. Those with something unsaved ask one after another, and Cancel ends it.
+    pub(super) fn close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_many(None, window, cx);
+        let more: Act = Rc::new(|this, window, cx| this.close_all(window, cx));
+        self.close_then(0, Some(more), window, cx);
+    }
+
+    /// Closes a tab, and does `then` when it is gone.
+    fn close_then(&mut self, at: usize, then: Option<Act>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(at) else { return };
-        let empty = matches!(&tab.page, Page::Text(editor) if editor.read(cx).is_blank());
-        let homeless = tab.path(cx).is_none() && tab.guide.is_none();
-        if empty || !tab.is_changed(cx) && !homeless {
-            return self.close_now(at, window, cx);
+        if !self.is_unsaved(tab, cx) {
+            self.close_now(at, window, cx);
+            if let Some(then) = then {
+                then(self, window, cx);
+            }
+            return;
         }
         self.show(at, window, cx);
         let id = self.tabs[at].id;
         let title = format!("{} «{}»?", t("Save changes to", "Сохранить изменения в"), self.tabs[at].title(cx));
         let body =
             t("Without saving, what you have written here is lost.", "Если не сохранить, написанное здесь пропадёт.");
-        self.ask(
-            title,
-            body,
-            vec![
-                (
-                    t("Don’t save", "Не сохранять"),
-                    Weight::Danger,
-                    Rc::new(move |this, window, cx| this.close_id(id, window, cx)),
-                ),
-                (
-                    t("Save", "Сохранить"),
-                    Weight::Main,
-                    Rc::new(move |this, window, cx| {
-                        this.save(
-                            false,
-                            Some(Rc::new(move |this, window, cx| this.close_id(id, window, cx))),
-                            window,
-                            cx,
-                        );
-                    }),
-                ),
-            ],
-            window,
-            cx,
-        );
-    }
-
-    fn close_id(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(at) = self.tabs.iter().position(|t| t.id == id) {
-            self.close_now(at, window, cx);
-        }
+        // By then other tabs may have come or gone.
+        let place = move |this: &Self| this.tabs.iter().position(|tab| tab.id == id);
+        let after = then.clone();
+        let lose: Act = Rc::new(move |this, window, cx| {
+            let Some(at) = place(this) else { return };
+            this.close_now(at, window, cx);
+            if let Some(then) = &after {
+                then(this, window, cx);
+            }
+        });
+        let save: Act = Rc::new(move |this, window, cx| {
+            let Some(at) = place(this) else { return };
+            // Another file may have come to the front since the question was asked.
+            this.show(at, window, cx);
+            let then = then.clone();
+            // What was written while the file was on its way to the disk is asked about once more.
+            let close: Act = Rc::new(move |this, window, cx| {
+                if let Some(at) = place(this) {
+                    this.close_then(at, then.clone(), window, cx);
+                }
+            });
+            this.save(false, Some(close), window, cx);
+        });
+        let answers = vec![
+            (t("Don’t save", "Не сохранять"), Weight::Danger, lose),
+            (t("Save", "Сохранить"), Weight::Main, save),
+        ];
+        self.ask(title, body, answers, window, cx);
     }
 
     pub(super) fn close_now(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -196,10 +209,7 @@ impl Workspace {
     /// Closes the tabs that hold nothing unsaved. The others stay, one after another they would only ask.
     pub(super) fn close_many(&mut self, but: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         for at in (0..self.tabs.len()).rev() {
-            let tab = &self.tabs[at];
-            let blank = matches!(&tab.page, Page::Text(e) if e.read(cx).is_blank());
-            let safe = blank || tab.guide.is_some() || !tab.is_changed(cx) && tab.path(cx).is_some();
-            if Some(tab.id) != but && safe {
+            if Some(self.tabs[at].id) != but && !self.is_unsaved(&self.tabs[at], cx) {
                 self.close_now(at, window, cx);
             }
         }
@@ -210,14 +220,22 @@ impl Workspace {
             return;
         }
         let tab = self.tabs.remove(self.active);
+        // Its draft stays until the other window speaks of it.
+        cx.global_mut::<desk::Desk>().hold(tab.draft.as_ref().map(|draft| draft.0.clone()));
         self.show(self.active, window, cx);
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let opened = desk::open_window(WindowState::default(), Vec::new(), true, cx).await;
-            if let Some((window, workspace, _)) = opened {
-                let _ = window.update(cx, |_, window, cx| {
-                    workspace.update(cx, |workspace, cx| workspace.take_tabs(vec![tab], window, cx));
+            let Some((window, workspace, _)) = opened else {
+                // There is no other window: it stays where it was.
+                let _ = this.update(cx, |this, cx| {
+                    this.tabs.push(tab);
+                    cx.notify();
                 });
-            }
+                return;
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                workspace.update(cx, |workspace, cx| workspace.take_tabs(vec![tab], window, cx));
+            });
         })
         .detach();
     }

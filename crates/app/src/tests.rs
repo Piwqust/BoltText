@@ -106,8 +106,44 @@ impl Desk<'_> {
     }
 
     fn close(&mut self) {
-        self.with(|workspace, _, cx| workspace.finish(cx));
+        assert!(self.with(|workspace, _, cx| workspace.finish(cx)), "everything is written down");
     }
+
+    fn look_at_disk(&mut self) {
+        self.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+        self.settle();
+    }
+
+    /// Opens files as a second Letterpin does that was started for them.
+    fn bring(&mut self, files: &[&Path]) {
+        let requests = files.iter().map(|f| Request { create: true, ..Request::new(f.to_path_buf()) }).collect();
+        self.with(|workspace, window, cx| workspace.open(requests, window, cx));
+        self.settle();
+    }
+
+    /// Another window comes, and what is done from now on is done in it. The one before is given back.
+    async fn second_window(&mut self) -> (AnyWindowHandle, Entity<Workspace>) {
+        let mut later = self.cx.to_async();
+        let second = desk::open_window(Default::default(), Vec::new(), true, &mut later).await.expect("a window");
+        (std::mem::replace(&mut self.window, second.0), std::mem::replace(&mut self.workspace, second.1))
+    }
+
+    /// Closes this window as its cross does, and goes on in the other one.
+    fn close_for(&mut self, (window, workspace): (AnyWindowHandle, Entity<Workspace>)) {
+        self.cx
+            .update_window(self.window, |_, window, cx| assert!(desk::closing(window.window_handle(), window, cx)))
+            .unwrap();
+        (self.window, self.workspace) = (window, workspace);
+        self.settle();
+    }
+}
+
+/// The texts of all drafts.
+fn drafts(data: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(data.join("drafts")).into_iter().flatten().flatten();
+    let mut texts: Vec<_> = files.map(|f| std::fs::read_to_string(f.path()).unwrap()).collect();
+    texts.sort();
+    texts
 }
 
 macro_rules! check {
@@ -785,6 +821,253 @@ async fn what_a_closed_window_had_unsaved_moves_to_another(cx: &mut TestAppConte
     desk.settle();
     assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), 2);
     assert_eq!(desk.text(), "второе окно|");
+}
+
+#[gpui_kit::test]
+async fn quitting_right_after_the_last_letter_loses_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut desk = open(dir.path(), &[], cx).await;
+        desk.new_page("").write("последнее слово").press("ctrl-q");
+        desk.settle();
+        assert_eq!(drafts(dir.path()), ["последнее слово"]);
+    }
+    let mut desk = open(dir.path(), &[], cx).await;
+    assert_eq!(desk.text(), "последнее слово|");
+}
+
+#[gpui_kit::test]
+async fn what_came_from_a_closed_window_is_there_the_next_time(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut desk = open(dir.path(), &[], cx).await;
+        desk.new_page("").write("первое окно");
+        let first = desk.second_window().await;
+        desk.new_page("").write("второе окно");
+        // The draft of it is on the disk already when the window is closed.
+        desk.cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        desk.settle();
+        desk.close_for(first);
+        assert_eq!(drafts(dir.path()), ["второе окно", "первое окно"], "moving a tab costs no draft");
+        desk.close();
+    }
+    let mut desk = open(dir.path(), &[], cx).await;
+    assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), 2);
+    assert_eq!(drafts(dir.path()), ["второе окно", "первое окно"]);
+    assert_eq!(desk.text(), "второе окно|");
+}
+
+#[gpui_kit::test]
+async fn a_window_closed_before_it_was_read_hands_on_its_drafts(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut desk = open(dir.path(), &[], cx).await;
+        desk.new_page("").write("раз");
+        desk.new_page("").write("два");
+        desk.close();
+    }
+    let state = Session::load(dir.path()).windows.remove(0);
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.press("ctrl-a").press("backspace");
+    let first = desk.second_window().await;
+    // What the second window had open last time is still on its way when it is closed.
+    desk.with(|workspace, window, cx| workspace.begin_again(state, Vec::new(), window, cx));
+    desk.close_for(first);
+    desk.settle();
+    assert!(drafts(dir.path()).contains(&"два".to_string()), "{:?}", drafts(dir.path()));
+}
+
+#[gpui_kit::test]
+async fn what_others_wrote_while_letterpin_was_closed_is_asked_about(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, file) = (dir.path().join("data"), dir.path().join("a.txt"));
+    std::fs::write(&file, "было").unwrap();
+    {
+        let mut desk = open(&data, &[&file], cx).await;
+        desk.write("моё ");
+        desk.close();
+    }
+    std::fs::write(&file, "чужая правка").unwrap();
+    let mut desk = open(&data, &[], cx).await;
+    assert_eq!(desk.text(), "моё |было");
+    desk.look_at_disk();
+    assert!(desk.with(|workspace, _, _| workspace.has_strip()), "it is said");
+    desk.press("ctrl-s");
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "чужая правка", "nothing is written without an answer");
+    desk.press("enter");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "моё было");
+}
+
+#[gpui_kit::test]
+async fn a_draft_that_was_saved_already_is_no_change(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, file) = (dir.path().join("data"), dir.path().join("a.txt"));
+    std::fs::write(&file, "было").unwrap();
+    {
+        let mut desk = open(&data, &[&file], cx).await;
+        desk.press("ctrl-end").write(" и есть");
+        desk.close();
+    }
+    // It was ended after the file was written and before that was noted.
+    std::fs::write(&file, "было и есть").unwrap();
+    let mut desk = open(&data, &[], cx).await;
+    desk.look_at_disk();
+    assert!(!desk.edit(|editor, _| editor.is_changed()));
+    assert!(!desk.with(|workspace, _, _| workspace.has_strip()));
+}
+
+#[gpui_kit::test]
+async fn a_file_that_is_gone_keeps_its_name(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, file) = (dir.path().join("data"), dir.path().join("a.txt"));
+    std::fs::write(&file, "было").unwrap();
+    {
+        let mut desk = open(&data, &[&file], cx).await;
+        desk.press("ctrl-end").write("!");
+        desk.close();
+    }
+    std::fs::remove_file(&file).unwrap();
+    let mut desk = open(&data, &[], cx).await;
+    assert_eq!(desk.text(), "было!|");
+    desk.press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "было!");
+}
+
+#[gpui_kit::test]
+async fn a_file_that_was_gone_and_is_back_is_not_written_over(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "было").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    std::fs::remove_file(&file).unwrap();
+    desk.look_at_disk();
+    assert!(desk.edit(|editor, _| editor.is_changed()));
+    // Nothing was written here: what came in its place is simply read.
+    std::fs::write(&file, "новое").unwrap();
+    desk.look_at_disk();
+    desk.settle();
+    assert_eq!(desk.text().replace('|', ""), "новое");
+    assert!(!desk.with(|workspace, _, _| workspace.has_strip()));
+    // With words of one's own it is asked about.
+    std::fs::remove_file(&file).unwrap();
+    desk.look_at_disk();
+    desk.write("моё ");
+    std::fs::write(&file, "чужое").unwrap();
+    desk.press("ctrl-s");
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "чужое");
+}
+
+#[gpui_kit::test]
+async fn an_answer_is_about_the_text_that_was_asked_about(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (one, two) = (dir.path().join("1.txt"), dir.path().join("2.txt"));
+    std::fs::write(&one, "один").unwrap();
+    std::fs::write(&two, "два").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&one], cx).await;
+    desk.write("мой ").press("ctrl-w");
+    desk.settle();
+    // While the question is there a second Letterpin brings another file.
+    desk.bring(&[&two]);
+    // Enter is still for the question.
+    desk.press("enter");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "мой один", "saved before it is closed");
+    assert_eq!(std::fs::read_to_string(&two).unwrap(), "два");
+    assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), 1);
+    assert_eq!(desk.text(), "|два");
+}
+
+#[gpui_kit::test]
+async fn saving_all_asks_before_it_writes_over_others(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (one, two) = (dir.path().join("1.txt"), dir.path().join("2.txt"));
+    std::fs::write(&one, "один").unwrap();
+    std::fs::write(&two, "два").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&one, &two], cx).await;
+    desk.write("мой ").press("ctrl-shift-tab").write("мой ");
+    std::fs::write(&two, "чужие два").unwrap();
+    desk.dispatch(workspace::SaveAll);
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "мой один");
+    assert_eq!(std::fs::read_to_string(&two).unwrap(), "чужие два");
+    desk.press("enter");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&two).unwrap(), "мой два");
+}
+
+#[gpui_kit::test]
+async fn bytes_that_are_no_text_are_not_lost_without_a_question(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.log");
+    let mut bytes = "строка журнала\n".repeat(200).into_bytes();
+    bytes.extend(b"\xD0 cut in the middle\n");
+    std::fs::write(&file, &bytes).unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    assert!(desk.edit(|editor, _| editor.file.damaged), "the sample has bytes that are no letters");
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.auto_save = true));
+    desk.write("я").press("ctrl-s");
+    desk.settle();
+    desk.cx.executor().advance_clock(std::time::Duration::from_secs(8));
+    desk.settle();
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+}
+
+#[gpui_kit::test]
+async fn closing_all_asks_about_each(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<_> = ["1.txt", "2.txt", "3.txt"].iter().map(|n| dir.path().join(n)).collect();
+    files.iter().for_each(|f| std::fs::write(f, "текст").unwrap());
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let mut desk = open(&dir.path().join("data"), &paths, cx).await;
+    desk.write("мой ").press("ctrl-shift-tab").write("мой ");
+    desk.dispatch(workspace::CloseAllTabs);
+    for _ in 0..2 {
+        desk.settle();
+        desk.press("enter");
+        desk.settle();
+        desk.settle();
+    }
+    assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), 0);
+    let texts: Vec<_> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    assert_eq!(texts, ["текст", "мой текст", "мой текст"]);
+}
+
+#[gpui_kit::test]
+async fn settings_written_by_hand_are_in_force_when_they_are_saved(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.dispatch(workspace::OpenSettingsFile);
+    desk.settle();
+    desk.press("ctrl-a").write("{ \"text_size\": 23, \"wrap\": false }").press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    let size = |desk: &mut Desk| desk.cx.update(|cx| cx.global::<Settings>().text_size);
+    assert_eq!(size(&mut desk), 23.0);
+    // The next change does not take it back.
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.focus = true));
+    desk.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    let settings = Settings::load(dir.path());
+    assert_eq!((settings.text_size, settings.wrap, settings.focus), (23.0, false, true));
+}
+
+#[gpui_kit::test]
+async fn an_encoding_is_guessed_only_if_that_is_wanted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("старый.txt");
+    std::fs::write(&file, b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0! \xDD\xF2\xEE \xF1\xF2\xE0\xF0\xFB\xE9 \xF4\xE0\xE9\xEB.").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.guess_charset = false));
+    desk.bring(&[&file]);
+    assert!(desk.edit(|editor, _| editor.file.charset.is_utf8() && editor.file.damaged));
 }
 
 #[gpui_kit::test]
