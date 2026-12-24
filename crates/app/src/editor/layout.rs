@@ -9,7 +9,7 @@ use gpui_kit::{
     Font, FontStyle, FontWeight, Hsla, RenderImage, ShapedLine, SharedString, StrikethroughStyle, TextRun,
     UnderlineStyle, WindowTextSystem, assets::IconName, px,
 };
-use letterpin_core::{markdown::Align, syntax::Span};
+use letterpin_core::{encoding::is_no_letter, markdown::Align, syntax::Span};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::math::{Formula, Maths};
@@ -225,10 +225,11 @@ impl Flow {
         self.objects.iter().all(|o| matches!(o.kind, Thing::Break)) && self.text.trim().is_empty()
     }
 
-    /// Shows a piece of the line that begins at `src` as it is. What cannot be seen gets a sign.
+    /// Shows a piece of the line that begins at `src` as it is. What cannot be seen gets a sign, and so does every byte of
+    /// the file that is no letter.
     pub fn show(&mut self, src: usize, text: &str, style: Style) {
         let mut from = 0;
-        for (at, letter) in text.char_indices().filter(|(_, c)| c.is_control() || is_unseen(*c)) {
+        for (at, letter) in text.char_indices().filter(|(_, c)| c.is_control() || is_unseen(*c) || is_no_letter(*c)) {
             if from < at {
                 self.add(src + from, at - from, &text[from..at], true, Some(Part::Text(style)));
             }
@@ -236,9 +237,10 @@ impl Flow {
             let sign: Option<char> = match letter {
                 '\u{0}'..='\u{1F}' => char::from_u32(0x2400 + letter as u32),
                 '\u{7F}' => Some('\u{2421}'),
+                _ if is_no_letter(letter) => Some(char::REPLACEMENT_CHARACTER),
                 _ => Some('·'),
             };
-            let faint = Style { colour: style.colour.opacity(0.4), ..style };
+            let faint = Style { colour: style.colour.opacity(if is_no_letter(letter) { 1.0 } else { 0.4 }), ..style };
             self.add(
                 src + at,
                 letter.len_utf8(),

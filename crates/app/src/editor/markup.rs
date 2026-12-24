@@ -39,7 +39,7 @@ impl Editor {
         match line.kind {
             LineKind::Table { .. } => return self.enter_in_table(&doc, number, cx),
             LineKind::Code { code, part } => return self.enter_in_code(&doc, number, code as usize, part, cx),
-            LineKind::Math(Part::Close) if here == text.len() => {
+            LineKind::Math(Part::Close) if at == self.end_of(number) => {
                 self.new_block_below(&doc, number, cx);
                 return true;
             }
@@ -76,7 +76,7 @@ impl Editor {
                 self.replace(from..start + text.len(), "", Selection::caret(from), Doing::Other, cx);
             } else if here <= body {
                 self.replace(start + prefix..start + prefix, &gap, Selection::caret(at + gap.len()), Doing::Other, cx);
-            } else if matches!(doc.line(number + 1).kind, LineKind::Underline(_)) && here == text.len() {
+            } else if matches!(doc.line(number + 1).kind, LineKind::Underline(_)) && at == self.end_of(number) {
                 let end = self.end_of(number + 1);
                 self.replace(end..end, &gap, Selection::caret(end + gap.len()), Doing::Other, cx);
             } else {
@@ -283,7 +283,7 @@ impl Editor {
                     self.select(Selection::caret(at.min(self.end_of(first))), Bring::Near, cx);
                 }
             }
-            Part::Close if here == text.len() => self.new_block_below(doc, number, cx),
+            Part::Close if at == self.end_of(number) => self.new_block_below(doc, number, cx),
             Part::Body if here >= doc.line(number).prefix as usize => {
                 let prefix = doc.line(number).prefix as usize;
                 let lead = &text[..prefix];

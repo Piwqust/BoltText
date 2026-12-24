@@ -129,6 +129,31 @@ async fn marks_and_tags_stand_for_what_they_mean(cx: &mut TestAppContext) {
     assert_eq!(desk.heights(14)[0], before);
 }
 
+/// They come back when the file is saved. Until then each of them is one sign.
+#[gpui_kit::test]
+async fn bytes_that_are_no_letters_can_be_seen_and_deleted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("а\u{10FFFF}\u{10F123}б");
+    let shown = desk.look(|editor, window, cx| {
+        let layout = editor.layout(0, window, cx);
+        let rows = layout.blocks.iter().flat_map(|b| &b.rows);
+        let shown: String = rows.flat_map(|r| r.pieces()).map(|(_, _, line)| line.text.to_string()).collect();
+        shown
+    });
+    assert_eq!(shown, "а\u{FFFD}\u{FFFD}б");
+    desk.press("home");
+    for place in [2, 6, 10, 12] {
+        desk.press("right");
+        assert_eq!(desk.edit(|editor, _| editor.caret()), place);
+    }
+    desk.press("ctrl-a ctrl-a ctrl-c");
+    let copied = desk.cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    assert_eq!(copied, "а\u{FFFD}\u{FFFD}б", "other programs do not know our signs");
+    desk.press("ctrl-end left backspace");
+    assert_eq!(desk.text(), "а\u{10FFFF}|б");
+}
+
 #[cfg(windows)]
 #[gpui_kit::test]
 async fn pictures_on_other_computers_are_not_asked_for(cx: &mut TestAppContext) {

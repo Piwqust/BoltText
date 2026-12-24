@@ -214,7 +214,7 @@ impl Editor {
             LineKind::Text if written.starts_with(['/', '、']) => {
                 let query = written.trim_start_matches(['/', '、']);
                 let alone = doc.inner(number).is_none_or(|b| b.lines.len() == 1);
-                let good = alone && here == text.len() && !query.contains([' ', '/', '\\', '.']);
+                let good = alone && at == self.end_of(number) && !query.contains([' ', '/', '\\', '.']);
                 good.then(|| (What::Block, start + prefix, query.to_string()))
             }
             LineKind::Text | LineKind::Heading(_) | LineKind::Table { .. } => {

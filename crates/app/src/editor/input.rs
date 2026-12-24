@@ -244,6 +244,7 @@ impl Editor {
         if event.modifiers.shift && event.click_count == 1 {
             self.drag_from = self.selection.anchor..self.selection.anchor;
         }
+        self.selection = self.off_line_ends(self.selection);
         self.meet_row(event.position, window, cx);
         self.wake_caret(cx);
         cx.emit(EditorEvent::Moved);
@@ -261,7 +262,8 @@ impl Editor {
         if let Some(cell) = self.row_places(number).into_iter().find(|cell| at <= cell.end) {
             return cell;
         }
-        (line.start + doc.line(number).body as usize).min(line.end)..line.end
+        let end = self.off_line_end(line.end);
+        (line.start + doc.line(number).body as usize).min(end)..end
     }
 
     /// The word around a place. `_` belongs to a name like any letter, but not where it is a mark of the word.
@@ -318,6 +320,7 @@ impl Editor {
         } else {
             Selection { anchor: from.start, head: here.end.max(from.end) }
         };
+        let selection = self.off_line_ends(selection);
         if selection != self.selection {
             self.selection = selection;
             self.caret_on = true;

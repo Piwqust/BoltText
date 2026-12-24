@@ -11,6 +11,7 @@ use letterpin_core::{
 
 use super::{
     Bring, Editor,
+    clipboard::for_others,
     formats::Format,
     keys::*,
     pictures::{Source, bracketed, is_picture, parenthesed},
@@ -87,7 +88,7 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         NewLine => |e, w, cx| e.new_line(cx),
         PlainNewLine => |e, w, cx| e.soft_line(cx),
         LineBelow => |e, w, cx| if !e.is_live() || !e.new_row(false, cx) {
-            let end = e.rope().line_range(e.caret_line()).end;
+            let end = e.end_of(e.caret_line());
             e.selection = Selection::caret(end);
             e.new_line(cx);
         },
@@ -203,6 +204,12 @@ impl Editor {
                 // Behind the last line there is nothing to go on to.
                 forward &= range.end < self.rope().len();
                 to = if forward { range.end + 1 } else { range.start.saturating_sub(1) };
+            }
+            // A word ends in the middle of `\r\n`: whoever stands before it already goes on to the next line.
+            let before = self.off_line_end(to);
+            if before != to {
+                to = if forward && before <= self.selection.head { to + 1 } else { before };
+                continue;
             }
             // A selection may well take the bars with it.
             let place = if extend { to } else { self.into_cell(to, forward) };
@@ -342,7 +349,7 @@ impl Editor {
             None => layout.row_ends(head - range.start, self.behind == Some(head)),
         };
         let to = if end {
-            range.start + row.end
+            self.off_line_end(range.start + row.end)
         } else if row.start > 0 && layout.grid.is_none() {
             range.start + row.start
         } else {
@@ -427,6 +434,10 @@ impl Editor {
             } else if !right && body < at {
                 to = to.max(body);
             }
+        }
+        if right && self.off_line_end(to) == at && to > at {
+            // Of the end of a line nothing stays behind.
+            to = self.rope().after(at);
         }
         // Around nothing the marks of a format would be letters like any other.
         let range = self.undressed(at.min(to)..at.max(to));
@@ -626,28 +637,28 @@ impl Editor {
         if other >= self.rope().line_count() {
             return;
         }
-        let ours = self.rope().line_range(lines.start).start..self.rope().line_range(lines.end - 1).end;
-        let their = self.rope().line_range(other);
-        let (our_text, their_text) =
-            (self.rope().text(ours.clone()).into_owned(), self.rope().text(their.clone()).into_owned());
+        let ours = self.start_of(lines.start)..self.end_of(lines.end - 1);
+        let their = self.start_of(other)..self.end_of(other);
+        let (our_text, their_text) = (self.text_of(ours.clone()), self.text_of(their.clone()));
+        // The end of the line between them stays between them.
+        let end = self.text_of(ours.end.min(their.end)..ours.start.max(their.start));
+        let by = their_text.len() + end.len();
         let Selection { anchor, head } = self.selection;
         if down {
-            let by = their_text.len() + 1;
             // A selection of whole lines ends on the next one, and there may be none any more.
             let most = self.rope().len();
             let after = Selection { anchor: (anchor + by).min(most), head: (head + by).min(most) };
-            self.replace(ours.start..their.end, &format!("{their_text}\n{our_text}"), after, Doing::Other, cx);
+            self.replace(ours.start..their.end, &format!("{their_text}{end}{our_text}"), after, Doing::Other, cx);
         } else {
-            let by = their_text.len() + 1;
             let after = Selection { anchor: anchor - by, head: head - by };
-            self.replace(their.start..ours.end, &format!("{our_text}\n{their_text}"), after, Doing::Other, cx);
+            self.replace(their.start..ours.end, &format!("{our_text}{end}{their_text}"), after, Doing::Other, cx);
         }
     }
 
     fn copy_lines(&mut self, down: bool, cx: &mut Context<Self>) {
         let lines = self.lines();
-        let range = self.rope().line_range(lines.start).start..self.rope().line_range(lines.end - 1).end;
-        let text = self.rope().text(range.clone()).into_owned();
+        let range = self.start_of(lines.start)..self.end_of(lines.end - 1);
+        let text = self.text_of(range.clone());
         let by = if down { text.len() + 1 } else { 0 };
         let after = Selection { anchor: self.selection.anchor + by, head: self.selection.head + by };
         self.replace(range.end..range.end, &format!("\n{text}"), after, Doing::Other, cx);
@@ -695,6 +706,7 @@ impl Editor {
         let step = if back { self.buffer.undo() } else { self.buffer.redo() };
         if let Some((selection, changes)) = step {
             self.selection = selection;
+            self.follow_line_ends();
             self.changed(&changes, cx);
         }
     }
@@ -703,8 +715,8 @@ impl Editor {
 
     fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
-            let line = self.rope().line_range(self.caret_line());
-            let text = format!("{}\n", self.rope().text(line));
+            let line = self.caret_line();
+            let text = for_others(format!("{}\n", self.text_of(self.start_of(line)..self.end_of(line))));
             WHOLE_LINE.set(Some(text.clone()));
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             if cut {
@@ -713,7 +725,7 @@ impl Editor {
             return;
         }
         WHOLE_LINE.set(None);
-        cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text()));
+        cx.write_to_clipboard(ClipboardItem::new_string(for_others(self.selected_text())));
         if cut {
             self.delete_to(0, cx);
         }

@@ -24,6 +24,7 @@ use super::{
 use crate::{
     editor::{
         Bring, EditorEvent,
+        clipboard::for_others,
         pictures::{Shown, Source, is_picture},
     },
     i18n::t,
@@ -428,7 +429,7 @@ impl Editor {
             "Right" | "Down" => self.select(Selection::caret(range.end), Bring::Near, cx),
             "Copy" | "Cut" => {
                 let text = self.rope().text(range.clone()).into_owned();
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.write_to_clipboard(ClipboardItem::new_string(for_others(text)));
                 if name == "Cut" {
                     self.replace(range.clone(), "", Selection::caret(range.start), Doing::Other, cx);
                 } else {

@@ -18,6 +18,7 @@ use letterpin_core::{
 
 use super::{
     Editor, Placed,
+    clipboard::for_others,
     drawn::Sketch,
     layout::{Mark, Rect, Thing},
     live::is_picture,
@@ -163,7 +164,7 @@ impl Editor {
             Press::Entry(line) => self.go_to(line, 0, cx),
             Press::Copy(first) => {
                 let Some(code) = self.code_of(first) else { return };
-                cx.write_to_clipboard(ClipboardItem::new_string(code));
+                cx.write_to_clipboard(ClipboardItem::new_string(for_others(code)));
                 self.copied = Some((first, Instant::now()));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SAID).await;

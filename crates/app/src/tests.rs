@@ -838,7 +838,86 @@ async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
         desk.edit(|editor, cx| editor.end_with(rule, cx));
         assert_eq!(desk.text().replace('|', ""), after, "{before:?} {rule:?}");
     }
+    // Line ends of several kinds: the last one is like those that are there, and nothing of it stays behind.
+    for (before, rule, after) in [
+        ("а\nб\r\n\r\n", One, "а\nб\r\n"),
+        ("а\nб\r\nв", One, "а\nб\r\nв\r\n"),
+        ("а\r\nб\nв", One, "а\r\nб\nв\n"),
+        ("а\nб\r\n", None, "а\nб"),
+        ("а\nб\r", None, "а\nб"),
+        ("а\nб\r\n\n", Keep, "а\nб\r\n\n"),
+    ] {
+        desk.new_page(before);
+        desk.edit(|editor, cx| editor.end_with(rule, cx));
+        assert_eq!(desk.text(), format!("{after}|"), "{before:?} {rule:?}");
+    }
 }
+
+/// In a file with line ends of several kinds they stand in the text as they are.
+#[gpui_kit::test]
+async fn the_end_of_a_line_is_never_torn_apart(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for live in [true, false] {
+        for (keys, after) in [
+            ("home left", "раз|\r\nдва"),
+            ("home ctrl-left", "раз|\r\nдва"),
+            ("home ctrl-left ctrl-right", "раз\r\n|два"),
+            ("up end", "раз|\r\nдва"),
+            ("home backspace", "раз|два"),
+            ("home ctrl-backspace", "раз|два"),
+            ("up end delete", "раз|два"),
+            ("up end ctrl-delete", "раз|два"),
+            ("alt-up", "два|\r\nраз"),
+            ("up end alt-down", "два\r\nраз|"),
+            ("up end shift-alt-down", "раз\nраз|\r\nдва"),
+        ] {
+            desk.new_page("раз\r\nдва");
+            desk.edit(|editor, cx| editor.set_live(live, cx));
+            desk.press(keys);
+            assert_eq!(desk.text(), after, "{keys}, live: {live}");
+        }
+        // Wherever the place comes from: a click, a search, another program.
+        desk.new_page("раз\r\nдва");
+        desk.edit(|editor, cx| {
+            editor.set_live(live, cx);
+            editor.choose("раз\r".len(), "раз\r".len(), cx);
+        });
+        desk.write("!");
+        assert_eq!(desk.text(), "раз!|\r\nдва");
+    }
+}
+
+#[gpui_kit::test]
+async fn line_ends_of_several_kinds_become_alike(cx: &mut TestAppContext) {
+    use letterpin_core::encoding::LineEnding::{CrLf, Lf, Mixed};
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let (before, after) = ("а\r\nб\nв\rг|\r\nд", "а\nб\nв\nг|\nд");
+    for ending in [Lf, CrLf] {
+        desk.new_page(&before.replace('|', ""));
+        desk.edit(|editor, cx| {
+            let at = before.find('|').unwrap();
+            editor.file.ending = Mixed;
+            editor.choose(at, at, cx);
+            // Nothing may be written into it: then it stays what it is.
+            editor.file.readonly = true;
+            editor.set_written(None, Some(ending), cx);
+            assert_eq!(editor.file.ending, Mixed);
+            editor.file.readonly = false;
+            let steps = editor.steps();
+            editor.set_written(None, Some(ending), cx);
+            assert_eq!(editor.steps(), steps + 1);
+        });
+        let ending_now = |desk: &mut Desk| desk.edit(|editor, _| editor.file.ending);
+        assert_eq!((desk.text().as_str(), ending_now(&mut desk)), (after, ending));
+        desk.press("ctrl-z");
+        assert_eq!((desk.text().as_str(), ending_now(&mut desk)), (before, Mixed), "it is as it was");
+        desk.press("ctrl-y");
+        assert_eq!((desk.text().as_str(), ending_now(&mut desk)), (after, ending));
+    }
+}
+
 #[gpui_kit::test]
 async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

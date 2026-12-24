@@ -192,6 +192,8 @@ pub struct Editor {
     marked: Option<Range<usize>>,
     /// How many steps could be taken back before the input method began.
     composed: usize,
+    /// What all line ends have become in a file that had several kinds of them.
+    alike: Option<LineEnding>,
     /// The column that moving up and down keeps to.
     goal: Option<f32>,
     /// The caret stands at the end of a row that is broken at this place, not at the beginning of the next row: in the text
@@ -305,6 +307,7 @@ impl Editor {
             selection: Selection::default(),
             marked: None,
             composed: 0,
+            alike: None,
             goal: None,
             behind: None,
             touch: 0..0,
@@ -520,8 +523,73 @@ impl Editor {
 
     // ---- the text ------------------------------------------------------------------------------
 
-    /// Everything that is changed goes through here.
+    /// A file with line ends of several kinds keeps its `\r\n` in the text. That is one end of a line: a place in the middle
+    /// of it is the one before it, or whatever is done there would leave half of it behind.
+    pub(super) fn off_line_end(&self, at: usize) -> usize {
+        let rope = self.rope();
+        let inside = at > 0 && at < rope.len() && rope.byte(at) == b'\n' && rope.byte(at - 1) == b'\r';
+        at - inside as usize
+    }
+
+    fn off_line_ends(&self, selection: Selection) -> Selection {
+        Selection { anchor: self.off_line_end(selection.anchor), head: self.off_line_end(selection.head) }
+    }
+
+    /// Whether an edit would leave half of a line end behind.
+    fn tears(&self, range: &Range<usize>) -> bool {
+        self.off_line_end(range.start) != range.start || self.off_line_end(range.end) != range.end
+    }
+
+    /// The same edits without tearing a line end apart, and the selection that belongs to them. The edits stand in the
+    /// order of the text.
+    fn past_line_ends(
+        &self,
+        edits: &[(Range<usize>, String)],
+        after: Selection,
+    ) -> (Vec<(Range<usize>, String)>, Selection) {
+        let less = |at: usize| (at - self.off_line_end(at)) as isize;
+        let follow = |place: usize| {
+            let place = place as isize;
+            // How much the edits so far move what comes after them, and how much further that is now.
+            let (mut by, mut more) = (0, 0);
+            for (range, text) in edits {
+                let start = range.start as isize + by;
+                if place >= start {
+                    more -= less(range.start);
+                }
+                if place > start + text.len() as isize {
+                    more += less(range.end);
+                }
+                by += text.len() as isize - range.len() as isize;
+            }
+            (place + more) as usize
+        };
+        let after = Selection { anchor: follow(after.anchor), head: follow(after.head) };
+        let whole = |range: &Range<usize>| self.off_line_end(range.start)..self.off_line_end(range.end);
+        (edits.iter().map(|(range, text)| (whole(range), text.clone())).collect(), after)
+    }
+
+    /// Puts text in place of a part. No end of a line is ever torn apart by it.
     fn replace(&mut self, range: Range<usize>, text: &str, after: Selection, doing: Doing, cx: &mut Context<Self>) {
+        if !self.tears(&range) {
+            return self.put(range, text, after, doing, cx);
+        }
+        let (edits, after) = self.past_line_ends(&[(range, text.to_string())], after);
+        for (range, text) in edits {
+            self.put(range, &text, after, doing, cx);
+        }
+    }
+
+    fn replace_many(&mut self, edits: &[(Range<usize>, String)], after: Selection, cx: &mut Context<Self>) {
+        if !edits.iter().any(|(range, _)| self.tears(range)) {
+            return self.put_many(edits, after, cx);
+        }
+        let (edits, after) = self.past_line_ends(edits, after);
+        self.put_many(&edits, after, cx);
+    }
+
+    /// Everything that is changed goes through here and through `put_many`: exactly this part becomes that text.
+    fn put(&mut self, range: Range<usize>, text: &str, after: Selection, doing: Doing, cx: &mut Context<Self>) {
         if !self.may_write(cx) {
             return;
         }
@@ -549,7 +617,7 @@ impl Editor {
         !self.file.readonly
     }
 
-    fn replace_many(&mut self, edits: &[(Range<usize>, String)], after: Selection, cx: &mut Context<Self>) {
+    fn put_many(&mut self, edits: &[(Range<usize>, String)], after: Selection, cx: &mut Context<Self>) {
         if edits.is_empty() || !self.may_write(cx) {
             return;
         }
@@ -708,10 +776,20 @@ impl Editor {
     pub fn end_with(&mut self, rule: LastLine, cx: &mut Context<Self>) {
         let rope = self.rope();
         let len = rope.len();
-        let from = (0..len).rev().take_while(|at| rope.byte(*at) == b'\n').last().unwrap_or(len);
+        let from = (0..len).rev().take_while(|at| matches!(rope.byte(*at), b'\n' | b'\r')).last().unwrap_or(len);
+        // Where there are several kinds of line ends the first one that stands there stays, and a new one is like the one
+        // above it.
+        let first = if from < len { from } else { rope.line_range(rope.line_count() - 1).start.saturating_sub(1) };
+        let first = self.off_line_end(first);
+        let sign = |at: usize| (at < len).then(|| rope.byte(at));
+        let end = match (sign(first), sign(first + 1)) {
+            (Some(b'\r'), Some(b'\n')) => "\r\n",
+            (Some(b'\r'), _) => "\r",
+            _ => "\n",
+        };
         let wanted = match rule {
             LastLine::Keep => return,
-            LastLine::One if from > 0 => "\n",
+            LastLine::One if from > 0 => end,
             _ => "",
         };
         if len - from != wanted.len() {
@@ -732,7 +810,7 @@ impl Editor {
         while !old.is_char_boundary(old.len() - same_end) || !new.is_char_boundary(new.len() - same_end) {
             same_end -= 1;
         }
-        (self.file.charset, self.file.ending) = (opened.charset, opened.ending);
+        (self.file.charset, self.file.ending, self.alike) = (opened.charset, opened.ending, None);
         (self.file.stamp, self.file.damaged) = (Some(opened.stamp), opened.damaged);
         if old != new {
             let range = same_start..old.len() - same_end;
@@ -747,7 +825,8 @@ impl Editor {
             };
             let after =
                 Selection { anchor: change.follow(self.selection.anchor), head: change.follow(self.selection.head) };
-            self.unlocked(|this| this.replace(range, text, after, Doing::Other, cx));
+            // The two texts may begin to differ in the middle of a line end.
+            self.unlocked(|this| this.put(range, text, after, Doing::Other, cx));
             self.bring = None;
         }
         self.file.readonly = opened.readonly;
@@ -758,13 +837,49 @@ impl Editor {
 
     /// The file will be written another way: that is a change too, though the text is the same.
     pub fn set_written(&mut self, charset: Option<Charset>, ending: Option<LineEnding>, cx: &mut Context<Self>) {
+        if ending.is_some_and(|ending| ending != LineEnding::Mixed) && !self.make_line_ends_alike(cx) {
+            return;
+        }
         let old = (self.file.charset, self.file.ending);
         self.file.charset = charset.unwrap_or(old.0);
         self.file.ending = ending.unwrap_or(old.1);
+        self.alike = self.alike.and(Some(self.file.ending));
         if old != (self.file.charset, self.file.ending) {
             self.buffer.mark_unsaved();
             cx.emit(EditorEvent::Moved);
             cx.notify();
+        }
+    }
+
+    /// Line ends of several kinds stand in the text as they are in the file. When all of them are to be of one kind they
+    /// become plain ones, in one step. False: that may not be done here.
+    fn make_line_ends_alike(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut signs = self.rope().chunks().scan(0, |start, chunk| {
+            let here = *start;
+            *start += chunk.len();
+            Some((here, chunk))
+        });
+        let Some(from) = signs.find_map(|(start, chunk)| chunk.find('\r').map(|at| start + at)) else { return true };
+        if !self.may_write(cx) {
+            return false;
+        }
+        let old = self.rope().text(from..self.rope().len()).into_owned();
+        let new = old.replace("\r\n", "\n").replace('\r', "\n");
+        // Everybody stays at the letter where he was.
+        let follow = |at: usize| if at <= from { at } else { at - old[..at - from].matches("\r\n").count() };
+        let after = Selection { anchor: follow(self.selection.anchor), head: follow(self.selection.head) };
+        let whole = from..from + old.len();
+        self.put(whole, &new, after, Doing::Other, cx);
+        self.bring = None;
+        self.alike = Some(LineEnding::Lf);
+        true
+    }
+
+    /// When that step is taken back the text has several kinds again, and it is to be written and shown as such.
+    pub(super) fn follow_line_ends(&mut self) {
+        if let Some(ending) = self.alike {
+            let several = self.rope().chunks().any(|chunk| chunk.contains('\r'));
+            self.file.ending = if several { LineEnding::Mixed } else { ending };
         }
     }
 
@@ -788,6 +903,7 @@ impl Editor {
 
     fn moved(&mut self, bring: Bring, cx: &mut Context<Self>) {
         self.behind = None;
+        self.selection = self.off_line_ends(self.selection);
         self.reveal_caret();
         if self.drag.is_none() {
             self.touch_here();
@@ -847,7 +963,7 @@ impl Editor {
     /// Comes back to where the text was left.
     pub fn restore(&mut self, caret: usize, line: usize, cx: &mut Context<Self>) {
         let caret = self.rope().floor_char_boundary(caret.min(self.rope().len()));
-        self.selection = Selection::caret(caret);
+        self.selection = Selection::caret(self.off_line_end(caret));
         self.touch_here();
         if line > 0 {
             self.scroll = Scroll { line: line.min(self.rope().line_count() - 1), offset: 0.0, x: 0.0 };
@@ -1447,9 +1563,14 @@ impl Editor {
     fn locate(&mut self, line: usize, x: f32, y: f64, window: &mut Window, cx: &mut App) -> usize {
         let layout = self.layout(line, window, cx);
         let start = self.rope().line_range(line).start;
-        let Some(grid) = layout.grid else { return start + layout.locate(x, y as f32) };
-        let row = ((y / grid.row as f64).max(0.0) as usize).min(grid.rows - 1);
-        start + self.grid_row(line, &grid, row, window, cx).locate(x, row as f32 * grid.row).0
+        let src = match layout.grid {
+            None => layout.locate(x, y as f32),
+            Some(grid) => {
+                let row = ((y / grid.row as f64).max(0.0) as usize).min(grid.rows - 1);
+                self.grid_row(line, &grid, row, window, cx).locate(x, row as f32 * grid.row).0
+            }
+        };
+        self.off_line_end(start + src)
     }
 
     /// The byte nearest to a point of the window.
@@ -1752,7 +1873,8 @@ impl Editor {
         };
         let text = self.query.replacements(self.rope(), std::slice::from_ref(&range), with).remove(0);
         let after = Selection::caret(range.start + text.len());
-        self.replace(range, &text, after, Doing::Other, cx);
+        // Whoever looks for `\r` means exactly that sign.
+        self.put(range, &text, after, Doing::Other, cx);
         self.find_next(true, cx);
     }
 
@@ -1780,10 +1902,10 @@ impl Editor {
                 whole.push_str(text);
                 from = place.end;
             }
-            self.replace(first.start..last.end, &whole, after, Doing::Other, cx);
+            self.put(first.start..last.end, &whole, after, Doing::Other, cx);
         } else {
             let edits: Vec<_> = places.iter().cloned().zip(texts).collect();
-            self.replace_many(&edits, after, cx);
+            self.put_many(&edits, after, cx);
         }
         let number = crate::i18n::grouped(places.len());
         let said = match (crate::i18n::is_russian(), places.len()) {
