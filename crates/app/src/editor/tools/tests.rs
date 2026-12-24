@@ -648,7 +648,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
     let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d | e |\n\n## Дальше\n\n- [x] дело\n  - ещё\n\n> цитата\n\n```rust\nfn main() {}\n```\n\n![нет](a.png)\n\n$$\nx\n$$\n";
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
-    for seed in 1..=std::env::var("SEEDS").map_or(4, |s| s.parse::<u64>().expect("a number")) {
+    for seed in crate::tests::seeds(4) {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = |sides: usize| {
             state ^= state << 13;

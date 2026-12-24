@@ -535,6 +535,16 @@ impl Drop for History {
 
 /// Keys pressed at random. Whatever happens to the text, the window must stay on its feet, and taking
 /// everything back must lead to the beginning.
+/// Which rounds of a random test are played: `SEEDS=40` the first forty, `SEEDS=100-200` those.
+pub(crate) fn seeds(usual: u64) -> std::ops::RangeInclusive<u64> {
+    let Ok(wanted) = std::env::var("SEEDS") else { return 1..=usual };
+    let number = |text: &str| text.parse().expect("a number");
+    match wanted.split_once('-') {
+        Some((from, to)) => number(from)..=number(to),
+        None => 1..=number(&wanted),
+    }
+}
+
 #[gpui_kit::test]
 async fn random_keys_break_nothing(cx: &mut TestAppContext) {
     const TEXTS: &[&str] = &[
@@ -656,7 +666,7 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
     let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n\n$$\nx\n$$\n\n<p align=\"center\">\n<b>Ж</b>\n</p>\n\n[TOC]\n\nслово[^1]\n\n[^1]: сноска\n";
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
-    for seed in 1..=std::env::var("SEEDS").map_or(6, |s| s.parse::<u64>().expect("a number")) {
+    for seed in seeds(6) {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = |sides: usize| {
             state ^= state << 13;
