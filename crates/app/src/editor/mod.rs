@@ -3,14 +3,21 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
+mod blocks;
 mod commands;
 mod element;
+pub mod formats;
 mod heights;
 mod input;
 pub mod keys;
 mod layout;
 mod live;
 mod markup;
+mod numbers;
+mod pairs;
+mod pictures;
+mod tags;
+mod tools;
 
 use std::{
     collections::HashMap,
@@ -210,6 +217,8 @@ pub struct Editor {
     counting: Option<Task<()>>,
     /// What one step of indent is in this file.
     indent: String,
+    state: formats::StateCache,
+    tools: tools::Tools,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -271,6 +280,8 @@ impl Editor {
             stats: Stats::default(),
             counting: None,
             indent,
+            state: formats::StateCache::default(),
+            tools: tools::Tools::default(),
         };
         this.parse(cx);
         this.count(cx);
@@ -1309,6 +1320,26 @@ fn percent_decoded(text: &str) -> String {
         at += if code.is_some() { 3 } else { 1 };
     }
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
+/// For tests.
+#[cfg(test)]
+impl Editor {
+    pub fn choose(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        self.select(Selection { anchor: from, head: to }, Bring::Near, cx);
+    }
+
+    pub fn chosen(&self) -> Range<usize> {
+        self.selection.range()
+    }
+
+    pub fn steps(&self) -> usize {
+        self.buffer.steps()
+    }
+
+    pub fn paint_text(&mut self, paint: formats::Paint, value: Option<&str>, cx: &mut Context<Self>) {
+        self.set_colour(paint, value, cx);
+    }
 }
 
 impl Focusable for Editor {

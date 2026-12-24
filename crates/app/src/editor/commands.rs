@@ -5,11 +5,16 @@ use std::cell::RefCell;
 use folio_core::{
     Selection,
     buffer::{Doing, Lines as _},
-    markdown::{LineKind, Row},
+    markdown::{Alert, LineKind, ListKind, Part, Row},
 };
-use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, ImageFormat, InteractiveElement as _, Window};
+use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, InteractiveElement as _, Window};
 
-use super::{Bring, Editor, EditorEvent, keys::*};
+use super::{
+    Bring, Editor, EditorEvent,
+    formats::Format,
+    keys::*,
+    pictures::{Source, is_picture},
+};
 use crate::settings::Settings;
 
 thread_local! {
@@ -56,7 +61,8 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         SelectTextEnd => |e, w, cx| e.go(e.rope().len(), true, true, cx),
         SelectAll => |e, w, cx| {
             // The window stays where it is.
-            e.selection = Selection { anchor: 0, head: e.rope().len() };
+            let range = e.wider();
+            e.selection = Selection { anchor: range.start, head: range.end };
             e.moved(Bring::Near, cx);
             e.bring = None;
         },
@@ -70,13 +76,13 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
     );
     let root = on!(root, cx;
         Backspace => |e, w, cx| e.backspace(cx),
-        Delete => |e, w, cx| e.delete_to(e.rope().after(e.selection.head), cx),
+        Delete => |e, w, cx| e.delete(cx),
         DeleteWordLeft => |e, w, cx| e.delete_to(e.rope().word_before(e.selection.head), cx),
         DeleteWordRight => |e, w, cx| e.delete_to(e.rope().word_after(e.selection.head), cx),
         DeleteLine => |e, w, cx| e.delete_line(cx),
         NewLine => |e, w, cx| e.new_line(cx),
-        PlainNewLine => |e, w, cx| e.write("\n", Doing::Other, cx),
-        LineBelow => |e, w, cx| {
+        PlainNewLine => |e, w, cx| e.soft_line(cx),
+        LineBelow => |e, w, cx| if !e.is_live() || !e.new_row(cx) {
             let end = e.rope().line_range(e.caret_line()).end;
             e.selection = Selection::caret(end);
             e.new_line(cx);
@@ -87,6 +93,8 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         },
         Indent => |e, w, cx| e.indent_or_tab(cx),
         Outdent => |e, w, cx| if !e.next_cell(false, cx) { e.shift_lines(false, cx) },
+        IndentLines => |e, w, cx| e.shift_lines(true, cx),
+        OutdentLines => |e, w, cx| e.shift_lines(false, cx),
         MoveLineUp => |e, w, cx| e.move_lines(false, cx),
         MoveLineDown => |e, w, cx| e.move_lines(true, cx),
         CopyLineUp => |e, w, cx| e.copy_lines(false, cx),
@@ -100,51 +108,57 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         PastePlain => |e, w, cx| e.paste_from_clipboard(true, cx),
     );
     on!(root, cx;
-        Strong => |e, w, cx| e.toggle_mark("**", cx),
-        Emphasis => |e, w, cx| e.toggle_mark("*", cx),
-        Strike => |e, w, cx| e.toggle_mark("~~", cx),
-        InlineCode => |e, w, cx| e.toggle_mark("`", cx),
+        Strong => |e, w, cx| e.toggle_format(Format::Strong, cx),
+        Emphasis => |e, w, cx| e.toggle_format(Format::Emphasis, cx),
+        Strike => |e, w, cx| e.toggle_format(Format::Strike, cx),
+        InlineCode => |e, w, cx| e.toggle_format(Format::Code, cx),
+        InlineMath => |e, w, cx| e.toggle_format(Format::Math, cx),
+        Underline => |e, w, cx| e.toggle_format(Format::Underline, cx),
+        Superscript => |e, w, cx| e.toggle_format(Format::Superscript, cx),
+        Subscript => |e, w, cx| e.toggle_format(Format::Subscript, cx),
+        Highlight => |e, w, cx| e.toggle_format(Format::Highlight, cx),
+        ClearFormat => |e, w, cx| e.clear_format(cx),
         InsertLink => |e, w, cx| e.insert_link(cx),
+        InsertImage => |e, w, cx| e.ask_for_picture(None, w, cx),
         Heading1 => |e, w, cx| e.set_heading(1, cx),
         Heading2 => |e, w, cx| e.set_heading(2, cx),
         Heading3 => |e, w, cx| e.set_heading(3, cx),
         Heading4 => |e, w, cx| e.set_heading(4, cx),
         Heading5 => |e, w, cx| e.set_heading(5, cx),
         Heading6 => |e, w, cx| e.set_heading(6, cx),
-        Paragraph => |e, w, cx| e.set_heading(0, cx),
-        BulletList => |e, w, cx| e.toggle_list("- ", cx),
-        NumberList => |e, w, cx| e.toggle_list("1. ", cx),
-        TaskList => |e, w, cx| e.toggle_list("- [ ] ", cx),
-        Quote => |e, w, cx| e.toggle_quote(cx),
-        CodeBlock => |e, w, cx| e.make_code_block(cx),
-        InsertTable => |e, w, cx| e.insert_table(cx),
-        InsertRule => |e, w, cx| e.insert_block("---\n", 4, cx),
+        Promote => |e, w, cx| e.shift_heading(true, cx),
+        Demote => |e, w, cx| e.shift_heading(false, cx),
+        Paragraph => |e, w, cx| e.make_plain(cx),
+        BulletList => |e, w, cx| e.toggle_list(ListKind::Bullet, cx),
+        NumberList => |e, w, cx| e.toggle_list(ListKind::Number, cx),
+        TaskList => |e, w, cx| e.toggle_list(ListKind::Task, cx),
+        LooseList => |e, w, cx| e.toggle_loose(cx),
         ToggleTask => |e, w, cx| e.toggle_task(e.caret_line(), cx),
-        Underline => |e, w, cx| e.not_yet(cx),
-        Superscript => |e, w, cx| e.not_yet(cx),
-        Subscript => |e, w, cx| e.not_yet(cx),
-        Highlight => |e, w, cx| e.not_yet(cx),
-        InlineMath => |e, w, cx| e.toggle_mark("$", cx),
-        InsertImage => |e, w, cx| e.not_yet(cx),
-        ClearFormat => |e, w, cx| e.not_yet(cx),
-        Promote => |e, w, cx| e.not_yet(cx),
-        Demote => |e, w, cx| e.not_yet(cx),
-        MathBlock => |e, w, cx| e.not_yet(cx),
-        HtmlBlock => |e, w, cx| e.not_yet(cx),
-        FrontMatter => |e, w, cx| e.not_yet(cx),
-        LooseList => |e, w, cx| e.not_yet(cx),
-        AlertNote => |e, w, cx| e.not_yet(cx),
-        AlertTip => |e, w, cx| e.not_yet(cx),
-        AlertImportant => |e, w, cx| e.not_yet(cx),
-        AlertWarning => |e, w, cx| e.not_yet(cx),
-        AlertCaution => |e, w, cx| e.not_yet(cx),
-        DuplicateBlock => |e, w, cx| e.not_yet(cx),
-        CreateParagraph => |e, w, cx| e.not_yet(cx),
-        DeleteBlock => |e, w, cx| e.not_yet(cx),
+        Quote => |e, w, cx| e.toggle_quote(None, cx),
+        AlertNote => |e, w, cx| e.toggle_quote(Some(Alert::Note), cx),
+        AlertTip => |e, w, cx| e.toggle_quote(Some(Alert::Tip), cx),
+        AlertImportant => |e, w, cx| e.toggle_quote(Some(Alert::Important), cx),
+        AlertWarning => |e, w, cx| e.toggle_quote(Some(Alert::Warning), cx),
+        AlertCaution => |e, w, cx| e.toggle_quote(Some(Alert::Caution), cx),
+        CodeBlock => |e, w, cx| e.make_code_block(cx),
+        MathBlock => |e, w, cx| e.toggle_math(cx),
+        HtmlBlock => |e, w, cx| e.toggle_html(cx),
+        FrontMatter => |e, w, cx| e.toggle_front_matter(cx),
+        InsertTable => |e, w, cx| e.ask_for_table(cx),
+        InsertRule => |e, w, cx| e.insert_rule(cx),
+        DuplicateBlock => |e, w, cx| e.duplicate_block(cx),
+        CreateParagraph => |e, w, cx| e.new_paragraph(cx),
+        DeleteBlock => |e, w, cx| e.delete_block(cx),
+        ParagraphBefore => |e, w, cx| e.paragraph_beside(true, cx),
+        ParagraphAfter => |e, w, cx| e.paragraph_beside(false, cx),
+        CopyMarkdown => |e, w, cx| {
+            let text = if e.has_selection() { e.selected_text() } else { e.block_text() };
+            WHOLE_LINE.set(None);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        },
         CopyRich => |e, w, cx| e.not_yet(cx),
         CopyHtml => |e, w, cx| e.not_yet(cx),
-        CopyMarkdown => |e, w, cx| e.not_yet(cx),
-        Cancel => |e, w, cx| cx.propagate(),
+        Cancel => |e, w, cx| if !e.close_tools(cx) { cx.propagate() },
     )
 }
 
@@ -182,10 +196,12 @@ impl Editor {
 
     /// Puts the caret somewhere. Lines that are not shown at all are passed over.
     fn go(&mut self, to: usize, forward: bool, extend: bool, cx: &mut Context<Self>) {
-        let mut to = to;
+        let (mut to, mut forward) = (to, forward);
         while let Some(line) = Some(self.rope().line_of(to)).filter(|line| self.is_hidden(*line)) {
             let range = self.rope().line_range(line);
-            to = if forward { (range.end + 1).min(self.rope().len()) } else { range.start.saturating_sub(1) };
+            // At the end of the text there is nothing behind it.
+            forward &= range.end < self.rope().len();
+            to = if forward { range.end + 1 } else { range.start.saturating_sub(1) };
         }
         let anchor = if extend { self.selection.anchor } else { to };
         self.select(Selection { anchor, head: to }, Bring::Near, cx);
@@ -309,61 +325,25 @@ impl Editor {
         self.replace(range, text, after, doing, cx);
     }
 
-    /// A letter from the keyboard.
-    pub(super) fn typed(&mut self, text: &str, cx: &mut Context<Self>) {
-        let mut letters = text.chars();
-        let (Some(letter), None) = (letters.next(), letters.next()) else { return self.write(text, Doing::Typing, cx) };
-        if !cx.global::<Settings>().pair_brackets {
-            return self.write(text, Doing::Typing, cx);
-        }
-        let prose = self.is_markdown() || self.language.is_plain();
-        let range = self.selection.range();
-        let close = match letter {
-            '(' => Some(')'),
-            '[' => Some(']'),
-            '{' => Some('}'),
-            '"' | '`' => Some(letter),
-            '\'' if !prose => Some('\''),
-            '*' | '_' | '~' if self.is_markdown() && !range.is_empty() => Some(letter),
-            '«' => Some('»'),
-            _ => None,
-        };
-        let next = (range.end < self.rope().len()).then(|| self.rope().char(range.end));
-        let before = (range.start > 0).then(|| self.rope().char(self.rope().before(range.start)));
-        if !range.is_empty() {
-            let Some(close) = close else { return self.write(text, Doing::Typing, cx) };
-            // What is selected goes between the two.
-            let inside = self.selected_text();
-            let start = range.start + letter.len_utf8();
-            let after = Selection { anchor: start, head: start + inside.len() };
-            return self.replace(range, &format!("{letter}{inside}{close}"), after, Doing::Other, cx);
-        }
-        if next == Some(letter) && matches!(letter, ')' | ']' | '}' | '"' | '\'' | '`' | '»') {
-            // It is there already.
-            return self.select(Selection::caret(range.end + letter.len_utf8()), Bring::Near, cx);
-        }
-        let roomy =
-            next.is_none_or(|c| c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';' | '.' | ':' | '>'));
-        let quote = close == Some(letter);
-        let after_word = before.is_some_and(|c| c.is_alphanumeric() || c == letter || c == '\\');
-        match close {
-            Some(close) if roomy && !(quote && after_word) => {
-                let after = Selection::caret(range.start + letter.len_utf8());
-                self.replace(range, &format!("{letter}{close}"), after, Doing::Other, cx);
+    fn delete_to(&mut self, to: usize, cx: &mut Context<Self>) {
+        if self.selection.is_empty() {
+            let range = self.selection.head.min(to)..self.selection.head.max(to);
+            if !range.is_empty() {
+                let after = Selection::caret(range.start);
+                self.replace(range, "", after, Doing::Deleting, cx);
             }
-            _ => self.write(text, Doing::Typing, cx),
+            return;
         }
+        if self.empty_cells(cx) {
+            return;
+        }
+        let range = self.undressed(self.selection.range());
+        self.replace_counting(range.clone(), "", Selection::caret(range.start), cx);
     }
 
-    fn delete_to(&mut self, to: usize, cx: &mut Context<Self>) {
-        let range = if self.selection.is_empty() {
-            self.selection.head.min(to)..self.selection.head.max(to)
-        } else {
-            self.selection.range()
-        };
-        if !range.is_empty() {
-            let after = Selection::caret(range.start);
-            self.replace(range, "", after, Doing::Deleting, cx);
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        if !self.cut_pair(cx) && !self.join_next(cx) {
+            self.delete_to(self.rope().after(self.selection.head), cx);
         }
     }
 
@@ -371,22 +351,13 @@ impl Editor {
         if !self.selection.is_empty() {
             return self.delete_to(0, cx);
         }
+        // An empty pair goes as it came.
+        if self.cut_pair(cx) || self.undress(cx) {
+            return;
+        }
         let at = self.selection.head;
         let line = self.rope().line_range(self.rope().line_of(at));
         let before = self.rope().text(line.start..at).into_owned();
-        // An empty pair goes as it came.
-        if let (Some(open), true) = (before.chars().next_back(), at < line.end) {
-            let close = self.rope().char(at);
-            if matches!((open, close), ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('`', '`') | ('«', '»'))
-                && cx.global::<Settings>().pair_brackets
-            {
-                let start = at - open.len_utf8();
-                return self.replace(start..at + close.len_utf8(), "", Selection::caret(start), Doing::Other, cx);
-            }
-        }
-        if self.unwrap_line(at, cx) {
-            return;
-        }
         if !before.is_empty() && before.bytes().all(|b| b == b' ') && self.indent != "\t" {
             // One step of indent at a time.
             let step = self.indent.len().max(1);
@@ -403,12 +374,29 @@ impl Editor {
         let length = self.rope().len();
         let range = if end < length { start..end + 1 } else { start.saturating_sub(1)..end };
         let caret = if end < length { start } else { self.rope().line_range(lines.start.saturating_sub(1)).start };
-        self.replace(range, "", Selection::caret(caret), Doing::Other, cx);
+        self.replace_counting(range, "", Selection::caret(caret), cx);
+    }
+
+    /// Shift+Enter.
+    fn soft_line(&mut self, cx: &mut Context<Self>) {
+        if self.soft_enter(cx) {
+            return;
+        }
+        if self.is_live() { self.new_line(cx) } else { self.write("\n", Doing::Other, cx) }
     }
 
     fn new_line(&mut self, cx: &mut Context<Self>) {
-        if self.selection.is_empty() && self.continue_block(cx) {
-            return;
+        if self.is_markdown() {
+            if !self.selection.is_empty() {
+                return self.as_one(cx, |this, cx| {
+                    this.delete_to(0, cx);
+                    this.selection = Selection::caret(this.selection.head);
+                    this.new_line(cx);
+                });
+            }
+            if self.enter(cx) {
+                return;
+            }
         }
         let range = self.selection.range();
         let line = self.rope().line_range(self.rope().line_of(range.start));
@@ -428,37 +416,62 @@ impl Editor {
     }
 
     fn indent_or_tab(&mut self, cx: &mut Context<Self>) {
-        if self.next_cell(true, cx) {
+        if self.next_cell(true, cx) || self.jump_out(cx) || self.expand_tag(cx) {
             return;
         }
-        let in_list = self.is_markdown() && self.doc.as_ref().is_some_and(|d| d.line(self.caret_line()).item.is_some());
+        let in_list = self.doc.as_ref().is_some_and(|d| d.line(self.caret_line()).item.is_some());
         if !self.selection.is_empty() || in_list {
             return self.shift_lines(true, cx);
         }
-        if self.indent == "\t" {
+        let step = self.step(cx);
+        if step == "\t" {
             return self.write("\t", Doing::Typing, cx);
         }
         let (_, column) = self.position();
-        let step = self.indent.len().max(1);
-        self.write(&" ".repeat(step - (column - 1) % step), Doing::Typing, cx);
+        self.write(&" ".repeat(step.len() - (column - 1) % step.len()), Doing::Typing, cx);
     }
 
-    /// Moves the selected lines one step to the right or to the left.
+    /// What one step to the right is made of.
+    fn step(&self, cx: &Context<Self>) -> String {
+        if cx.global::<Settings>().real_tabs || self.indent.is_empty() { "\t".into() } else { self.indent.clone() }
+    }
+
+    /// Moves the selected lines one step to the right or to the left; items of a list go with all that is in them.
     pub(super) fn shift_lines(&mut self, right: bool, cx: &mut Context<Self>) {
+        let lines = self.lines();
+        let doc = self.doc.clone();
+        let listed = |n: usize| doc.as_ref().is_some_and(|d| d.list_at(n).is_some());
+        let own_indent = |n: usize| {
+            // Code in a list has an indent of its own.
+            doc.as_ref().is_some_and(|d| matches!(d.line(n).kind, LineKind::Code { part: Part::Body, .. }))
+        };
+        if listed(lines.start) && !own_indent(lines.start) && self.move_items(right, cx) {
+            return;
+        }
+        let step = self.step(cx);
         let mut edits = Vec::new();
-        for line in self.lines() {
-            let start = self.rope().line_range(line).start;
-            let text = self.rope().line_text(line);
-            // An item of a list goes under the text of the one above.
-            let item = self.doc.as_ref().and_then(|d| d.line(line).item);
-            let step = item.map_or(self.indent.clone(), |i| " ".repeat((i.marker.1 - i.marker.0 + 1) as usize));
+        for line in lines {
+            let text = self.text_at(line);
+            // Behind the signs of a quote, and in code behind what the block stands in.
+            let from = match &doc {
+                Some(doc) if own_indent(line) => doc.line(line).prefix as usize,
+                Some(doc) if doc.line(line).quote > 0 => {
+                    let signs =
+                        text.rfind('>').filter(|at| *at < doc.line(line).prefix as usize).map_or(0, |at| at + 1);
+                    signs + text[signs..].starts_with(' ') as usize
+                }
+                _ => 0,
+            };
+            let start = self.start_of(line) + from.min(text.len());
+            let rest = text.get(from..).unwrap_or_default();
             if right {
-                if !text.is_empty() {
-                    edits.push((start..start, step));
+                if !rest.is_empty() {
+                    edits.push((start..start, step.clone()));
                 }
             } else {
-                let spaces = text.bytes().take(step.len().max(1)).take_while(|b| *b == b' ').count();
-                let count = if text.starts_with('\t') { 1 } else { spaces };
+                let most = if step == "\t" { cx.global::<Settings>().tab_size } else { step.len() };
+                let spaces = rest.bytes().take(most.max(1)).take_while(|b| *b == b' ').count();
+                let count = if rest.starts_with('\t') { 1 } else { spaces };
                 if count > 0 {
                     edits.push((start..start + count, String::new()));
                 }
@@ -484,6 +497,10 @@ impl Editor {
     }
 
     fn move_lines(&mut self, down: bool, cx: &mut Context<Self>) {
+        self.counting(cx, |this, cx| this.swap_lines(down, cx));
+    }
+
+    fn swap_lines(&mut self, down: bool, cx: &mut Context<Self>) {
         let lines = self.lines();
         let other = if down { lines.end } else { lines.start.wrapping_sub(1) };
         if other >= self.rope().line_count() {
@@ -584,71 +601,61 @@ impl Editor {
     }
 
     pub(super) fn paste_item(&mut self, item: ClipboardItem, plain: bool, cx: &mut Context<Self>) {
+        let pictures: Vec<Source> = item
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+                _ => None,
+            })
+            .flatten()
+            .filter(|path| is_picture(path))
+            .map(|path| Source::File(path.clone()))
+            .collect();
+        if !pictures.is_empty() && self.is_markdown() && !plain {
+            return self.paste_pictures(pictures, cx);
+        }
         let Some(text) = item.text().filter(|t| !t.is_empty()) else {
             let image = item.entries().iter().find_map(|entry| match entry {
-                ClipboardEntry::Image(image) => Some(image),
+                ClipboardEntry::Image(image) => Some(Source::Data(image.format, image.bytes.clone())),
                 _ => None,
             });
             if let Some(image) = image.filter(|_| self.is_markdown()) {
-                self.paste_image(image.format, image.bytes.clone(), cx);
+                self.paste_pictures(vec![image], cx);
             }
             return;
         };
         let text = text.replace("\r\n", "\n");
         let whole = WHOLE_LINE.with_borrow(|line| line.as_ref() == Some(&text));
         if whole && self.selection.is_empty() && !plain {
-            let start = self.rope().line_range(self.caret_line()).start;
+            let start = self.start_of(self.caret_line());
             let after = Selection::caret(self.selection.head + text.len());
-            return self.replace(start..start, &text, after, Doing::Other, cx);
+            return self.replace_counting(start..start, &text, after, cx);
         }
         let address =
             !text.contains(char::is_whitespace) && (text.starts_with("https://") || text.starts_with("http://"));
-        if address && !plain && self.is_markdown() && !self.selection.is_empty() && !self.selected_text().contains('\n')
-        {
+        if address && !plain && self.can_be_link() {
             let link = format!("[{}]({text})", self.selected_text());
             return self.write(&link, Doing::Other, cx);
+        }
+        if let Some(inside) = self.fitted(&text) {
+            return self.write(&inside, Doing::Other, cx);
         }
         self.write(&text, Doing::Other, cx);
     }
 
-    /// Puts a picture from the clipboard into a file beside the text.
-    fn paste_image(&mut self, format: ImageFormat, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        use crate::i18n::t;
-        let Some(folder) = self.file.path.as_ref().and_then(|p| p.parent()) else {
-            let said = t(
-                "Save the document first: the picture goes into a folder beside it.",
-                "Сначала сохраните документ: картинка ляжет в папку рядом с ним.",
-            );
-            cx.emit(EditorEvent::Say(said.into()));
-            return;
-        };
-        let extension = match format {
-            ImageFormat::Jpeg => "jpg",
-            ImageFormat::Webp => "webp",
-            ImageFormat::Gif => "gif",
-            ImageFormat::Svg => "svg",
-            ImageFormat::Bmp => "bmp",
-            ImageFormat::Tiff => "tiff",
-            _ => "png",
-        };
-        let assets = folder.join("assets");
-        let written = std::fs::create_dir_all(&assets).and_then(|()| {
-            let mut number = 1;
-            let name = loop {
-                let name = format!("image-{number}.{extension}");
-                if !assets.join(&name).exists() {
-                    break name;
-                }
-                number += 1;
-            };
-            std::fs::write(assets.join(&name), bytes).map(|()| name)
-        });
-        match written {
-            Ok(name) => self.write(&format!("![](assets/{name})"), Doing::Other, cx),
-            Err(error) => cx.emit(EditorEvent::Say(format!(
-                "{}: {error}",
-                t("Couldn’t save the picture", "Не удалось сохранить картинку")
-            ))),
+    /// Text for a place that is not free: a cell of a table has no lines, and the lines of a quote or an item begin
+    /// with its marks.
+    fn fitted(&self, text: &str) -> Option<String> {
+        let doc = self.doc.as_ref().filter(|_| self.is_live() && text.contains('\n'))?;
+        let line = self.lines().start;
+        if self.cell_here(doc).is_some() {
+            return Some(text.trim_end().replace('\n', "<br/>").replace('|', "\\|"));
         }
+        let lead = doc.lead(line, &self.text_at(line));
+        let code = matches!(doc.line(line).kind, LineKind::Code { .. } | LineKind::Math(_));
+        let quoted = lead.contains('>') || code && !lead.is_empty();
+        // Items that are pasted into a list bring their own marks.
+        quoted.then(|| text.trim_end_matches('\n').replace('\n', &format!("\n{lead}")))
     }
 }

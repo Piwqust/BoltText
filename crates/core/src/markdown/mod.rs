@@ -3,9 +3,12 @@
 //! The editor shows the source itself, dressed up: it hides the marks, sets headings larger, lays tables
 //! out in columns. For that it asks here about one line at a time.
 
+mod blocks;
 mod parse;
 
 use std::ops::Range;
+
+pub use blocks::{Block, BlockKind, List, ListKind, offset};
 
 pub(crate) use parse::options as parse_options;
 pub use parse::parse;
@@ -183,6 +186,8 @@ pub struct Doc {
     pub headings: Vec<Heading>,
     pub tables: Vec<Table>,
     pub codes: Vec<Code>,
+    /// In the order they begin.
+    pub blocks: Vec<Block>,
 }
 
 impl Doc {
@@ -245,7 +250,8 @@ impl Doc {
             if line > first { (line + change.lines_inserted).saturating_sub(change.lines_removed) } else { line }
         };
         self.headings.iter_mut().for_each(|h| h.line = below(h.line));
-        for lines in self.tables.iter_mut().map(|t| &mut t.lines).chain(self.codes.iter_mut().map(|c| &mut c.lines)) {
+        let codes = self.codes.iter_mut().map(|c| &mut c.lines).chain(self.blocks.iter_mut().map(|b| &mut b.lines));
+        for lines in self.tables.iter_mut().map(|t| &mut t.lines).chain(codes) {
             *lines = below(lines.start)..below(lines.end).max(below(lines.start));
         }
     }

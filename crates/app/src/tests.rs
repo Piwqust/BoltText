@@ -481,3 +481,5 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
     }
     editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
 }
+
+mod markdown;
