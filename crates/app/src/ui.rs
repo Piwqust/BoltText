@@ -1,0 +1,264 @@
+//! Small parts the views share.
+
+use std::borrow::Cow;
+
+use folio_core::kinds::FileKind;
+use gpui_kit::{
+    Action, AssetSource, IntoElement, Result, SharedString, Styled as _,
+    assets::{Assets as Common, IconName, icon_assets},
+    component::{
+        Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
+    svg,
+};
+
+use crate::theme::u;
+
+icon_assets!(
+    Own,
+    [
+        ALargeSmall,
+        AppWindow,
+        ArrowDown,
+        ArrowLeft,
+        ArrowLeftRight,
+        ArrowRight,
+        ArrowUp,
+        Baseline,
+        BetweenHorizontalEnd,
+        BetweenHorizontalStart,
+        BetweenVerticalEnd,
+        BetweenVerticalStart,
+        Binary,
+        Bold,
+        BookMarked,
+        BookOpen,
+        BookOpenText,
+        Braces,
+        CaseSensitive,
+        ChartBar,
+        ChartLine,
+        Check,
+        ChevronsDownUp,
+        ChevronsLeftRight,
+        ChevronsRightLeft,
+        ChevronsUpDown,
+        CircleQuestionMark,
+        Clipboard,
+        ClipboardPaste,
+        Clock,
+        Code,
+        CodeXml,
+        Columns3,
+        Command,
+        Copy,
+        CopyPlus,
+        CornerDownLeft,
+        Download,
+        Ellipsis,
+        EllipsisVertical,
+        Eraser,
+        ExternalLink,
+        File,
+        FileBraces,
+        FileCode,
+        FileCog,
+        FileImage,
+        FileInput,
+        FileOutput,
+        FilePlus,
+        FileSearch,
+        FileSliders,
+        FileText,
+        FileType,
+        Files,
+        Focus,
+        Folder,
+        FolderInput,
+        FolderOpen,
+        FolderPlus,
+        FolderTree,
+        GitGraph,
+        Grid3x3,
+        GripVertical,
+        Hash,
+        Heading,
+        Heading1,
+        Heading2,
+        Heading3,
+        Heading4,
+        Heading5,
+        Heading6,
+        Highlighter,
+        Image,
+        ImageOff,
+        ImagePlus,
+        ImageUp,
+        ImageUpscale,
+        Info,
+        Italic,
+        Keyboard,
+        Languages,
+        Lightbulb,
+        Link,
+        List,
+        ListFilter,
+        ListOrdered,
+        ListTodo,
+        ListTree,
+        LogOut,
+        Maximize,
+        Menu,
+        MessageSquareWarning,
+        Minimize,
+        Minus,
+        Monitor,
+        Moon,
+        OctagonAlert,
+        PaintBucket,
+        Paintbrush,
+        Palette,
+        PanelLeft,
+        PanelRight,
+        PanelRightClose,
+        PanelTop,
+        PenLine,
+        Pencil,
+        PencilLine,
+        Pilcrow,
+        Pin,
+        Printer,
+        Quote,
+        Radical,
+        Redo2,
+        RefreshCw,
+        Regex,
+        RemoveFormatting,
+        Replace,
+        Rocket,
+        RotateCcwClock,
+        Rows3,
+        Save,
+        ScanText,
+        Scissors,
+        Search,
+        Settings,
+        Settings2,
+        Sigma,
+        SlidersHorizontal,
+        Sparkles,
+        SpellCheck,
+        SquareCheckBig,
+        SquareDashed,
+        SquareRadical,
+        Strikethrough,
+        Subscript,
+        Sun,
+        SunMoon,
+        Superscript,
+        Table,
+        TableOfContents,
+        TextAlignCenter,
+        TextAlignEnd,
+        TextAlignStart,
+        TextCursorInput,
+        TextSearch,
+        TextWrap,
+        Trash,
+        TrashOff,
+        TriangleAlert,
+        Type,
+        Underline,
+        Undo,
+        Undo2,
+        Unlink,
+        WholeWord,
+        Workflow,
+        X,
+        ZoomIn,
+        ZoomOut
+    ]
+);
+
+/// The kit's icons and the ones only Folio needs.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match Own.load(path)? {
+            Some(found) => Ok(Some(found)),
+            None => Common.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = Own.list(path)?;
+        all.extend(Common.list(path)?);
+        Ok(all)
+    }
+}
+
+pub fn icon(name: IconName, size: f32) -> gpui_kit::Svg {
+    svg().path(name.path()).size(u(size)).flex_none()
+}
+
+pub fn file_icon(kind: FileKind) -> IconName {
+    match kind {
+        FileKind::Markdown => IconName::FileType,
+        FileKind::Code => IconName::FileCode,
+        FileKind::Data => IconName::FileBraces,
+        FileKind::Text => IconName::FileText,
+        FileKind::Image => IconName::FileImage,
+        FileKind::Other => IconName::Binary,
+    }
+}
+
+/// A quiet button with a picture, its name and its key in the tooltip.
+pub fn tool(id: &'static str, name: IconName, tooltip: &'static str, action: &dyn Action) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(Icon::empty().path(name.path()))
+        .tooltip_with_action(tooltip, action, None)
+        .accessibility_label(tooltip)
+}
+
+/// The name of a language as the person reads it.
+pub fn name_of_language(language: folio_core::syntax::Language) -> &'static str {
+    if language.is_plain() { crate::i18n::t("Plain text", "Обычный текст") } else { language.name() }
+}
+
+/// The last part of a path, as a label.
+pub fn name_of(path: &std::path::Path) -> SharedString {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()).into()
+}
+
+/// The folder of a file, shortened: the home folder is "~".
+pub fn place_of(path: &std::path::Path) -> SharedString {
+    let folder = path.parent().unwrap_or(path);
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
+    match home.as_ref().and_then(|home| folder.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()).into(),
+        None => folder.display().to_string().into(),
+    }
+}
+
+/// Text with some of its letters in another colour.
+pub fn marked(text: SharedString, places: &[usize], colour: gpui_kit::Hsla) -> impl IntoElement + use<> {
+    let style = gpui_kit::HighlightStyle {
+        color: Some(colour),
+        font_weight: Some(gpui_kit::FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for at in places {
+        let end = at + text[*at..].chars().next().map_or(1, char::len_utf8);
+        match ranges.last_mut() {
+            Some(last) if last.end == *at => last.end = end,
+            _ => ranges.push(*at..end),
+        }
+    }
+    gpui_kit::StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style)).collect::<Vec<_>>())
+}

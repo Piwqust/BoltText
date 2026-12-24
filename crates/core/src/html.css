@@ -1,0 +1,20 @@
+:root { color-scheme: light dark; --bg: #fdfcfa; --fg: #2b2a28; --soft: #6f6b65; --line: #e6e2db; --panel: #f4f1ec; --accent: #b4532a; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1a1a1c; --fg: #dcdad6; --soft: #96928b; --line: #333237; --panel: #232327; --accent: #e59866; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.7 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+article { max-width: 46rem; margin: 0 auto; padding: 4rem 1.5rem 6rem; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 2em 0 .6em; letter-spacing: -.012em; }
+h1 { font-size: 2em; margin-top: 0; } h2 { font-size: 1.5em; } h3 { font-size: 1.22em; } h4, h5, h6 { font-size: 1em; }
+p, ul, ol, table, pre, blockquote { margin: 0 0 1.1em; }
+a { color: var(--accent); text-underline-offset: .18em; }
+img { max-width: 100%; border-radius: 8px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+blockquote { margin-left: 0; padding-left: 1.1em; border-left: 3px solid var(--line); color: var(--soft); }
+code, pre { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-size: .88em; }
+:not(pre) > code { background: var(--panel); padding: .15em .38em; border-radius: 5px; }
+pre { background: var(--panel); padding: 1em 1.2em; border-radius: 10px; overflow-x: auto; line-height: 1.6; }
+table { border-collapse: collapse; } th, td { padding: .45em .9em; border-bottom: 1px solid var(--line); text-align: left; }
+li > input { margin-right: .5em; }
+.c { color: var(--soft); font-style: italic; } .k { color: #a83e6c; } .p { color: var(--soft); } .s { color: #4d7a3a; } .e { color: #1f7f8c; }
+.n { color: #9a5a00; } .f { color: #2f62a8; } .t { color: #7b4aa5; } .v { color: inherit; } .b { font-weight: 700; } .i { font-style: italic; } .d { color: #b3382c; }
+@media (prefers-color-scheme: dark) { .k { color: #e58fb0; } .s { color: #a5c98b; } .e { color: #7fc9d1; } .n { color: #e6b673; } .f { color: #8fb8ee; } .t { color: #c3a1e6; } .d { color: #ec8a7c; } }
+@media print { article { padding: 0; max-width: none; } }

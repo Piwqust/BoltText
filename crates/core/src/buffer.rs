@@ -1,0 +1,501 @@
+//! The text being edited, with undo, and the steps of the caret over it.
+//!
+//! Places are counted in bytes and always lie between two letters. Lines end with "\n".
+
+use std::{
+    borrow::Cow,
+    ops::Range,
+    time::{Duration, Instant},
+};
+
+use ropey::{LineType, Rope};
+use unicode_segmentation::UnicodeSegmentation as _;
+
+const LF: LineType = LineType::LF;
+
+/// Typing goes back in pieces: a pause this long begins a new one.
+const PAUSE: Duration = Duration::from_millis(900);
+
+/// How far to look for the letters that make up one sign on the screen (an emoji may take 60 bytes).
+const SIGN: usize = 256;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Selection {
+    pub anchor: usize,
+    /// Where the caret is.
+    pub head: usize,
+}
+
+impl Selection {
+    pub fn caret(at: usize) -> Self {
+        Self { anchor: at, head: at }
+    }
+
+    pub fn range(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+}
+
+/// What one edit did, for those who keep something about every line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Change {
+    pub start: usize,
+    pub removed: usize,
+    pub inserted: usize,
+    /// The line the edit begins on.
+    pub line: usize,
+    pub lines_removed: usize,
+    pub lines_inserted: usize,
+}
+
+impl Change {
+    /// Where a place in the text is after the edit. One inside what was removed goes to its end.
+    pub fn follow(&self, at: usize) -> usize {
+        if at <= self.start {
+            at
+        } else if at >= self.start + self.removed {
+            at - self.removed + self.inserted
+        } else {
+            self.start + self.inserted
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Doing {
+    Typing,
+    Deleting,
+    /// Stands alone in the undo history.
+    Other,
+}
+
+struct Edit {
+    start: usize,
+    old: String,
+    new: String,
+}
+
+struct Step {
+    id: u64,
+    edits: Vec<Edit>,
+    before: Selection,
+    after: Selection,
+    doing: Doing,
+    at: Instant,
+}
+
+#[derive(Default)]
+pub struct Buffer {
+    rope: Rope,
+    version: u64,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    next_id: u64,
+    /// The step the file on the disk stands at.
+    saved: u64,
+    /// The next edit begins a step of its own.
+    sealed: bool,
+}
+
+impl Buffer {
+    pub fn new(rope: Rope) -> Self {
+        Self { rope, next_id: 1, ..Self::default() }
+    }
+
+    pub fn rope(&self) -> &Rope {
+        &self.rope
+    }
+
+    /// Grows with every change.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn step(&self) -> u64 {
+        self.undo.last().map_or(0, |step| step.id)
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.saved != self.step()
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved = self.step();
+        self.sealed = true;
+    }
+
+    /// Nothing on the disk is like this text any more.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = u64::MAX;
+    }
+
+    pub fn seal(&mut self) {
+        self.sealed = true;
+    }
+
+    fn put(&mut self, start: usize, old_len: usize, new: &str) -> Change {
+        let line = self.rope.byte_to_line_idx(start, LF);
+        let lines_removed = if old_len == 0 { 0 } else { self.rope.byte_to_line_idx(start + old_len, LF) - line };
+        if old_len > 0 {
+            self.rope.remove(start..start + old_len);
+        }
+        if !new.is_empty() {
+            self.rope.insert(start, new);
+        }
+        self.version += 1;
+        let lines_inserted = memchr::memchr_iter(b'\n', new.as_bytes()).count();
+        Change { start, removed: old_len, inserted: new.len(), line, lines_removed, lines_inserted }
+    }
+
+    /// Puts `text` in place of `range`. `before` and `after` come back with undo and redo.
+    pub fn edit(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        before: Selection,
+        after: Selection,
+        doing: Doing,
+    ) -> Change {
+        let old = self.rope.slice(range.clone()).to_string();
+        let change = self.put(range.start, old.len(), text);
+        self.redo.clear();
+        let now = Instant::now();
+        let sealed = std::mem::take(&mut self.sealed);
+        if let Some(last) = self.undo.last_mut()
+            && !sealed
+            && last.doing == doing
+            && last.after == before
+            && now.duration_since(last.at) < PAUSE
+            && let Some(edit) = last.edits.last_mut()
+        {
+            let joined = match doing {
+                Doing::Typing => {
+                    // A word is taken back together with the space after it.
+                    let new_word = edit.new.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace);
+                    let follows = old.is_empty() && range.start == edit.start + edit.new.len() && !new_word;
+                    if follows {
+                        edit.new.push_str(text);
+                    }
+                    follows
+                }
+                Doing::Deleting if text.is_empty() && edit.new.is_empty() => {
+                    if range.end == edit.start {
+                        edit.old.insert_str(0, &old);
+                        edit.start = range.start;
+                        true
+                    } else if range.start == edit.start {
+                        edit.old.push_str(&old);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            };
+            if joined {
+                last.after = after;
+                last.at = now;
+                return change;
+            }
+        }
+        self.keep(vec![Edit { start: range.start, old, new: text.into() }], before, after, doing);
+        change
+    }
+
+    /// Several edits as one step. The ranges go up and do not overlap.
+    pub fn edit_many(&mut self, edits: &[(Range<usize>, String)], before: Selection, after: Selection) -> Vec<Change> {
+        let mut done = Vec::with_capacity(edits.len());
+        let mut kept = Vec::with_capacity(edits.len());
+        for (range, text) in edits.iter().rev() {
+            let old = self.rope.slice(range.clone()).to_string();
+            done.push(self.put(range.start, old.len(), text));
+            kept.push(Edit { start: range.start, old, new: text.clone() });
+        }
+        if !kept.is_empty() {
+            self.redo.clear();
+            self.keep(kept, before, after, Doing::Other);
+        }
+        done
+    }
+
+    fn keep(&mut self, edits: Vec<Edit>, before: Selection, after: Selection, doing: Doing) {
+        self.undo.push(Step { id: self.next_id, edits, before, after, doing, at: Instant::now() });
+        self.next_id += 1;
+        self.sealed = false;
+    }
+
+    pub fn undo(&mut self) -> Option<(Selection, Vec<Change>)> {
+        let step = self.undo.pop()?;
+        let changes = step.edits.iter().rev().map(|e| self.put(e.start, e.new.len(), &e.old)).collect();
+        let selection = step.before;
+        self.redo.push(step);
+        self.sealed = true;
+        Some((selection, changes))
+    }
+
+    pub fn redo(&mut self) -> Option<(Selection, Vec<Change>)> {
+        let step = self.redo.pop()?;
+        let changes = step.edits.iter().map(|e| self.put(e.start, e.old.len(), &e.new)).collect();
+        let selection = step.after;
+        self.undo.push(step);
+        self.sealed = true;
+        Some((selection, changes))
+    }
+
+    pub fn has_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn has_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+}
+
+/// Reading a rope by lines and by the signs people see.
+pub trait Lines {
+    fn line_count(&self) -> usize;
+    /// The bytes of a line without the "\n".
+    fn line_range(&self, line: usize) -> Range<usize>;
+    fn line_of(&self, at: usize) -> usize;
+    fn line_text(&self, line: usize) -> Cow<'_, str>;
+    fn text(&self, range: Range<usize>) -> Cow<'_, str>;
+    /// The place one sign to the left or to the right.
+    fn before(&self, at: usize) -> usize;
+    fn after(&self, at: usize) -> usize;
+    /// The beginning of the word to the left, and of the next one to the right.
+    fn word_before(&self, at: usize) -> usize;
+    fn word_after(&self, at: usize) -> usize;
+    /// The word, the spaces or the signs around a place.
+    fn word_at(&self, at: usize) -> Range<usize>;
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Class {
+    Space,
+    Word,
+    Sign,
+    End,
+}
+
+fn class(letter: char) -> Class {
+    if letter == '\n' {
+        Class::End
+    } else if letter.is_whitespace() {
+        Class::Space
+    } else if letter.is_alphanumeric() || letter == '_' || matches!(letter, '\u{300}'..='\u{36F}') {
+        Class::Word
+    } else {
+        Class::Sign
+    }
+}
+
+impl Lines for Rope {
+    fn line_count(&self) -> usize {
+        self.len_lines(LF)
+    }
+
+    fn line_range(&self, line: usize) -> Range<usize> {
+        let start = self.line_to_byte_idx(line, LF);
+        let next =
+            if line + 1 < self.line_count() { self.line_to_byte_idx(line + 1, LF) } else { return start..self.len() };
+        start..next - 1
+    }
+
+    fn line_of(&self, at: usize) -> usize {
+        self.byte_to_line_idx(at.min(self.len()), LF)
+    }
+
+    fn line_text(&self, line: usize) -> Cow<'_, str> {
+        self.text(self.line_range(line))
+    }
+
+    fn text(&self, range: Range<usize>) -> Cow<'_, str> {
+        if !range.is_empty() {
+            let (chunk, start) = self.chunk(range.start);
+            if range.end <= start + chunk.len() {
+                return Cow::Borrowed(&chunk[range.start - start..range.end - start]);
+            }
+        }
+        Cow::Owned(self.slice(range).to_string())
+    }
+
+    fn before(&self, at: usize) -> usize {
+        if at == 0 {
+            return 0;
+        }
+        let from = self.floor_char_boundary(at.saturating_sub(SIGN));
+        let text = self.text(from..at);
+        at - text.graphemes(true).next_back().map_or(1, str::len)
+    }
+
+    fn after(&self, at: usize) -> usize {
+        if at >= self.len() {
+            return self.len();
+        }
+        let to = self.ceil_char_boundary((at + SIGN).min(self.len()));
+        let text = self.text(at..to);
+        at + text.graphemes(true).next().map_or(1, str::len)
+    }
+
+    fn word_before(&self, at: usize) -> usize {
+        let mut letters = self.chars_at(at);
+        let end = at;
+        let mut at = at;
+        let mut inside = None;
+        while let Some(letter) = letters.prev() {
+            let class = class(letter);
+            match inside {
+                None if class == Class::Space => {}
+                // The end of the line above, or the beginning of this one after its spaces.
+                None if class == Class::End => return if at == end { at - 1 } else { at },
+                None => inside = Some(class),
+                Some(word) if word != class => break,
+                Some(_) => {}
+            }
+            at -= letter.len_utf8();
+        }
+        at
+    }
+
+    fn word_after(&self, at: usize) -> usize {
+        let start = at;
+        let mut at = at;
+        let mut inside = None;
+        for letter in self.chars_at(at) {
+            let class = class(letter);
+            match inside {
+                None if class == Class::End => return at + 1,
+                None => inside = Some(class),
+                Some(_) if class == Class::Space => inside = Some(Class::Space),
+                Some(word) if word != class => break,
+                Some(_) => {}
+            }
+            at += letter.len_utf8();
+        }
+        at.max(start)
+    }
+
+    fn word_at(&self, at: usize) -> Range<usize> {
+        let line = self.line_range(self.line_of(at));
+        if line.is_empty() {
+            return line;
+        }
+        let ahead = (at < line.end).then(|| class(self.char(at)));
+        let behind = (at > line.start).then(|| class(self.char(self.floor_char_boundary(at - 1))));
+        // Between a word and something else the word is meant.
+        let wanted = match (ahead, behind) {
+            (Some(Class::Word), _) | (_, Some(Class::Word)) => Class::Word,
+            (Some(class), _) | (None, Some(class)) => class,
+            (None, None) => return at..at,
+        };
+        let (mut start, mut end) = (at, at);
+        let mut letters = self.chars_at(at);
+        while start > line.start
+            && let Some(letter) = letters.prev()
+            && class(letter) == wanted
+        {
+            start -= letter.len_utf8();
+        }
+        for letter in self.chars_at(at) {
+            if end >= line.end || class(letter) != wanted {
+                break;
+            }
+            end += letter.len_utf8();
+        }
+        start..end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(buffer: &mut Buffer, text: &str) {
+        for letter in text.chars() {
+            let at = buffer.undo.last().map_or(0, |s| s.after.head);
+            let after = Selection::caret(at + letter.len_utf8());
+            buffer.edit(at..at, letter.encode_utf8(&mut [0; 4]), Selection::caret(at), after, Doing::Typing);
+        }
+    }
+
+    #[test]
+    fn typing_goes_back_word_by_word() {
+        let mut buffer = Buffer::new(Rope::new());
+        typed(&mut buffer, "один два");
+        assert_eq!(buffer.rope().to_string(), "один два");
+        buffer.undo();
+        assert_eq!(buffer.rope().to_string(), "один ");
+        buffer.undo();
+        assert_eq!(buffer.rope().to_string(), "");
+        assert!(!buffer.is_changed());
+        buffer.redo();
+        buffer.redo();
+        assert_eq!(buffer.rope().to_string(), "один два");
+    }
+
+    #[test]
+    fn the_file_is_unchanged_again_after_going_back_to_what_was_saved() {
+        let mut buffer = Buffer::new(Rope::new());
+        typed(&mut buffer, "ab");
+        buffer.mark_saved();
+        assert!(!buffer.is_changed());
+        typed(&mut buffer, "c");
+        assert!(buffer.is_changed());
+        buffer.undo();
+        assert_eq!(buffer.rope().to_string(), "ab");
+        assert!(!buffer.is_changed());
+    }
+
+    #[test]
+    fn many_edits_are_one_step() {
+        let mut buffer = Buffer::new(Rope::from_str("a-b-c"));
+        let edits = [(1..2, "\n".to_string()), (3..4, "==".to_string())];
+        let changes = buffer.edit_many(&edits, Selection::caret(0), Selection::caret(0));
+        assert_eq!(buffer.rope().to_string(), "a\nb==c");
+        assert_eq!(
+            changes[1],
+            Change { start: 1, removed: 1, inserted: 1, line: 0, lines_removed: 0, lines_inserted: 1 }
+        );
+        buffer.undo();
+        assert_eq!(buffer.rope().to_string(), "a-b-c");
+        buffer.redo();
+        assert_eq!(buffer.rope().to_string(), "a\nb==c");
+    }
+
+    #[test]
+    fn lines_and_signs() {
+        let rope = Rope::from_str("one\n\n👨‍👩‍👧é\n");
+        assert_eq!(rope.line_count(), 4);
+        assert_eq!(rope.line_range(1), 4..4);
+        assert_eq!(rope.line_text(2), "👨‍👩‍👧é");
+        let family = rope.after(5);
+        assert_eq!(family, 5 + "👨‍👩‍👧".len());
+        assert_eq!(rope.before(family), 5);
+        assert_eq!(rope.after(3), 4);
+        assert_eq!(rope.before(4), 3);
+    }
+
+    #[test]
+    fn steps_over_words() {
+        let rope = Rope::from_str("let мир = f(x);\nnext");
+        let mut stops = vec![0];
+        while *stops.last().unwrap() < rope.len() {
+            stops.push(rope.word_after(*stops.last().unwrap()));
+        }
+        let words: Vec<_> = stops.windows(2).map(|w| rope.text(w[0]..w[1]).into_owned()).collect();
+        assert_eq!(words, ["let ", "мир ", "= ", "f", "(", "x", ");", "\n", "next"]);
+        assert_eq!(rope.word_before(rope.len()), rope.len() - 4);
+        assert_eq!(rope.word_before(4), 0);
+        assert_eq!(rope.text(rope.word_at(6)), "мир");
+    }
+
+    #[test]
+    fn a_place_follows_an_edit() {
+        let change = Change { start: 10, removed: 5, inserted: 2, line: 0, lines_removed: 0, lines_inserted: 0 };
+        assert_eq!([5, 10, 12, 15, 20].map(|at| change.follow(at)), [5, 10, 12, 12, 17]);
+    }
+}

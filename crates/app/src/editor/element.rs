@@ -1,0 +1,733 @@
+//! Drawing. Everything is measured before the first thing is painted, so painting asks no questions.
+
+use std::{ops::Range, panic::Location, rc::Rc, time::Instant};
+
+use folio_core::{buffer::Lines as _, markdown::LineKind};
+use gpui_kit::{
+    App, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
+    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollEvent, ShapedLine, Style, TextAlign, Window, fill,
+    point, px, relative, size,
+};
+
+use super::{
+    CaretMove, Editor, Frame, Placed, Setting,
+    layout::{Block, Env, Face, LineLayout, Mark, Rect, Style as TextLook, Type, display_of},
+};
+use crate::{
+    i18n::t,
+    settings::Settings,
+    theme::{Look, look, mix},
+};
+
+pub(super) struct EditorElement {
+    pub editor: Entity<Editor>,
+}
+
+/// A line where it is drawn.
+struct Drawn {
+    y: f32,
+    layout: Rc<LineLayout>,
+}
+
+/// Everything to be painted, in points from the top left corner of the editor.
+#[derive(Default)]
+pub(super) struct Picture {
+    left: f32,
+    /// Text does not go to the left of this.
+    clip: f32,
+    lines: Vec<Drawn>,
+    /// The rows of very long lines that are on the screen.
+    rows: Vec<(f32, Block)>,
+    here: Option<Rect>,
+    numbers: Vec<(f32, f32, ShapedLine)>,
+    guides: Vec<Rect>,
+    found: Vec<(Rect, bool)>,
+    selected: Vec<Rect>,
+    brackets: Vec<Rect>,
+    unfinished: Vec<Rect>,
+    caret: Option<Rect>,
+    hint: Option<(f32, ShapedLine)>,
+    veils: Vec<Rect>,
+    thumb: Option<(f32, f32, bool)>,
+    ticks: Vec<f32>,
+    row_height: f32,
+}
+
+impl Element for EditorElement {
+    type RequestLayoutState = ();
+    type PrepaintState = (Hitbox, Picture);
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style { size: size(relative(1.0).into(), relative(1.0).into()), ..Style::default() };
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let picture = self.editor.update(cx, |editor, cx| {
+            editor.drawing = true;
+            let picture = editor.prepare(bounds, window, cx);
+            editor.drawing = false;
+            picture
+        });
+        (hitbox, picture)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        (hitbox, picture): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.editor.read(cx).focus.clone();
+        window.handle_input(&focus, ElementInputHandler::new(bounds, self.editor.clone()), cx);
+        self.point_at(hitbox, window, cx);
+        self.listen(hitbox, window);
+        let look = look(cx).clone();
+        window.with_content_mask(Some(ContentMask { bounds }), |window| picture.paint(bounds, &look, window, cx));
+    }
+}
+
+impl EditorElement {
+    fn point_at(&self, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
+        let position = window.mouse_position();
+        let modifiers = window.modifiers();
+        let style = self.editor.update(cx, |editor, cx| {
+            if editor.on_scrollbar(position) || editor.tick_at(position).is_some() {
+                CursorStyle::Arrow
+            } else if hitbox.is_hovered(window) && editor.is_link_at(position, modifiers, window, cx) {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            }
+        });
+        window.set_cursor_style(style, hitbox);
+    }
+
+    fn listen(&self, hitbox: &Hitbox, window: &mut Window) {
+        let (editor, over) = (self.editor.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && over.is_hovered(window) {
+                editor.update(cx, |editor, cx| editor.mouse_down(event, window, cx));
+            }
+        });
+        let (editor, over) = (self.editor.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            editor.update(cx, |editor, cx| {
+                if editor.drag.is_some() {
+                    editor.mouse_move(event, window, cx);
+                } else if over.is_hovered(window)
+                    && (editor.on_scrollbar(event.position) || event.modifiers.secondary(cx))
+                {
+                    cx.notify();
+                }
+            });
+        });
+        let editor = self.editor.clone();
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble {
+                editor.update(cx, |editor, cx| editor.mouse_up(cx));
+            }
+        });
+        let (editor, over) = (self.editor.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            // With Ctrl the wheel changes the size of the text: that is the window's business.
+            if phase == DispatchPhase::Bubble && over.should_handle_scroll(window) && !event.modifiers.secondary(cx) {
+                editor.update(cx, |editor, cx| editor.wheel(event, window, cx));
+            }
+        });
+    }
+}
+
+impl Editor {
+    /// Lays out what is on the screen.
+    fn prepare(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Picture {
+        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let settings = cx.global::<Settings>();
+        let ty = Type {
+            text: settings.text_font.clone().into(),
+            display: display_of(&settings.text_font),
+            code: settings.code_font.clone().into(),
+            text_size: settings.text_size * settings.interface_zoom,
+            code_size: settings.code_size * settings.interface_zoom,
+            tab: settings.tab_size,
+            line: settings.line_height,
+        };
+        let (text_width, wrap, line_numbers, focus_mode) =
+            (settings.text_width * settings.interface_zoom, settings.wrap, settings.line_numbers, settings.focus);
+        let looks: Look = look(cx).clone();
+        let live = self.is_live();
+        let system = window.text_system().clone();
+        let count = self.rope().line_count();
+        let (left, room, number_width) = {
+            let env = Env { system: &system, look: &looks, ty: &ty, width: 0.0 };
+            if live {
+                let side = (width * 0.07).clamp(20.0, 72.0);
+                let room = (width - side * 2.0).min(text_width).max(120.0).floor();
+                (((width - room) / 2.0).floor(), room, 0.0)
+            } else {
+                let digits = (count.ilog10() as usize + 1).max(3);
+                let numbers = if line_numbers {
+                    (digits as f32 * env.letter_width(&number_look(&ty, looks.faint))).ceil()
+                } else {
+                    0.0
+                };
+                let left = if line_numbers { numbers + 42.0 } else { 28.0 };
+                (left, (width - left - 28.0).max(80.0), numbers)
+            }
+        };
+        self.frame.bounds = bounds;
+        self.settle(Setting { ty: ty.clone(), room, wrap, live, look: looks.version });
+
+        self.advance(height, window, cx);
+        if let Some(bring) = self.bring.take() {
+            self.show(self.selection.head, bring, window, cx);
+        }
+        self.scroll_by(0.0, window, cx);
+        if self.glide.abs() > 0.4 || self.drag_past != 0.0 {
+            window.request_animation_frame();
+        }
+
+        let row = if live { ty.text_line() } else { ty.code_line() };
+        let most = (height / row).ceil() as usize + 2;
+        self.colour(self.scroll.line..self.scroll.line + most, cx);
+
+        let mut picture = Picture {
+            left: left - self.scroll.x,
+            clip: if live { 0.0 } else { left - 6.0 },
+            row_height: row,
+            ..Picture::default()
+        };
+        let mut lines = Vec::new();
+        let mut number = self.scroll.line;
+        let mut y = -self.scroll.offset;
+        while number < count && y < height as f64 {
+            let layout = self.layout(number, window, cx);
+            lines.push(Placed { number, y, layout: layout.clone() });
+            y += layout.height as f64;
+            number += 1;
+        }
+        self.frame = Frame { bounds, left, lines };
+
+        self.place_text(&mut picture, height, window, cx);
+        if !live {
+            self.place_code_help(&mut picture, &ty, &looks, number_width, width, line_numbers, window);
+        }
+        self.place_caret(&mut picture, window, cx);
+        if self.is_blank() {
+            let env = Env { system: &system, look: &looks, ty: &ty, width: room };
+            let style = TextLook::new(
+                if live { Face::Text } else { Face::Code },
+                if live { ty.text_size } else { ty.code_size },
+                looks.faint,
+            );
+            let word =
+                env.word(t("Start writing, or drop a file here", "Начните писать или перетащите сюда файл"), &style);
+            picture.hint =
+                self.frame.lines.first().map(|p| (p.y as f32 + p.layout.blocks.first().map_or(0.0, |b| b.y), word));
+        }
+        if focus_mode {
+            self.place_veils(&mut picture, width, height);
+        }
+        let mouse = window.mouse_position();
+        let hot = self.on_scrollbar(mouse) || self.drag == Some(super::Drag::Scrollbar);
+        picture.thumb = self.thumb().map(|(top, length)| (top, length, hot));
+        if picture.thumb.is_some() && self.found.len() <= 2000 {
+            let (total, _) = self.extent();
+            let above = self.margins().0;
+            let lines = self.found.iter().map(|r| self.rope().line_of(r.start));
+            let mut seen = usize::MAX;
+            for line in lines {
+                if line != seen {
+                    picture.ticks.push(((self.heights.above(line) + above) / total) as f32 * height);
+                    seen = line;
+                }
+            }
+        }
+        picture
+    }
+
+    /// Goes on with scrolling that has been begun.
+    fn advance(&mut self, height: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let passed =
+            self.last_frame.replace(now).map_or(0.016, |before| now.duration_since(before).as_secs_f64()).min(0.05);
+        if self.glide.abs() > 0.4 {
+            let step = self.glide * (1.0 - (-passed * 17.0).exp());
+            let before = self.scroll;
+            self.scroll_by(step, window, cx);
+            self.glide -= step;
+            if before == self.scroll && step.abs() > 0.01 {
+                self.glide = 0.0;
+            }
+        } else if self.glide != 0.0 {
+            self.scroll_by(self.glide, window, cx);
+            self.glide = 0.0;
+        }
+        if self.drag_past != 0.0 && self.drag.is_some() {
+            let speed = (self.drag_past.abs() * 14.0).min(height * 5.0) * self.drag_past.signum();
+            self.scroll_by(speed as f64 * passed, window, cx);
+            self.drag_to(window.mouse_position(), window, cx);
+        }
+    }
+
+    /// The strips of a range of the text on the screen.
+    fn strips(
+        &mut self,
+        range: &Range<usize>,
+        with_ends: bool,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Rect> {
+        let mut out = Vec::new();
+        for at in 0..self.frame.lines.len() {
+            let Placed { number, y, layout } = &self.frame.lines[at];
+            let (number, y, layout) = (*number, *y, layout.clone());
+            let line = self.rope().line_range(number);
+            if range.start > line.end || range.end < line.start {
+                continue;
+            }
+            let src = range.start.max(line.start) - line.start..range.end.min(line.end) - line.start;
+            let mut strips = Vec::new();
+            if let Some(grid) = layout.grid {
+                for row in visible_rows(&grid, y, height) {
+                    let block = self.grid_row(number, &grid, row, window, cx);
+                    let part = LineLayout { blocks: vec![block], ..Default::default() };
+                    let base = row as f64 * grid.row as f64;
+                    strips.extend(
+                        part.strips(src.clone())
+                            .into_iter()
+                            .map(|r| Rect { y: (y + base + (r.y as f64 - base)) as f32, ..r }),
+                    );
+                }
+            } else {
+                strips.extend(layout.strips(src).into_iter().map(|r| Rect { y: r.y + y as f32, ..r }));
+            }
+            if with_ends && range.end > line.end && layout.height > 0.0 {
+                // The end of the line is selected too: a little more than its letters.
+                let spot = layout.grid.is_none().then(|| layout.spot(line.len()));
+                if let Some(spot) = spot {
+                    strips.push(Rect { x: spot.x, y: spot.y + y as f32, w: 7.0, h: spot.height });
+                }
+            }
+            out.extend(strips);
+        }
+        out
+    }
+
+    fn place_text(&mut self, picture: &mut Picture, height: f32, window: &mut Window, cx: &mut Context<Self>) {
+        for at in 0..self.frame.lines.len() {
+            let Placed { number, y, layout } = &self.frame.lines[at];
+            let (number, y, layout) = (*number, *y, layout.clone());
+            if let Some(grid) = layout.grid {
+                for row in visible_rows(&grid, y, height) {
+                    let mut block = self.grid_row(number, &grid, row, window, cx);
+                    block.y = 0.0;
+                    picture.rows.push(((y + row as f64 * grid.row as f64) as f32, block));
+                }
+            }
+            picture.lines.push(Drawn { y: y as f32, layout });
+        }
+        let selection = self.selection.range();
+        // The place that was just found is selected too: its own colour says enough.
+        let found_here = self.found_now.and_then(|n| self.found.get(n)) == Some(&selection);
+        if !selection.is_empty() && !found_here {
+            picture.selected = self.strips(&selection, true, height, window, cx);
+        }
+        if let Some(marked) = self.marked.clone() {
+            let strips = self.strips(&marked, false, height, window, cx);
+            picture.unfinished = strips.into_iter().map(|r| Rect { y: r.y + r.h - 4.0, h: 1.5, ..r }).collect();
+        }
+        if !self.found.is_empty()
+            && let (Some(first), Some(last)) = (self.frame.lines.first(), self.frame.lines.last())
+        {
+            let shown = self.rope().line_range(first.number).start..self.rope().line_range(last.number).end;
+            let found = self.found.clone();
+            let from = found.partition_point(|r| r.end < shown.start);
+            for (at, range) in found[from..].iter().enumerate().take_while(|(_, r)| r.start <= shown.end).take(2000) {
+                let now = self.found_now == Some(from + at);
+                picture.found.extend(self.strips(range, false, height, window, cx).into_iter().map(|r| (r, now)));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_code_help(
+        &mut self,
+        picture: &mut Picture,
+        ty: &Type,
+        looks: &Look,
+        number_width: f32,
+        width: f32,
+        line_numbers: bool,
+        window: &mut Window,
+    ) {
+        let system = window.text_system().clone();
+        let env = Env { system: &system, look: looks, ty, width: 0.0 };
+        let here = self.caret_line();
+        if let Some(placed) = self
+            .frame
+            .lines
+            .iter()
+            .find(|p| p.number == here)
+            .filter(|p| self.selection.is_empty() && p.layout.grid.is_none())
+        {
+            picture.here = Some(Rect { x: 0.0, y: placed.y as f32, w: width, h: placed.layout.height });
+        }
+        if line_numbers {
+            for placed in &self.frame.lines {
+                let colour = if placed.number == here { looks.soft } else { looks.faint };
+                let word = env.word(&(placed.number + 1).to_string(), &number_look(ty, colour));
+                let x = 18.0 + number_width - f32::from(word.width());
+                picture.numbers.push((x, placed.y as f32, word));
+            }
+        }
+        // Thin lines show which code belongs together. An empty line goes on with the ones around it.
+        let letter = env.letter_width(&TextLook::new(Face::Code, ty.code_size, looks.ink));
+        let step = if self.indent == "\t" { ty.tab } else { self.indent.len().max(2) };
+        let indents: Vec<usize> = self.frame.lines.iter().map(|p| p.layout.indent).collect();
+        for (at, placed) in self.frame.lines.iter().enumerate() {
+            let indent = if indents[at] == usize::MAX {
+                let near =
+                    |mut list: Box<dyn Iterator<Item = &usize>>| list.find(|i| **i != usize::MAX).copied().unwrap_or(0);
+                near(Box::new(indents[..at].iter().rev())).min(near(Box::new(indents[at..].iter())))
+            } else {
+                indents[at]
+            };
+            for column in (step..indent).step_by(step).take(24) {
+                picture.guides.push(Rect {
+                    x: (column as f32 * letter).round(),
+                    y: placed.y as f32,
+                    w: 1.0,
+                    h: placed.layout.height,
+                });
+            }
+        }
+        if let Some((open, close)) = self.bracket_pair() {
+            for at in [open, close] {
+                let line = self.rope().line_of(at);
+                if let Some(placed) = self.frame.lines.iter().find(|p| p.number == line && p.layout.grid.is_none()) {
+                    let src = at - self.rope().line_range(line).start;
+                    picture.brackets.extend(
+                        placed.layout.strips(src..src + 1).into_iter().map(|r| Rect { y: r.y + placed.y as f32, ..r }),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The bracket at the caret and the one that goes with it.
+    fn bracket_pair(&self) -> Option<(usize, usize)> {
+        const FAR: usize = 20_000;
+        let rope = self.rope();
+        let at = self.selection.head;
+        let is_bracket = |c: char| "()[]{}".contains(c);
+        let before = (at > 0).then(|| rope.floor_char_boundary(at - 1));
+        let here =
+            [Some(at).filter(|a| *a < rope.len()), before].into_iter().flatten().find(|a| is_bracket(rope.char(*a)))?;
+        let letter = rope.char(here);
+        let (other, forward) = match letter {
+            '(' => (')', true),
+            '[' => (']', true),
+            '{' => ('}', true),
+            ')' => ('(', false),
+            ']' => ('[', false),
+            _ => ('{', false),
+        };
+        let mut depth = 0;
+        let mut step = |place: usize, c: char| {
+            if c == letter {
+                depth += 1;
+            } else if c == other {
+                depth -= 1;
+            }
+            (depth == 0).then_some(place)
+        };
+        if forward {
+            let found = rope.char_indices_at(here).take(FAR).find_map(|(place, c)| step(place, c))?;
+            Some((here, found))
+        } else {
+            let mut letters = rope.char_indices_at(here + 1);
+            for _ in 0..FAR {
+                let (place, c) = letters.prev()?;
+                if let Some(found) = step(place, c) {
+                    return Some((found, here));
+                }
+            }
+            None
+        }
+    }
+
+    fn place_caret(&mut self, picture: &mut Picture, window: &mut Window, cx: &mut Context<Self>) {
+        const GLIDE: f32 = 0.085;
+        let head = self.selection.head;
+        let line = self.rope().line_of(head);
+        let Some(y) = self.frame.lines.iter().find(|p| p.number == line).map(|p| p.y) else {
+            self.caret_seen = None;
+            return;
+        };
+        let spot = self.spot(line, head - self.rope().line_range(line).start, window, cx);
+        // As tall as the letters rather than the row.
+        let tall = (spot.height * 0.82).round().min(spot.height);
+        let to = point(picture.left + spot.x - 1.0, (y + spot.y as f64) as f32 + ((spot.height - tall) / 2.0).round());
+        match self.caret_seen {
+            Some((at, from, was)) if at != head => {
+                let near = (from.x - to.x).abs() < 500.0 && (from.y - to.y).abs() < 240.0;
+                self.caret_move = near.then(|| CaretMove { from, to, height: (was, tall), since: Instant::now() });
+            }
+            Some((_, from, _)) if from != to && self.caret_move.as_ref().is_none_or(|m| m.to != to) => {
+                self.caret_move = None
+            }
+            _ => {}
+        }
+        let mut now = (to, tall);
+        if let Some(moving) = &self.caret_move {
+            let share = (moving.since.elapsed().as_secs_f32() / GLIDE).min(1.0);
+            let eased = 1.0 - (1.0 - share).powi(3);
+            let part = |a: f32, b: f32| a + (b - a) * eased;
+            now = (point(part(moving.from.x, to.x), part(moving.from.y, to.y)), part(moving.height.0, tall));
+            if share < 1.0 {
+                window.request_animation_frame();
+            } else {
+                self.caret_move = None;
+            }
+        }
+        self.caret_seen = Some((head, now.0, now.1));
+        if self.caret_move.is_none() {
+            self.caret_seen = Some((head, to, tall));
+        }
+        let shown = self.caret_on || self.drag.is_some();
+        if shown && self.focus.is_focused(window) {
+            picture.caret = Some(Rect { x: now.0.x, y: now.0.y, w: 2.0, h: now.1 });
+        }
+    }
+
+    /// Dims all but the paragraph that is being written.
+    fn place_veils(&self, picture: &mut Picture, width: f32, height: f32) {
+        let here = self.caret_line();
+        let is_blank = |line: usize| match self.doc.as_ref().filter(|_| self.is_live()) {
+            Some(doc) => doc.line(line).kind == LineKind::Blank,
+            None => self.rope().line_text(line).trim().is_empty(),
+        };
+        let mut first = here;
+        while first > 0 && here - first < 400 && !is_blank(first - 1) && !is_blank(here) {
+            first -= 1;
+        }
+        let mut last = here;
+        while last + 1 < self.rope().line_count() && last - here < 400 && !is_blank(last + 1) && !is_blank(here) {
+            last += 1;
+        }
+        let lit = self.frame.lines.iter().filter(|p| (first..=last).contains(&p.number));
+        let (top, bottom) = lit.fold((f32::MAX, f32::MIN), |(top, bottom), p| {
+            (top.min(p.y as f32), bottom.max(p.y as f32 + p.layout.height))
+        });
+        if top > bottom {
+            return picture.veils.push(Rect { x: 0.0, y: 0.0, w: width, h: height });
+        }
+        if top > 0.0 {
+            picture.veils.push(Rect { x: 0.0, y: 0.0, w: width, h: top });
+        }
+        if bottom < height {
+            picture.veils.push(Rect { x: 0.0, y: bottom, w: width, h: height - bottom });
+        }
+    }
+}
+
+fn number_look(ty: &Type, colour: Hsla) -> TextLook {
+    TextLook::new(Face::Code, (ty.code_size * 0.88 * 2.0).round() / 2.0, colour)
+}
+
+fn visible_rows(grid: &super::Grid, y: f64, height: f32) -> Range<usize> {
+    let row = grid.row as f64;
+    let first = ((-y / row).floor().max(0.0) as usize).min(grid.rows);
+    let last = (((height as f64 - y) / row).ceil().max(0.0) as usize).min(grid.rows);
+    first..last
+}
+
+impl Picture {
+    fn paint(&self, bounds: Bounds<Pixels>, look: &Look, window: &mut Window, cx: &mut App) {
+        let origin = bounds.origin;
+        let at = |r: &Rect| Bounds::new(point(origin.x + px(r.x), origin.y + px(r.y)), size(px(r.w), px(r.h)));
+        // In the column of text.
+        let within = |r: &Rect| at(&Rect { x: r.x + self.left, ..*r });
+        if let Some(here) = &self.here {
+            window.paint_quad(fill(at(here), look.here));
+        }
+        for (x, y, number) in &self.numbers {
+            let place = point(origin.x + px(*x), origin.y + px(*y));
+            let _ = number.paint(place, px(self.row_height), TextAlign::Left, None, window, cx);
+        }
+        let clip = Bounds::from_corners(point(origin.x + px(self.clip), origin.y), bounds.bottom_right());
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            for line in &self.lines {
+                for mark in &line.layout.marks {
+                    self.paint_mark(mark, line.y, origin, look, window, cx);
+                }
+            }
+            for guide in &self.guides {
+                window.paint_quad(fill(within(guide), look.ink.opacity(0.09)));
+            }
+            for bracket in &self.brackets {
+                window.paint_quad(fill(within(bracket), look.accent.opacity(0.22)).corner_radii(Corners::all(px(3.0))));
+            }
+            for line in &self.lines {
+                for block in &line.layout.blocks {
+                    self.paint_plates(block, line.y, origin, look, window);
+                }
+            }
+            for (rect, now) in &self.found {
+                let colour = if *now { look.found_now } else { look.found };
+                // No taller than the letters need, so that rows do not run into each other.
+                let less = (rect.h * 0.09).round();
+                let place = Rect { x: rect.x - 1.0, y: rect.y + less, w: rect.w + 2.0, h: rect.h - less * 2.0 };
+                window.paint_quad(fill(within(&place), colour).corner_radii(Corners::all(px(3.0))));
+            }
+            for strip in &self.selected {
+                window.paint_quad(fill(within(strip), look.selection));
+            }
+            for line in &self.lines {
+                for block in &line.layout.blocks {
+                    self.paint_block(block, line.y, origin, window, cx);
+                }
+            }
+            for (y, block) in &self.rows {
+                self.paint_block(block, *y, origin, window, cx);
+            }
+            for strip in &self.unfinished {
+                window.paint_quad(fill(within(strip), look.ink.opacity(0.6)));
+            }
+            if let Some((y, hint)) = &self.hint {
+                let place = point(origin.x + px(self.left), origin.y + px(*y));
+                let _ = hint.paint(place, px(self.row_height), TextAlign::Left, None, window, cx);
+            }
+            for veil in &self.veils {
+                window.paint_quad(fill(at(veil), look.paper.opacity(0.66)));
+            }
+            if let Some(caret) = &self.caret {
+                window.paint_quad(fill(at(caret), look.accent).corner_radii(Corners::all(px(1.0))));
+            }
+        });
+        if let Some((top, length, hot)) = self.thumb {
+            let wide = if hot { 8.0 } else { 6.0 };
+            let place = Rect { x: f32::from(bounds.size.width) - wide - 3.0, y: top + 3.0, w: wide, h: length - 6.0 };
+            for tick in &self.ticks {
+                let place = Rect { x: f32::from(bounds.size.width) - 12.0, y: *tick, w: 9.0, h: 2.0 };
+                window.paint_quad(fill(at(&place), look.yellow.opacity(0.8)));
+            }
+            let colour = look.ink.opacity(if hot { 0.34 } else { 0.16 });
+            window.paint_quad(fill(at(&place), colour).corner_radii(Corners::all(px(wide / 2.0))));
+        }
+    }
+
+    fn paint_block(&self, block: &Block, y: f32, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        for row in &block.rows {
+            for (x, down, line) in row.pieces() {
+                let place = point(origin.x + px(self.left + block.x + x), origin.y + px(y + block.y + down));
+                let _ = line.paint(place, px(row.height), TextAlign::Left, None, window, cx);
+            }
+        }
+    }
+
+    fn paint_plates(&self, block: &Block, y: f32, origin: Point<Pixels>, look: &Look, window: &mut Window) {
+        for row in &block.rows {
+            for (from, to) in &row.plates {
+                let high = (row.height * 0.76).round();
+                let place = point(
+                    origin.x + px(self.left + block.x + row.x + from),
+                    origin.y + px(y + block.y + row.y + ((row.height - high) / 2.0).round()),
+                );
+                let plate = Bounds::new(place, size(px(to - from), px(high)));
+                window.paint_quad(fill(plate, mix(look.ink, look.paper, 0.075)).corner_radii(Corners::all(px(4.5))));
+            }
+        }
+    }
+
+    fn paint_mark(&self, mark: &Mark, y: f32, origin: Point<Pixels>, look: &Look, window: &mut Window, cx: &mut App) {
+        let place = |r: &Rect| {
+            Bounds::new(point(origin.x + px(self.left + r.x), origin.y + px(y + r.y)), size(px(r.w), px(r.h)))
+        };
+        match mark {
+            Mark::Plate { rect, colour, radii: [a, b, c, d] } => {
+                let corners =
+                    Corners { top_left: px(*a), top_right: px(*b), bottom_right: px(*c), bottom_left: px(*d) };
+                window.paint_quad(fill(place(rect), *colour).corner_radii(corners));
+            }
+            Mark::Ring { rect, colour, radius } => {
+                let ring = gpui_kit::quad(
+                    place(rect),
+                    Corners::all(px(*radius)),
+                    gpui_kit::transparent_black(),
+                    gpui_kit::Edges::all(px(1.2)),
+                    *colour,
+                    gpui_kit::BorderStyle::Solid,
+                );
+                window.paint_quad(ring);
+            }
+            Mark::Tick { rect, done } => {
+                let bounds = place(rect);
+                let radius = Corners::all(px(rect.w * 0.27));
+                if !done {
+                    let edge = mix(look.soft, look.paper, 0.6);
+                    let ground = gpui_kit::transparent_black();
+                    let edges = gpui_kit::Edges::all(px(1.5));
+                    return window.paint_quad(gpui_kit::quad(
+                        bounds,
+                        radius,
+                        ground,
+                        edges,
+                        edge,
+                        gpui_kit::BorderStyle::Solid,
+                    ));
+                }
+                window.paint_quad(fill(bounds, look.accent).corner_radii(radius));
+                let spot = |x: f32, y: f32| point(bounds.left() + px(rect.w * x), bounds.top() + px(rect.h * y));
+                let mut path = PathBuilder::stroke(px((rect.w * 0.12).max(1.5)));
+                path.move_to(spot(0.27, 0.52));
+                path.line_to(spot(0.43, 0.68));
+                path.line_to(spot(0.74, 0.33));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, look.on_accent);
+                }
+            }
+            Mark::Label { x, y: down, height, line } => {
+                let place = point(origin.x + px(self.left + x), origin.y + px(y + down));
+                let _ = line.paint(place, px(*height), TextAlign::Left, None, window, cx);
+            }
+            Mark::Picture { rect, image } => {
+                let bounds = place(rect);
+                let _ = window.paint_image(bounds, bounds, Corners::all(px(8.0)), image.clone(), 0, false);
+            }
+        }
+    }
+}

@@ -1,0 +1,469 @@
+//! The whole window as a person uses it: real keys go into a window that is drawn nowhere.
+
+use std::path::Path;
+
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size,
+    test::TestWindowExt as _,
+};
+
+use crate::{
+    editor::{self, Editor},
+    settings::{Session, Settings},
+    theme,
+    workspace::{self, Request, Workspace},
+};
+
+struct Desk<'a> {
+    window: AnyWindowHandle,
+    workspace: Entity<Workspace>,
+    cx: &'a mut TestAppContext,
+}
+
+/// A window with its settings and drafts in `data`, as it opens after the last time.
+async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
+    // Files are read and written on other threads.
+    cx.executor().allow_parking();
+    let folder = data.to_path_buf();
+    let opening = cx.update(|cx| {
+        cx.set_global(Settings::load(&folder));
+        theme::init(cx);
+        theme::apply(cx);
+        editor::keys::bind(cx);
+        workspace::bind(cx);
+        crate::commands::bind(crate::commands::Keys::default(), cx);
+        let bounds = Bounds::new(Default::default(), size(px(1000.0), px(700.0)));
+        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            let session = Session::load(&folder);
+            cx.new(|cx| Workspace::new(folder.clone(), session, window, cx))
+        })
+    });
+    let (window, workspace) = opening.await.expect("a window");
+    let mut desk = Desk { window, workspace, cx };
+    let requests = files.iter().map(|f| Request::new(f.to_path_buf())).collect();
+    desk.with(|workspace, window, cx| workspace.restore(requests, window, cx));
+    desk.settle();
+    desk
+}
+
+impl Desk<'_> {
+    fn with<R>(
+        &mut self,
+        act: impl FnOnce(&mut Workspace, &mut gpui_kit::Window, &mut gpui_kit::Context<Workspace>) -> R,
+    ) -> R {
+        let workspace = self.workspace.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| workspace.update(cx, |this, cx| act(this, window, cx)))
+            .expect("the window")
+    }
+
+    fn settle(&mut self) {
+        self.cx.run_until_parked();
+        self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).expect("the window");
+        self.cx.run_until_parked();
+    }
+
+    fn new_page(&mut self, text: &str) -> &mut Self {
+        self.with(|workspace, window, cx| workspace.new_page(window, cx));
+        self.settle();
+        self.edit(|editor, cx| editor.take_draft(text, cx));
+        self.press("ctrl-end")
+    }
+
+    /// Keys one after another.
+    fn press(&mut self, keys: &str) -> &mut Self {
+        for key in keys.split(' ') {
+            self.cx.update_window(self.window, |_, window, cx| window.press(key, cx)).expect("the window");
+            self.cx.run_until_parked();
+        }
+        self
+    }
+
+    fn write(&mut self, text: &str) -> &mut Self {
+        self.cx.update_window(self.window, |_, window, cx| window.input(text, cx)).expect("the window");
+        self.cx.run_until_parked();
+        self
+    }
+
+    fn editor(&mut self) -> Entity<Editor> {
+        self.with(|workspace, _, _| workspace.editor().cloned()).expect("a text")
+    }
+
+    fn edit<R>(&mut self, act: impl FnOnce(&mut Editor, &mut gpui_kit::Context<Editor>) -> R) -> R {
+        let editor = self.editor();
+        let done = self.cx.update(|cx| editor.update(cx, act));
+        self.settle();
+        done
+    }
+
+    /// The text with "|" where the caret is.
+    fn text(&mut self) -> String {
+        self.edit(|editor, _| {
+            let mut text = editor.rope().to_string();
+            text.insert(editor.caret(), '|');
+            text
+        })
+    }
+
+    fn close(&mut self) {
+        self.with(|workspace, _, cx| workspace.finish(cx));
+    }
+}
+
+macro_rules! check {
+    ($desk:expr, $before:expr, $keys:expr, $after:expr) => {{
+        $desk.new_page($before).press($keys);
+        assert_eq!($desk.text(), $after, "{:?} and then {}", $before, $keys);
+    }};
+}
+
+#[gpui_kit::test]
+async fn lists_go_on_by_themselves(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("- раз").press("enter").write("два");
+    assert_eq!(desk.text(), "- раз\n- два|");
+    // Enter on an empty item ends the list.
+    desk.press("enter enter").write("дальше");
+    assert_eq!(desk.text(), "- раз\n- два\nдальше|");
+    check!(desk, "9. a", "enter", "9. a\n10. |");
+    check!(desk, "- [x] a", "enter", "- [x] a\n- [ ] |");
+    check!(desk, "> a", "enter", "> a\n> |");
+    check!(desk, "- a\n- b", "tab", "- a\n  - b|");
+    check!(desk, "- a\n  - b", "shift-tab", "- a\n- b|");
+}
+
+#[gpui_kit::test]
+async fn letters_are_dressed_and_undressed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    check!(desk, "слово", "ctrl-b", "**слово|**");
+    check!(desk, "слово", "ctrl-b ctrl-b", "слово|");
+    check!(desk, "слово", "ctrl-alt-1", "# слово|");
+    check!(desk, "# слово", "ctrl-alt-1", "слово|");
+    check!(desk, "слово", "ctrl-shift-8", "- слово|");
+    desk.new_page("").write("(a)");
+    assert_eq!(desk.text(), "(a)|", "the bracket that came by itself is typed over");
+    desk.new_page("").write("(").press("backspace");
+    assert_eq!(desk.text(), "|");
+}
+
+#[gpui_kit::test]
+async fn everything_can_be_taken_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("начало").write(" и ещё").press("enter").write("конец");
+    assert_eq!(desk.text(), "начало и ещё\nконец|");
+    // Word after word.
+    desk.press("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(desk.text(), "начало и |");
+    desk.press("ctrl-z ctrl-z");
+    assert_eq!(desk.text(), "начало|");
+    desk.press("ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y");
+    assert_eq!(desk.text(), "начало и ещё\nконец|");
+}
+
+#[gpui_kit::test]
+async fn tab_goes_through_a_table(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("| a | b |\n| - | - |\n| c | d |").press("ctrl-home tab").write("1");
+    let text = desk.text();
+    assert!(text.lines().next().unwrap().contains("1|") && text.lines().count() == 3, "{text}");
+    // From the last cell on there is a new row.
+    desk.press("ctrl-end tab").write("новая");
+    assert_eq!(desk.text().lines().count(), 4);
+}
+
+#[gpui_kit::test]
+async fn an_old_file_is_saved_as_it_was_written(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("письмо.txt");
+    let old: &[u8] = b"\xC7\xE4\xF0\xE0\xE2\xF1\xF2\xE2\xF3\xE9\xF2\xE5, \xFD\xF2\xEE \xF1\xF2\xE0\xF0\xEE\xE5 \xEF\xE8\xF1\xFC\xEC\xEE.\r\n\xC4\xEE \xF1\xE2\xE8\xE4\xE0\xED\xE8\xFF.\r\n";
+    std::fs::write(&file, old).unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    assert_eq!(desk.text(), "|Здравствуйте, это старое письмо.\nДо свидания.\n");
+    desk.press("ctrl-end").write("Я").press("ctrl-s");
+    desk.settle();
+    assert_eq!(std::fs::read(&file).unwrap(), [old, b"\xDF"].concat());
+    assert!(!desk.edit(|editor, _| editor.is_changed()));
+}
+
+#[gpui_kit::test]
+async fn nothing_is_lost_when_the_window_closes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, file, other) = (dir.path().join("data"), dir.path().join("a.md"), dir.path().join("b.txt"));
+    std::fs::write(&file, "# Файл").unwrap();
+    std::fs::write(&other, "другой").unwrap();
+    {
+        let mut desk = open(&data, &[&file, &other], cx).await;
+        desk.press("ctrl-end").write(" правка");
+        desk.new_page("").write("без имени");
+        desk.close();
+    }
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "другой", "closing saves nothing into the file itself");
+    // The window is closed again before everything is read: the drafts stay.
+    let opening = open(&data, &[], cx).await;
+    let mut desk = opening;
+    assert_eq!(desk.text(), "без имени|");
+    desk.press("ctrl-shift-tab");
+    assert_eq!(desk.text(), "другой правка|");
+    assert!(desk.edit(|editor, _| editor.is_changed()));
+    desk.close();
+    // A file that is asked for by name comes to the front with what was written in it.
+    let mut desk = open(&data, &[&other], cx).await;
+    assert_eq!(desk.text(), "другой правка|");
+}
+
+#[gpui_kit::test]
+async fn drafts_are_written_while_one_types(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("").write("раз");
+    let drafts = |desk: &mut Desk| {
+        desk.cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        desk.settle();
+        let files = std::fs::read_dir(dir.path().join("drafts")).unwrap().flatten();
+        files.map(|f| std::fs::read_to_string(f.path()).unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(drafts(&mut desk), ["раз"]);
+    desk.write(" два");
+    assert_eq!(drafts(&mut desk), ["раз два"], "only the last one stays");
+    assert_eq!(Session::load(dir.path()).files.len(), 1);
+    desk.press("ctrl-a").press("backspace");
+    assert!(drafts(&mut desk).is_empty(), "nothing is written, nothing is kept");
+}
+
+#[gpui_kit::test]
+async fn a_window_closed_at_once_forgets_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let mut desk = open(&data, &[], cx).await;
+    desk.new_page("").write("первый");
+    desk.new_page("").write("второй");
+    desk.close();
+    let before = std::fs::read_dir(data.join("drafts")).unwrap().count();
+    // Before anything has been read again.
+    let mut session = Session::load(&data);
+    assert_eq!((before, session.files.len()), (2, 2));
+    desk.with(|workspace, window, cx| {
+        workspace.forget_everything(std::mem::take(&mut session), cx);
+        workspace.restore(Vec::new(), window, cx);
+        workspace.finish(cx);
+    });
+    assert_eq!(std::fs::read_dir(data.join("drafts")).unwrap().count(), 2);
+    assert_eq!(Session::load(&data).files.len(), 2);
+}
+
+#[gpui_kit::test]
+async fn a_changed_tab_asks_before_it_closes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "было").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    desk.write("ста").press("ctrl-w");
+    desk.settle();
+    // Escape changes nothing.
+    desk.press("escape");
+    desk.settle();
+    assert_eq!(desk.text(), "ста|было");
+    // Enter saves and closes.
+    desk.press("ctrl-w");
+    desk.settle();
+    desk.press("enter");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "стабыло");
+    assert!(desk.with(|workspace, _, _| workspace.editor().is_none()));
+}
+
+#[gpui_kit::test]
+async fn a_file_changed_by_others_is_read_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "раз\nдва\n").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    desk.press("ctrl-end");
+    std::fs::write(&file, "ноль\nраз\nдва\n").unwrap();
+    desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+    desk.settle();
+    assert_eq!(desk.text(), "ноль\nраз\nдва\n|");
+    // With changes of one's own it is left alone.
+    desk.write("моё");
+    std::fs::write(&file, "чужое").unwrap();
+    desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+    desk.settle();
+    assert_eq!(desk.text(), "ноль\nраз\nдва\nмоё|");
+}
+
+#[gpui_kit::test]
+async fn all_places_are_replaced(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for count in [3, 3000] {
+        desk.new_page(&"кот и кот, ".repeat(count));
+        desk.edit(|editor, cx| {
+            editor.find(folio_core::search::Query { text: "кот".into(), ..Default::default() }, cx);
+            assert_eq!(editor.found().1, count * 2);
+            editor.replace_found("пёсик", true, cx);
+            assert_eq!(editor.rope().to_string(), "пёсик и пёсик, ".repeat(count));
+            // Shorter than before: the caret must not stay behind the end.
+            editor.find(folio_core::search::Query { text: "пёсик и пёсик, ".into(), ..Default::default() }, cx);
+            editor.replace_found("", true, cx);
+            assert_eq!((editor.rope().len(), editor.caret()), (0, 0));
+        });
+        desk.press("ctrl-z ctrl-z");
+        assert_eq!(desk.text().replace('|', ""), "кот и кот, ".repeat(count));
+    }
+}
+
+/// Tells what was pressed if the window falls.
+struct History(u64, Vec<String>);
+
+impl Drop for History {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("seed {}: {}", self.0, self.1.join(" "));
+        }
+    }
+}
+
+/// Keys pressed at random. Whatever happens to the text, the window must stay on its feet, and taking
+/// everything back must lead to the beginning.
+#[gpui_kit::test]
+async fn random_keys_break_nothing(cx: &mut TestAppContext) {
+    const TEXTS: &[&str] = &[
+        "# ",
+        "**",
+        "`",
+        "```",
+        "~~~",
+        "- ",
+        "1. ",
+        "> ",
+        "| a | b |",
+        "| - |",
+        "---",
+        "[x](y)",
+        "![",
+        "\u{1F469}\u{200D}\u{1F4BB}",
+        "é",
+        "слово ",
+        " ",
+        "$$",
+        "[^1]",
+        "<b>",
+        "\\",
+        "*",
+        "_",
+        "https://a.b/в",
+        ":tada:",
+        "\t",
+        "- [ ] ",
+        "日本",
+    ];
+    const KEYS: &[&str] = &[
+        "enter",
+        "enter",
+        "enter",
+        "backspace",
+        "backspace",
+        "delete",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "shift-up",
+        "shift-down",
+        "shift-left",
+        "ctrl-left",
+        "ctrl-right",
+        "ctrl-home",
+        "ctrl-end",
+        "tab",
+        "shift-tab",
+        "ctrl-b",
+        "ctrl-i",
+        "ctrl-`",
+        "ctrl-l",
+        "ctrl-alt-1",
+        "ctrl-shift-q",
+        "ctrl-shift-q",
+        "ctrl-shift-q",
+        "ctrl-shift-q",
+        "ctrl-shift-q",
+        "ctrl-shift-q",
+        "ctrl-shift-q",
+        "ctrl-space",
+        "alt-up",
+        "alt-down",
+        "shift-alt-down",
+        "ctrl-/",
+        "ctrl-shift-q",
+        "ctrl-a",
+        "ctrl-l",
+        "ctrl-d",
+        "ctrl-x",
+        "ctrl-c",
+        "ctrl-v",
+        "ctrl-z",
+        "ctrl-z",
+        "ctrl-y",
+        "pageup",
+        "pagedown",
+        "ctrl-enter",
+        "ctrl-shift-enter",
+        "shift-enter",
+        "ctrl-backspace",
+        "ctrl-delete",
+        "ctrl-e",
+    ];
+    let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n";
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for seed in 1..=std::env::var("SEEDS").map_or(6, |s| s.parse::<u64>().expect("a number")) {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut dice = |sides: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % sides as u64) as usize
+        };
+        desk.new_page(start);
+        let mut history = History(seed, Vec::new());
+        // Every other time as in a large text: it is parsed on another thread, behind the keys.
+        editor::PARSED_AT_ONCE.store(if seed % 2 == 0 { 0 } else { 300 * 1024 }, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..250 {
+            let step = if dice(3) == 0 { Err(TEXTS[dice(TEXTS.len())]) } else { Ok(KEYS[dice(KEYS.len())]) };
+            history.1.push(format!("{step:?}"));
+            // Some keys come faster than what goes on behind them.
+            if seed % 2 == 0 && dice(3) > 0 {
+                desk.cx
+                    .update_window(desk.window, |_, window, cx| match step {
+                        Ok(key) => window.press(key, cx),
+                        Err(text) => window.input(text, cx),
+                    })
+                    .expect("the window");
+                continue;
+            }
+            match step {
+                Ok(key) => drop(desk.press(key)),
+                Err(text) => drop(desk.write(text)),
+            }
+            let whole = desk.edit(|editor, _| {
+                let rope = editor.rope();
+                rope.is_char_boundary(editor.caret()) && editor.caret() <= rope.len()
+            });
+            assert!(whole, "the caret stands inside a letter");
+        }
+        for _ in 0..400 {
+            desk.press("ctrl-z");
+        }
+        // The first step back of all is the text itself coming into the page.
+        assert_eq!(desk.text(), "|");
+    }
+    editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
+}
