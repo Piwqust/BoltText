@@ -450,24 +450,9 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     } else {
         win::bring_up(hwnd)
     }
-    let (tell, hear) = async_channel::bounded::<()>(1);
-    let _ = window.update(cx, |_, window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        window.on_next_frame(move |window, _| {
-            window.refresh();
-            window.on_next_frame(move |_, _| {
-                let _ = tell.try_send(());
-            });
-        });
-    });
-    // Should no frame come, the window is not left covered for that.
-    for _ in 0..60 {
-        if hear.try_recv().is_ok() {
-            break;
-        }
-        cx.background_executor().timer(Duration::from_millis(2)).await;
-    }
+    // A covered window gets no frames of its own accord, so there is nothing to wait for: it is drawn here and now.
+    let _ = window.update(cx, |_, window, _| window.refresh());
+    win::paint_now(hwnd);
     win::cover(hwnd, false);
     tick("awake");
 }

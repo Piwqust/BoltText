@@ -20,10 +20,10 @@ use windows_sys::Win32::{
         INVALID_HANDLE_VALUE, RECT, SYSTEMTIME,
     },
     Graphics::{
-        Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-            DeleteObject, GdiFlush, GetDC, ReleaseDC, SelectObject,
+            DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC, SelectObject,
         },
     },
     Storage::{
@@ -118,6 +118,15 @@ pub fn ask_to_close(hwnd: isize) {
 pub fn cover(hwnd: isize, on: bool) {
     let on = on as i32;
     unsafe { DwmSetWindowAttribute(hwnd as HWND, DWMWA_CLOAK as u32, ptr::from_ref(&on).cast(), 4) };
+}
+
+/// Draws the window before this returns, and lets the screen take the picture over. Not to be called while the window or
+/// the program is being changed: it comes back to them.
+pub fn paint_now(hwnd: isize) {
+    unsafe {
+        RedrawWindow(hwnd as HWND, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+        DwmFlush();
+    }
 }
 
 /// Gives back the memory that is not needed while nobody works here. It comes again by itself.
