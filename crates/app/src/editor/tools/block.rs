@@ -304,7 +304,10 @@ impl Editor {
         let none = SharedString::default;
         let red = look.red;
         let card = card(look)
+            .id("menu")
             .w(u(236.0))
+            .max_h(self.tallest())
+            .overflow_y_scroll()
             .p(u(5.0))
             .when(turns.is_some(), |c| c.children(turns).child(line(look)))
             .when(!meta, |c| {

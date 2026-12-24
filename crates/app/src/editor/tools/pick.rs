@@ -448,8 +448,20 @@ impl Editor {
         }
     }
 
-    pub(super) fn draw_pick(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
-        let tallest = self.tallest(30.0 * ROWS + 12.0);
+    pub(super) fn draw_pick(
+        &mut self,
+        look: &Look,
+        all: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Open::Pick(pick)) = &self.tools.open else { return };
+        // What is being typed is not to be covered, however low the window is.
+        let (from, bounds) = (pick.from, self.frame.bounds);
+        let room = self
+            .window_spot(from, window, cx)
+            .map_or(bounds.size.height, |spot| (spot.top() - bounds.top()).max(bounds.bottom() - spot.bottom()));
+        let tallest = ((30.0 * ROWS + 12.0) * self.zoom()).min(f32::from(room) - 18.0).max(70.0);
         let number = self.tools.number;
         let Some(Open::Pick(pick)) = &self.tools.open else { return };
         let (from, wide) = (pick.from, if pick.what == What::Block { 290.0 } else { 240.0 });

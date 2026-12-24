@@ -416,7 +416,7 @@ impl Editor {
         self.draw_link(&look, &mut all, cx);
         self.draw_bar(&look, &mut all, cx);
         match &self.tools.open {
-            Some(Open::Pick(_)) => self.draw_pick(&look, &mut all, cx),
+            Some(Open::Pick(_)) => self.draw_pick(&look, &mut all, window, cx),
             Some(Open::Menu(_)) => self.draw_menu(&look, &mut all, cx),
             Some(Open::Size(_)) => self.draw_size(&look, &mut all, cx),
             Some(Open::Cells(_)) => self.draw_cells(&look, &mut all, cx),
@@ -434,10 +434,9 @@ impl Editor {
         all
     }
 
-    /// How tall a list may be: never more than there is.
-    fn tallest(&self, wanted: f32) -> f32 {
-        let height = f32::from(self.frame.bounds.size.height);
-        wanted.min((height - 24.0).max(80.0))
+    /// How tall a menu may be: the window may be a low one.
+    fn tallest(&self) -> Pixels {
+        (self.frame.bounds.size.height - px(18.0)).max(px(90.0))
     }
 }
 

@@ -124,13 +124,27 @@ impl Editor {
         self.tools.table = None;
     }
 
+    /// Words that are taken with all of their format take its marks along.
+    fn with_marks(&self, range: Range<usize>) -> Range<usize> {
+        let Some(doc) = self.doc.as_ref() else { return range };
+        let lines = self.rope().line_of(range.start)..self.rope().line_of(range.end) + 1;
+        let mut out = range.clone();
+        for inline in doc.inlines_of(lines) {
+            let inside = inline.inside();
+            if inline.full == inline.range && range.start <= inside.start && inside.end <= range.end {
+                out = out.start.min(inline.range.start)..out.end.max(inline.range.end);
+            }
+        }
+        out
+    }
+
     /// Puts the selected text somewhere else; `copy` leaves it here too.
     fn move_text(&mut self, to: usize, copy: bool, cx: &mut Context<Self>) {
-        let range = self.selection.range();
+        let range = self.with_marks(self.selection.range());
         if (range.start..=range.end).contains(&to) && !(copy && (to == range.start || to == range.end)) {
             return;
         }
-        let text = self.selected_text();
+        let text = self.rope().text(range.clone()).into_owned();
         let start = if copy || to <= range.start { to } else { to - range.len() };
         let after = Selection { anchor: start, head: start + text.len() };
         let mut edits = vec![(to..to, text)];
