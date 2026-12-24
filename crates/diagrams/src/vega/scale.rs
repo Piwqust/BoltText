@@ -8,8 +8,18 @@ use super::{
 #[derive(Clone, Debug)]
 pub enum Scale {
     /// Names, one step each.
-    Names { names: Vec<String>, from: f32, to: f32 },
-    Line { low: f64, high: f64, from: f32, to: f32, curve: Curve },
+    Names {
+        names: Vec<String>,
+        from: f32,
+        to: f32,
+    },
+    Line {
+        low: f64,
+        high: f64,
+        from: f32,
+        to: f32,
+        curve: Curve,
+    },
 }
 
 impl Scale {
@@ -125,14 +135,18 @@ pub fn write(value: f64, places: usize, format: Option<&str>) -> String {
         return minus(&if value.abs() >= 10_000.0 { grouped(&text, '\u{A0}') } else { text });
     };
     let kind = format.chars().last().unwrap_or('g');
-    let own = format.split_once('.').map(|(_, after)| after.chars().take_while(char::is_ascii_digit).collect::<String>());
+    let own =
+        format.split_once('.').map(|(_, after)| after.chars().take_while(char::is_ascii_digit).collect::<String>());
     let own = own.and_then(|digits| digits.parse::<usize>().ok()).map(|places| places.min(12));
     let short = format.contains('~');
     let trim = |text: String| {
         if short && text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text }
     };
     let mut text = match kind {
-        '%' | 'p' => format!("{}%", trim(format!("{:.*}", own.unwrap_or(if kind == '%' && !short { 0 } else { 2 }), value * 100.0))),
+        '%' | 'p' => format!(
+            "{}%",
+            trim(format!("{:.*}", own.unwrap_or(if kind == '%' && !short { 0 } else { 2 }), value * 100.0))
+        ),
         'f' | 'F' => trim(format!("{value:.*}", own.unwrap_or(places.max(if short { 6 } else { 0 })))),
         'd' => format!("{value:.0}"),
         'e' => format!("{value:e}"),
@@ -144,10 +158,13 @@ pub fn write(value: f64, places: usize, format: Option<&str>) -> String {
             let after = own.unwrap_or(if short { 6 } else { 3 }).saturating_sub(whole);
             format!("{}{letter}", trim(format!("{part:.after$}")))
         }
-        _ => own.map_or_else(|| plain(value), |digits| {
-            let whole = value.abs().max(1e-12).log10().floor().max(0.0) as usize + 1;
-            plain(format!("{value:.*}", digits.saturating_sub(whole)).parse().unwrap_or(value))
-        }),
+        _ => own.map_or_else(
+            || plain(value),
+            |digits| {
+                let whole = value.abs().max(1e-12).log10().floor().max(0.0) as usize + 1;
+                plain(format!("{value:.*}", digits.saturating_sub(whole)).parse().unwrap_or(value))
+            },
+        ),
     };
     if format.contains(',') {
         text = grouped(&text, ',');
@@ -199,7 +216,9 @@ mod tests {
 
     #[test]
     fn round_marks() {
-        let of = |low, high, count| ticks(low, high, Curve::Linear, count, None).into_iter().map(|t| t.1).collect::<Vec<_>>();
+        let of = |low, high, count| {
+            ticks(low, high, Curve::Linear, count, None).into_iter().map(|t| t.1).collect::<Vec<_>>()
+        };
         assert_eq!(of(0.0, 100.0, 5), ["0", "20", "40", "60", "80", "100"]);
         assert_eq!(of(0.0, 0.5, 5), ["0.0", "0.1", "0.2", "0.3", "0.4", "0.5"]);
         assert_eq!(of(-1.0, 1.0, 4), ["−1.0", "−0.5", "0.0", "0.5", "1.0"]);

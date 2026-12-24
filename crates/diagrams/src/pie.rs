@@ -57,7 +57,8 @@ pub fn draw(title: &str, parts: &[Part], hole: f32, tools: &Tools) -> Result<Dra
         let colour = part.colour.unwrap_or_else(|| paint.hue(at));
         let turn = share * TAU;
         if share > 0.0 {
-            canvas.path(&slice(x, middle, RADIUS, hole, angle, turn), Shape::fill(colour).stroke(paint.paper).width(2.0));
+            canvas
+                .path(&slice(x, middle, RADIUS, hole, angle, turn), Shape::fill(colour).stroke(paint.paper).width(2.0));
         }
         let place = if hole > 0.0 { (RADIUS + hole) / 2.0 } else { RADIUS * 0.68 };
         let room = place * turn.min(PI);

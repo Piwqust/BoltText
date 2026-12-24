@@ -380,7 +380,11 @@ impl Field {
         if let Some(bin) = &self.bin {
             return number(value).map_or(Val::None, |value| {
                 let (from, to) = bin.of(value);
-                if self.is_names() { Val::Name(format!("{} – {}", plain(from), plain(to))) } else { Val::Span(from, to) }
+                if self.is_names() {
+                    Val::Name(format!("{} – {}", plain(from), plain(to)))
+                } else {
+                    Val::Span(from, to)
+                }
             });
         }
         if let Some(unit) = self.unit {
@@ -460,7 +464,9 @@ pub fn number(value: &Value) -> Option<f64> {
 fn date(value: &Value) -> Option<f64> {
     match value {
         // A year is meant, not a second after 1970.
-        Value::Number(number) => number.as_f64().map(|ms| if (1000.0..3000.0).contains(&ms) { time::midnight(ms as i64, 1, 1) } else { ms }),
+        Value::Number(number) => {
+            number.as_f64().map(|ms| if (1000.0..3000.0).contains(&ms) { time::midnight(ms as i64, 1, 1) } else { ms })
+        }
         Value::String(text) => time::read(text),
         Value::Object(parts) => {
             let of = |key: &str, or: i64| parts.get(key).and_then(Value::as_i64).unwrap_or(or);

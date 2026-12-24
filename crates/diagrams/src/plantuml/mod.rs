@@ -104,7 +104,10 @@ impl Page {
                     "uml" => {}
                     "mindmap" => page.mind = true,
                     kind => {
-                        return Err(Mistake::at(at, &format!("PlantUML diagrams of the kind {kind} are not supported")));
+                        return Err(Mistake::at(
+                            at,
+                            &format!("PlantUML diagrams of the kind {kind} are not supported"),
+                        ));
                     }
                 }
                 continue;
@@ -160,14 +163,33 @@ impl Page {
         }
         const PEOPLE: [&str; 8] =
             ["participant", "actor", "boundary", "control", "entity", "database", "collections", "queue"];
-        if texts().any(|line| matches!(first(line).as_str(), "participant" | "autonumber" | "activate" | "alt" | "box")) {
+        if texts().any(|line| matches!(first(line).as_str(), "participant" | "autonumber" | "activate" | "alt" | "box"))
+        {
             return Guess::Sequence;
         }
         const CLASSES: [&str; 9] =
             ["class", "abstract", "enum", "annotation", "object", "struct", "exception", "protocol", "metaclass"];
         const THINGS: [&str; 20] = [
-            "usecase", "component", "node", "cloud", "folder", "frame", "artifact", "rectangle", "storage", "agent",
-            "card", "file", "stack", "person", "hexagon", "label", "process", "action", "port", "container",
+            "usecase",
+            "component",
+            "node",
+            "cloud",
+            "folder",
+            "frame",
+            "artifact",
+            "rectangle",
+            "storage",
+            "agent",
+            "card",
+            "file",
+            "stack",
+            "person",
+            "hexagon",
+            "label",
+            "process",
+            "action",
+            "port",
+            "container",
         ];
         if texts().any(|line| CLASSES.contains(&first(line).as_str())) {
             return Guess::Class;
@@ -202,7 +224,8 @@ impl Page {
             return Guess::Class;
         }
         // A group of things, and people only with lines to things.
-        if texts().any(|line| first(line) == "package" || PEOPLE.contains(&first(line).as_str()) && line.ends_with('{')) {
+        if texts().any(|line| first(line) == "package" || PEOPLE.contains(&first(line).as_str()) && line.ends_with('{'))
+        {
             return Guess::Boxes;
         }
         Guess::Sequence
@@ -250,9 +273,7 @@ fn split_as(text: &str) -> Option<(&str, &str)> {
     for (at, letter) in text.char_indices() {
         if letter == '"' {
             quoted = !quoted;
-        } else if !quoted
-            && letter == ' '
-            && text[at..].get(..4).is_some_and(|word| word.eq_ignore_ascii_case(" as "))
+        } else if !quoted && letter == ' ' && text[at..].get(..4).is_some_and(|word| word.eq_ignore_ascii_case(" as "))
         {
             return Some((&text[..at], &text[at + 4..]));
         }

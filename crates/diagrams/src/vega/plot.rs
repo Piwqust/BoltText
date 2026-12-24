@@ -126,7 +126,12 @@ pub fn draw(mut spec: Spec, tools: &Tools) -> Result<Drawing, Mistake> {
     let right = left + x.long + after.max(if legend.wide > 0.0 { 20.0 + legend.wide } else { 4.0 });
     let width = (right + PAD).max(title_wide + 2.0 * PAD);
     for (at, line) in title.iter().enumerate() {
-        canvas.text(left + x.long / 2.0, PAD + 13.0 + at as f32 * 20.0, line, Type::new(15.0, paint.ink).middle().bold());
+        canvas.text(
+            left + x.long / 2.0,
+            PAD + 13.0 + at as f32 * 20.0,
+            line,
+            Type::new(15.0, paint.ink).middle().bold(),
+        );
     }
     // A title wider than the chart hangs over both its sides.
     let hang = (title_wide / 2.0 - (left + x.long / 2.0 - PAD)).max(0.0);
@@ -156,7 +161,8 @@ pub fn draw(mut spec: Spec, tools: &Tools) -> Result<Drawing, Mistake> {
         canvas.body.push_str("</g>");
     }
     // The ground the bars stand on lies over their ends.
-    let ground = |axis: &Axis, back: f32| if axis.is_names() { None } else { axis.scale.ground().filter(|_| back > 0.0) };
+    let ground =
+        |axis: &Axis, back: f32| if axis.is_names() { None } else { axis.scale.ground().filter(|_| back > 0.0) };
     let base = Shape::line(paint.edge);
     if spec.layers.iter().any(|layer| layer.lying() && layer.mark.form == Form::Bar) {
         let at = ground(&x, x.long).unwrap_or(left);

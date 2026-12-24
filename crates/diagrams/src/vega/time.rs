@@ -5,11 +5,31 @@ pub const DAY: f64 = 86_400_000.0;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_RU: [&str; 12] = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 const LONG: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
     "December",
 ];
 const LONG_RU: [&str; 12] = [
-    "январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь",
+    "январь",
+    "февраль",
+    "март",
+    "апрель",
+    "май",
+    "июнь",
+    "июль",
+    "август",
+    "сентябрь",
+    "октябрь",
+    "ноябрь",
     "декабрь",
 ];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -88,7 +108,8 @@ pub fn read(text: &str) -> Option<f64> {
             if !clock.is_empty() && matches!(sign, Some(b'+' | b'-')) {
                 // `+03:00` or `+0300`
                 let minutes: String = text[at..].chars().filter(char::is_ascii_digit).collect();
-                let (hours, minutes) = if digits.len() == 4 { (value / 100, value % 100) } else { (value, minutes.parse().unwrap_or(0)) };
+                let (hours, minutes) =
+                    if digits.len() == 4 { (value / 100, value % 100) } else { (value, minutes.parse().unwrap_or(0)) };
                 let way = if sign == Some(b'-') { -1.0 } else { 1.0 };
                 zone = way * (hours * 60 + minutes) as f64 * 60_000.0;
                 break;
@@ -102,10 +123,10 @@ pub fn read(text: &str) -> Option<f64> {
                 at += 1;
             }
             let word = &text[start..at];
-            let known = |name: &&str| word.get(..3).is_some_and(|short| short.eq_ignore_ascii_case(name));
-            if let Some(found) = MONTHS.iter().position(|name| known(&name)) {
+            let known = |name: &str| word.get(..3).is_some_and(|short| short.eq_ignore_ascii_case(name));
+            if let Some(found) = MONTHS.iter().position(|name| known(name)) {
                 month = Some(found as i64 + 1);
-            } else if !DAYS.iter().any(|name| known(&name)) && !matches!(word, "T" | "Z" | "GMT" | "UTC") {
+            } else if !DAYS.iter().any(|name| known(name)) && !matches!(word, "T" | "Z" | "GMT" | "UTC") {
                 return None;
             }
         } else if bytes[at].is_ascii() {

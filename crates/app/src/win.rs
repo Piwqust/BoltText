@@ -27,6 +27,7 @@ use windows_sys::Win32::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
             PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
         },
+        Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW},
         SystemInformation::GetSystemTimePreciseAsFileTime,
         Threading::{GetCurrentProcess, GetProcessTimes, SetProcessWorkingSetSize},
         Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
@@ -121,6 +122,31 @@ pub fn recycle(hwnd: isize, paths: &[std::path::PathBuf]) -> bool {
         order.pFrom = list.as_ptr();
         order.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
         SHFileOperationW(&mut order) == 0 && order.fAnyOperationsAborted == 0
+    }
+}
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Whether Folio gets ready by itself when the person signs in, so that the first file opens at once too.
+pub fn starts_with_windows() -> bool {
+    unsafe {
+        let (key, name) = (wide(RUN), wide("Folio"));
+        let none = ptr::null_mut();
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, none, none.cast(), ptr::null_mut())
+            == 0
+    }
+}
+
+pub fn start_with_windows(on: bool) -> bool {
+    let (key, name) = (wide(RUN), wide("Folio"));
+    unsafe {
+        if !on {
+            return RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) == 0;
+        }
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let command = wide(&format!("\"{}\" --ready", exe.display()));
+        let bytes = (command.len() * 2) as u32;
+        RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, command.as_ptr().cast(), bytes) == 0
     }
 }
 

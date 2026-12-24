@@ -151,8 +151,8 @@ pub fn lines(label: &str) -> Vec<String> {
 /// A tag that means something to a browser and nothing here, in lower case, and what follows it. `List<String>` has none.
 fn tag(text: &str) -> Option<(&'static str, &str)> {
     const TAGS: [&str; 24] = [
-        "br", "b", "i", "u", "s", "em", "strong", "small", "big", "sub", "sup", "span", "font", "color", "size", "back",
-        "code", "tt", "a", "img", "div", "p", "center", "strike",
+        "br", "b", "i", "u", "s", "em", "strong", "small", "big", "sub", "sup", "span", "font", "color", "size",
+        "back", "code", "tt", "a", "img", "div", "p", "center", "strike",
     ];
     let inside = text.strip_prefix('<')?;
     let end = inside.char_indices().take(200).find(|(_, letter)| matches!(letter, '>' | '<' | '\n'))?;

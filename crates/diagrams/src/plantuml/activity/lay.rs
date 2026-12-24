@@ -34,13 +34,41 @@ enum Kind {
     Nothing,
     Break,
     Spot(String),
-    Box { lines: Vec<String>, wide: f32, colour: Option<Rgb>, note: Option<(bool, Vec<String>, f32)> },
+    Box {
+        lines: Vec<String>,
+        wide: f32,
+        colour: Option<Rgb>,
+        note: Option<(bool, Vec<String>, f32)>,
+    },
     /// A question with two ways out of its sides, or many out of its foot.
-    Choice { question: Question, ways: Vec<(Vec<String>, f32, Run)>, sides: bool },
-    While { question: Question, yes: Vec<String>, no: Vec<String>, run: Box<Run>, back: Option<(Vec<String>, f32)> },
-    Repeat { question: Question, yes: Vec<String>, no: Vec<String>, run: Box<Run>, back: Option<(Vec<String>, f32)> },
-    Fork { thin: bool, ways: Vec<(f32, Run)>, wide: f32 },
-    Frame { name: String, run: Box<Run> },
+    Choice {
+        question: Question,
+        ways: Vec<(Vec<String>, f32, Run)>,
+        sides: bool,
+    },
+    While {
+        question: Question,
+        yes: Vec<String>,
+        no: Vec<String>,
+        run: Box<Run>,
+        back: Option<(Vec<String>, f32)>,
+    },
+    Repeat {
+        question: Question,
+        yes: Vec<String>,
+        no: Vec<String>,
+        run: Box<Run>,
+        back: Option<(Vec<String>, f32)>,
+    },
+    Fork {
+        thin: bool,
+        ways: Vec<(f32, Run)>,
+        wide: f32,
+    },
+    Frame {
+        name: String,
+        run: Box<Run>,
+    },
 }
 
 struct Question {
@@ -193,7 +221,8 @@ impl Block {
                 let back = back.as_ref().map(|text| step(text, tools));
                 let more = back.as_ref().map_or(0.0, |back| back.1);
                 let left = run.left.max(question.half + tools.face.widest(&no, SMALL, false)) + 22.0;
-                let right = run.right.max(question.half).max(tools.face.widest(&yes, SMALL, false) + 10.0) + 22.0 + more;
+                let right =
+                    run.right.max(question.half).max(tools.face.widest(&yes, SMALL, false) + 10.0) + 22.0 + more;
                 let least = back.as_ref().map_or(0.0, |back| back.0.len() as f32 * LINE + 34.0);
                 let gap = GAP + if yes.is_empty() { 0.0 } else { 4.0 };
                 let high = question.high + gap + run.high.max(least) + 28.0;
@@ -207,7 +236,8 @@ impl Block {
                 let left = run.left.max(question.half);
                 let right = run.right.max(question.half + tools.face.widest(&yes, SMALL, false) + 8.0) + 22.0 + more;
                 let least = back.as_ref().map_or(0.0, |back| back.0.len() as f32 * LINE + 20.0);
-                let high = 16.0 + GAP + run.high.max(least) + GAP + question.high + if no.is_empty() { 0.0 } else { 16.0 };
+                let high =
+                    16.0 + GAP + run.high.max(least) + GAP + question.high + if no.is_empty() { 0.0 } else { 16.0 };
                 let right = right.max(tools.face.widest(&no, SMALL, false) + 10.0);
                 Self { left, right, high, open: true, kind: Kind::Repeat { question, yes, no, run: run.into(), back } }
             }
@@ -449,8 +479,17 @@ impl Pen<'_> {
                 let low = bottom - 16.0;
                 let side = x + block.right - back.as_ref().map_or(0.0, |back| back.1 / 2.0) - 8.0;
                 if run.open {
-                    self.way(&[(x, top + run.high), (x, low), (side, low), (side, middle), (x + question.half, middle)], false);
-                    crate::sequence::arrow_side(&mut self.lines, x + question.half, middle, -1.0, self.tools.paint.wire);
+                    self.way(
+                        &[(x, top + run.high), (x, low), (side, low), (side, middle), (x + question.half, middle)],
+                        false,
+                    );
+                    crate::sequence::arrow_side(
+                        &mut self.lines,
+                        x + question.half,
+                        middle,
+                        -1.0,
+                        self.tools.paint.wire,
+                    );
                     if let Some((lines, wide)) = back {
                         let high = lines.len() as f32 * LINE + 14.0;
                         self.step(lines, (side, (middle + low - high) / 2.0, *wide, high), None);

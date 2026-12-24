@@ -1,5 +1,5 @@
 //! Draws every source in `examples/gallery` on a light and on a dark page and writes PNGs, to be looked at:
-//! `cargo run -p folio-diagrams --example gallery -- <folder> [part of a name]`.
+//! `cargo run -p folio-diagrams --example gallery -- <folder> [part of a name] [another folder of sources]`.
 
 use std::{fs, path::Path, sync::Arc, time::Instant};
 
@@ -12,12 +12,13 @@ fn main() {
     let only = words.next().unwrap_or_default();
     fs::create_dir_all(&out).unwrap();
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let from = words.next().map_or(here.join("examples/gallery"), Into::into);
     let mut options = usvg::Options::default();
     let fonts = Arc::make_mut(&mut options.fontdb);
     fonts.load_system_fonts();
     fonts.load_fonts_dir(here.join("../app/assets/fonts"));
 
-    let mut sources: Vec<_> = fs::read_dir(here.join("examples/gallery")).unwrap().map(|f| f.unwrap().path()).collect();
+    let mut sources: Vec<_> = fs::read_dir(from).unwrap().map(|f| f.unwrap().path()).collect();
     sources.sort();
     for path in sources {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();

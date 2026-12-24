@@ -99,7 +99,18 @@ pub fn figure(canvas: &mut Canvas, look: Look, x: f32, y: f32, shape: Shape) {
         }
         Look::Control => {
             canvas.circle(x, y + 18.0, 13.0, shape);
-            path(canvas, format!("M{} {}L{} {}L{} {}", num(x + 5.0), num(y + 1.0), num(x - 1.0), num(y + 5.0), num(x + 5.0), num(y + 9.0)));
+            path(
+                canvas,
+                format!(
+                    "M{} {}L{} {}L{} {}",
+                    num(x + 5.0),
+                    num(y + 1.0),
+                    num(x - 1.0),
+                    num(y + 5.0),
+                    num(x + 5.0),
+                    num(y + 9.0)
+                ),
+            );
         }
         Look::Entity => {
             canvas.circle(x, y + 15.0, 13.0, shape);

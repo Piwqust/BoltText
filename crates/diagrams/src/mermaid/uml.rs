@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use mermaid_svg::ast::{
-    ClassDiagram, ClassRelation, ClassRelationKind as Kind, EdgeHead, EdgeLine, FlowchartDiagram, MemberKind, NodeShape,
-    UmlClass, Visibility,
+    ClassDiagram, ClassRelation, ClassRelationKind as Kind, EdgeHead, EdgeLine, FlowchartDiagram, MemberKind,
+    NodeShape, UmlClass, Visibility,
 };
 
 use super::fit::ROOM;
@@ -101,7 +101,12 @@ pub fn turn(chart: &ClassDiagram, title: Option<&str>, tools: &Tools) -> (Flowch
         let deeper = |name: &String| {
             chart.namespaces.iter().any(|other| other.depth > space.depth && other.class_names.contains(name))
         };
-        one.node_ids = space.class_names.iter().filter(|name| !deeper(name)).filter_map(|name| ids.get(name.as_str()).cloned()).collect();
+        one.node_ids = space
+            .class_names
+            .iter()
+            .filter(|name| !deeper(name))
+            .filter_map(|name| ids.get(name.as_str()).cloned())
+            .collect();
         let parent = chart.namespaces[..at].iter().rposition(|other| other.depth + 1 == space.depth);
         out.subgraphs.push(one);
         if let Some(parent) = parent.filter(|_| space.depth > 0) {
@@ -221,8 +226,7 @@ fn wire(link: &ClassRelation) -> Wire {
         Kind::Association | Kind::Dependency => End::Arrow,
         _ => End::None,
     };
-    let (mut tail, mut head) =
-        if link.reversed { (end(link.kind), End::None) } else { (End::None, end(link.kind)) };
+    let (mut tail, mut head) = if link.reversed { (end(link.kind), End::None) } else { (End::None, end(link.kind)) };
     if let Some(kind) = link.to_kind {
         head = end(kind);
     }
@@ -371,7 +375,7 @@ impl Uml {
 fn points(d: &str) -> Vec<(f32, f32)> {
     let parts = d.split(|letter: char| letter.is_ascii_alphabetic() || letter == ' ' || letter == ',');
     let numbers: Vec<f32> = parts.filter(|part| !part.is_empty()).map(|part| part.parse().unwrap_or(0.0)).collect();
-    numbers.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
+    numbers.as_chunks().0.iter().map(|&[x, y]| (x, y)).collect()
 }
 
 /// The first point of a line and where it goes from there.
@@ -386,9 +390,8 @@ fn away(points: &[(f32, f32)]) -> Option<((f32, f32), (f32, f32))> {
 /// The end of a line at `x`, `y`; the line goes away from there towards `dx`, `dy`.
 fn tip(canvas: &mut Canvas, kind: End, (x, y): (f32, f32), (dx, dy): (f32, f32), tools: &Tools) {
     let paint = &tools.paint;
-    let at = |along: f32, aside: f32| {
-        format!("{} {}", num(x + dx * along - dy * aside), num(y + dy * along + dx * aside))
-    };
+    let at =
+        |along: f32, aside: f32| format!("{} {}", num(x + dx * along - dy * aside), num(y + dy * along + dx * aside));
     let hollow = Shape::fill(paint.paper).stroke(paint.wire).width(1.2);
     match kind {
         End::None => {}

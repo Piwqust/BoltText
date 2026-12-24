@@ -33,7 +33,12 @@ pub fn link(line: &str) -> Option<Link<'_>> {
             b')' => round -= 1,
             b'[' => square += 1,
             b']' => square -= 1,
-            b':' if at > 0 && round <= 0 && square <= 0 && bytes[at - 1] == b' ' && bytes.get(at + 1) == Some(&b' ') => {
+            b':' if at > 0
+                && round <= 0
+                && square <= 0
+                && bytes[at - 1] == b' '
+                && bytes.get(at + 1) == Some(&b' ') =>
+            {
                 return None;
             }
             b'-' | b'.' | b'=' if round <= 0 && square <= 0 && is_arrow(bytes, at) => {
@@ -67,7 +72,8 @@ pub fn link(line: &str) -> Option<Link<'_>> {
             letter if letter.is_ascii_lowercase() => {
                 let long = bytes[at..].iter().take_while(|letter| letter.is_ascii_lowercase()).count();
                 let word = &line[at..at + long];
-                let turn = matches!(word, "u" | "up" | "d" | "do" | "down" | "l" | "le" | "left" | "r" | "ri" | "right");
+                let turn =
+                    matches!(word, "u" | "up" | "d" | "do" | "down" | "l" | "le" | "left" | "r" | "ri" | "right");
                 if !turn || !matches!(bytes.get(at + long), Some(b'-' | b'.' | b'=' | b'[')) {
                     break;
                 }
@@ -90,7 +96,8 @@ pub fn link(line: &str) -> Option<Link<'_>> {
     let (to, label) = cut_label(rest);
     let (to, to_note) = beside(to.trim(), true);
     let body = &line[first..shaft];
-    let dashed = body.trim_matches(|letter: char| letter.is_ascii_lowercase()).contains('.') || line[left..first].contains('.');
+    let dashed =
+        body.trim_matches(|letter: char| letter.is_ascii_lowercase()).contains('.') || line[left..first].contains('.');
     Some(Link {
         from,
         to,
@@ -109,13 +116,16 @@ pub fn link(line: &str) -> Option<Link<'_>> {
 fn is_arrow(bytes: &[u8], at: usize) -> bool {
     let before = at.checked_sub(1).map(|at| bytes[at]);
     let after = bytes.get(at + 1).copied();
-    let sign = |byte: Option<u8>| byte.is_some_and(|byte| matches!(byte, b'-' | b'.' | b'=' | b'>' | b'[' | b'\\' | b'/'));
+    let sign =
+        |byte: Option<u8>| byte.is_some_and(|byte| matches!(byte, b'-' | b'.' | b'=' | b'>' | b'[' | b'\\' | b'/'));
     let space = |byte: Option<u8>| byte.is_none_or(|byte| byte.is_ascii_whitespace());
     let end = before.is_some_and(|byte| ENDS.contains(&byte) && !byte.is_ascii_alphanumeric());
     if bytes[at] == b'=' && !sign(after) {
         return false;
     }
-    sign(after) || end && !matches!(before, Some(b')')) || space(before) && (space(after) || turns(&bytes[at + 1..]) || after == Some(b'(') && !opens(bytes, at + 1))
+    sign(after)
+        || end && !matches!(before, Some(b')'))
+        || space(before) && (space(after) || turns(&bytes[at + 1..]) || after == Some(b'(') && !opens(bytes, at + 1))
 }
 
 /// `left-` and the like after the first dash.
@@ -156,7 +166,7 @@ fn beside(text: &str, first: bool) -> (&str, &str) {
 
 /// At the first colon outside of quotes, brackets and `:Actor:`.
 fn cut_label(text: &str) -> (&str, &str) {
-    let skip = if text.starts_with(':') { text[1..].find(':').map_or(0, |at| at + 2) } else { 0 };
+    let skip = text.strip_prefix(':').and_then(|rest| rest.find(':')).map_or(0, |at| at + 2);
     let (mut quoted, mut deep) = (false, 0i32);
     for (at, letter) in text.char_indices().skip_while(|(at, _)| *at < skip) {
         match letter {
@@ -192,7 +202,10 @@ mod tests {
         assert_eq!(of("Zoo o-- Dog"), ("Zoo", "o", "", "Dog", ""));
         assert_eq!(of("Zoo --o Dog"), ("Zoo", "", "o", "Dog", ""));
         assert_eq!(of("Foo--Bar"), ("Foo", "", "", "Bar", ""));
-        assert_eq!(of("(Use the app) ..> (Log in) : <<include>>"), ("(Use the app)", "", ">", "(Log in)", "<<include>>"));
+        assert_eq!(
+            of("(Use the app) ..> (Log in) : <<include>>"),
+            ("(Use the app)", "", ">", "(Log in)", "<<include>>")
+        );
         assert_eq!(of(":Main user: -> (Start)"), (":Main user:", "", ">", "(Start)", ""));
         assert_eq!(of("A -[#red,dashed]-> B"), ("A", "", ">", "B", ""));
         assert_eq!(of("[one-two] --> [Б]: x"), ("[one-two]", "", ">", "[Б]", "x"));

@@ -94,7 +94,8 @@ fn read(page: &Page) -> Result<Chart, Mistake> {
             let (head, said) = rest.split_once(':').map_or((rest, None), |(head, said)| (head, Some(said.trim())));
             let said = said.map_or_else(|| block(&["end ref", "endref"]), str::to_string);
             let who = after(head.trim(), "over").unwrap_or(head);
-            let all: Vec<usize> = who.split(',').filter(|who| !who.trim().is_empty()).map(|who| reader.who(who)).collect();
+            let all: Vec<usize> =
+                who.split(',').filter(|who| !who.trim().is_empty()).map(|who| reader.who(who)).collect();
             if let (Some(&from), Some(&to)) = (all.iter().min(), all.iter().max()) {
                 reader.chart.steps.push(Step::Ref { from, to, text: plain(&said) });
             }
@@ -234,7 +235,15 @@ impl Reader {
         }
     }
 
-    fn message(&mut self, from: End, to: End, text: String, dashed: bool, ends: (Head, Head), colour: Option<paint::Rgb>) {
+    fn message(
+        &mut self,
+        from: End,
+        to: End,
+        text: String,
+        dashed: bool,
+        ends: (Head, Head),
+        colour: Option<paint::Rgb>,
+    ) {
         let (tail, head) = ends;
         self.chart.steps.push(Step::Message(Message { from, to, text, dashed, head, tail, colour }));
         self.last = Some((from, to));
@@ -295,7 +304,8 @@ fn name(text: &str, first: bool) -> Option<(&str, &str)> {
     if text.starts_with(if first { ['[', '?'] } else { [']', '?'] }) {
         return Some((&text[..1], &text[1..]));
     }
-    let stop = |letter: char| letter.is_whitespace() || matches!(letter, '-' | '<' | '>' | ':' | '\\' | '/' | '"' | '[' | ']');
+    let stop =
+        |letter: char| letter.is_whitespace() || matches!(letter, '-' | '<' | '>' | ':' | '\\' | '/' | '"' | '[' | ']');
     let end = text.find(stop).unwrap_or(text.len());
     // `Bob++`
     let end = text[..end].find("++").or(text[..end].find("**")).or(text[..end].find("!!")).unwrap_or(end);
@@ -328,7 +338,9 @@ fn arrow(line: &str) -> Option<Arrow<'_>> {
                 after = at;
             }
             b'<' | b'>' | b'\\' | b'/' => at += 1,
-            b'o' | b'x' if dashes > 0 && bytes.get(at + 1).is_none_or(|next| matches!(next, b' ' | b'\t' | b']' | b'"')) => {
+            b'o' | b'x'
+                if dashes > 0 && bytes.get(at + 1).is_none_or(|next| matches!(next, b' ' | b'\t' | b']' | b'"')) =>
+            {
                 at += 1;
                 break;
             }
@@ -366,7 +378,11 @@ mod tests {
     }
 
     fn messages(chart: &Chart) -> Vec<&Message> {
-        chart.steps.iter().filter_map(|step| if let Step::Message(message) = step { Some(message) } else { None }).collect()
+        chart
+            .steps
+            .iter()
+            .filter_map(|step| if let Step::Message(message) = step { Some(message) } else { None })
+            .collect()
     }
 
     #[test]

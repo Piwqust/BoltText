@@ -70,7 +70,10 @@ fn join_quotes(source: &str) -> String {
 /// In a few diagrams the crate falls over a bracket that is closed before it is opened. A panic would be caught, but not in
 /// a build that ends the program with it.
 fn crossed(source: &str) -> Option<usize> {
-    let kind = source.lines().map(str::trim).find(|line| ["architecture", "radar"].iter().any(|word| line.starts_with(word)))?;
+    let kind = source
+        .lines()
+        .map(str::trim)
+        .find(|line| ["architecture", "radar"].iter().any(|word| line.starts_with(word)))?;
     let radar = kind.starts_with("radar");
     let wrong = |part: &str| {
         [('(', ')'), ('[', ']'), ('{', '}')].iter().any(|(open, close)| match (part.find(*open), part.find(*close)) {
@@ -176,7 +179,8 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
         (diagram, uml) = (Diagram::Flowchart(chart), Some(own));
     }
     fit::fit(&mut diagram, &tools);
-    let svg = render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|error| Mistake::new(&error.to_string()))?;
+    let svg =
+        render_diagram_with(&diagram, &theme(&diagram, &tools)).map_err(|error| Mistake::new(&error.to_string()))?;
     let titled = matches!(
         diagram,
         Diagram::State(_)
@@ -253,7 +257,13 @@ fn theme(diagram: &Diagram, tools: &Tools) -> Theme {
 }
 
 /// Takes the drawing out of the finished SVG, cleans it and puts it into one of ours.
-fn finish(svg: &str, title: Option<&str>, uml: Option<&uml::Uml>, rim: bool, tools: &Tools) -> Result<Drawing, Mistake> {
+fn finish(
+    svg: &str,
+    title: Option<&str>,
+    uml: Option<&uml::Uml>,
+    rim: bool,
+    tools: &Tools,
+) -> Result<Drawing, Mistake> {
     let whole = || -> Option<(f32, f32, &str)> {
         let head = svg.get(..svg.find('>')?)?;
         let size = head.split("viewBox=\"").nth(1)?.split('"').next()?;

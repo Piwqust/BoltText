@@ -140,7 +140,8 @@ pub fn read(text: &str) -> Option<Rgb> {
 }
 
 fn hexadecimal(digits: &str) -> Option<Rgb> {
-    let digits: Vec<u8> = digits.chars().map(|digit| digit.to_digit(16).map(|digit| digit as u8)).collect::<Option<_>>()?;
+    let digits: Vec<u8> =
+        digits.chars().map(|digit| digit.to_digit(16).map(|digit| digit as u8)).collect::<Option<_>>()?;
     match digits.as_slice() {
         [r, g, b] | [r, g, b, _] => Some([r * 17, g * 17, b * 17]),
         [a, b, c, d, e, f] | [a, b, c, d, e, f, _, _] => Some([a * 16 + b, c * 16 + d, e * 16 + f]),

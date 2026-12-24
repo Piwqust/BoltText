@@ -194,10 +194,8 @@ fn collect(
             },
             value => value,
         };
-        let mut field = Field::read(value, channel).map_err(|mistake| Mistake {
-            text: format!("{name}: {}", mistake.text),
-            ..mistake
-        })?;
+        let mut field = Field::read(value, channel)
+            .map_err(|mistake| Mistake { text: format!("{name}: {}", mistake.text), ..mistake })?;
         field.prepare(&data, russian);
         fields[channel] = Some(field);
     }

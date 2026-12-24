@@ -90,8 +90,7 @@ impl Axis {
             Domain::Names(names) => {
                 let step = self.scale.step().abs();
                 let room = step - 6.0;
-                let mut lines: Vec<Vec<String>> =
-                    names.iter().map(|name| vec![shorten(name, format, face)]).collect();
+                let mut lines: Vec<Vec<String>> = names.iter().map(|name| vec![shorten(name, format, face)]).collect();
                 if flat && angle.is_none_or(|angle| angle == 0.0) && !fits(&lines, room, face) {
                     let broken: Vec<_> = lines.iter().map(|line| face.wrap(&line[0], TEXT, false, room)).collect();
                     // Words are not cut for it.
@@ -303,7 +302,9 @@ fn domain(layers: &[Layer], channel: usize, fields: &[&Field]) -> Domain {
         }
     }
     let given: Option<Vec<f64>> = fields.iter().find_map(|field| field.domain.as_ref()).map(|ends| {
-        let read = |end: &serde_json::Value| if time { end.as_str().and_then(time::read).or(number(end)) } else { number(end) };
+        let read = |end: &serde_json::Value| {
+            if time { end.as_str().and_then(time::read).or(number(end)) } else { number(end) }
+        };
         ends.iter().filter_map(read).collect()
     });
     if let Some([from, .., to]) = given.as_deref()
@@ -318,9 +319,13 @@ fn domain(layers: &[Layer], channel: usize, fields: &[&Field]) -> Domain {
     if time {
         if low == high {
             (low, high) = (low - time::DAY / 2.0, high + time::DAY / 2.0);
-        } else if layers.iter().any(|layer| layer.mark.form == Form::Bar && layer.field(channel).is_some_and(|f| f.unit.is_none())) {
+        } else if layers
+            .iter()
+            .any(|layer| layer.mark.form == Form::Bar && layer.field(channel).is_some_and(|f| f.unit.is_none()))
+        {
             // Room for half a bar at both ends.
-            let more = (high - low) / layers.iter().map(|layer| layer.points.len()).max().unwrap_or(1).max(2) as f64 / 1.6;
+            let more =
+                (high - low) / layers.iter().map(|layer| layer.points.len()).max().unwrap_or(1).max(2) as f64 / 1.6;
             (low, high) = (low - more, high + more);
         }
         return Domain::Line { low, high, time, curve };

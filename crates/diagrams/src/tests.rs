@@ -129,8 +129,8 @@ fn spoilt_sources_do_no_harm() {
         };
         let mut bad: Vec<String> = Vec::new();
         const BITS: [&str; 24] = [
-            "\"", "(", ")", "[", "]", "{", "}", "-->", ":", ";", "\n", " ", "<", ">", "|", "end\n", "#", "-", "0", "1e309",
-            "Ж", "日本", "🙂", "\t",
+            "\"", "(", ")", "[", "]", "{", "}", "-->", ":", ";", "\n", " ", "<", ">", "|", "end\n", "#", "-", "0",
+            "1e309", "Ж", "日本", "🙂", "\t",
         ];
         for (name, kind, source) in gallery() {
             let letters: Vec<char> = source.chars().collect();
@@ -175,7 +175,10 @@ fn nothing_is_too_deep_or_too_long() {
         (Kind::Mermaid, format!("flowchart TD\n{}", many("A[", 20_000))),
         (Kind::Mermaid, format!("stateDiagram-v2\n{}", many("state a {\n", 4000))),
         (Kind::Mermaid, (0..300).map(|n| format!("{}x\n", many(" ", n))).fold("mindmap\n".into(), |a, b| a + &b)),
-        (Kind::Mermaid, (0..900).map(|n| format!("a{n} --> a{}\n", n * 7 % 90)).fold("graph LR\n".into(), |a, b| a + &b)),
+        (
+            Kind::Mermaid,
+            (0..900).map(|n| format!("a{n} --> a{}\n", n * 7 % 90)).fold("graph LR\n".into(), |a, b| a + &b),
+        ),
         (Kind::Mermaid, format!("zenuml\n{}", many("a.b() {\n", 5000))),
         (Kind::Mermaid, format!("block-beta\n{}", many("block:a\n", 5000))),
         (Kind::VegaLite, many("[", 100_000)),

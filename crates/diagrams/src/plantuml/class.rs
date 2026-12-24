@@ -8,12 +8,7 @@ use mermaid_svg::ast::{
 };
 
 use super::{Page, flow::link, named, plain, trim_marks};
-use crate::{
-    Drawing, Mistake, Style, mermaid,
-    mermaid::turn::relation,
-    paint::hex,
-    sequence::js::after,
-};
+use crate::{Drawing, Mistake, Style, mermaid, mermaid::turn::relation, paint::hex, sequence::js::after};
 
 pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
     let chart = read(page)?;

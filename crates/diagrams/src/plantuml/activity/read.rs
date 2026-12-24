@@ -93,7 +93,10 @@ fn closes(text: &str) -> bool {
     ) && small != "end"
         || small.starts_with("repeat while")
         || small.starts_with("repeatwhile")
-        || matches!(small.as_str(), "fork again" | "split again" | "forkagain" | "splitagain" | "endfork" | "endsplit" | "endmerge")
+        || matches!(
+            small.as_str(),
+            "fork again" | "split again" | "forkagain" | "splitagain" | "endfork" | "endsplit" | "endmerge"
+        )
 }
 
 /// `if (a) then (b)` as `if`, `a`, `then`, `b`.
@@ -206,7 +209,10 @@ impl Reader<'_> {
             }
             _ if text.starts_with('(') && text.ends_with(')') && text.chars().count() <= 6 => {
                 if text == "(*)" {
-                    return Err(Mistake::at(at, "the old activity syntax with (*) is not supported: use start and :step;"));
+                    return Err(Mistake::at(
+                        at,
+                        "the old activity syntax with (*) is not supported: use start and :step;",
+                    ));
                 }
                 Item::Spot(text[1..text.len() - 1].to_string())
             }
@@ -271,7 +277,9 @@ impl Reader<'_> {
                     self.take(&end);
                     Item::Fork { thin: kind == "split", ways }
                 }
-                kind @ ("partition" | "group" | "package" | "rectangle" | "card") if text.ends_with('{') || kind == "group" => {
+                kind @ ("partition" | "group" | "package" | "rectangle" | "card")
+                    if text.ends_with('{') || kind == "group" =>
+                {
                     let (name, ..) = trim_marks(text[kind.len()..].trim().trim_end_matches('{'));
                     let items = self.items()?;
                     self.take(&["}", "end group", "endgroup"]);
@@ -383,7 +391,9 @@ mod tests {
         let Item::If { question, yes, no } = &all[2] else { panic!() };
         assert_eq!((question.as_str(), yes.0.as_str(), &yes.1[0]), ("Ready (now)?", "yes", &action("a")));
         assert!(matches!(&no.1[0], Item::If { question, no, .. } if question == "maybe" && no.1 == [Item::Stop]));
-        assert!(matches!(&all[3], Item::While { yes, no, back: Some(back), .. } if yes == "ja" && no == "nein" && back == "d"));
+        assert!(
+            matches!(&all[3], Item::While { yes, no, back: Some(back), .. } if yes == "ja" && no == "nein" && back == "d")
+        );
         assert!(matches!(&all[4], Item::Repeat { yes, no, items, .. } if yes == "y" && no == "n" && items.len() == 1));
         assert!(matches!(&all[5], Item::Fork { ways, thin: false } if ways.len() == 2));
         assert_eq!(all[6], Item::Arrow("label".into()));

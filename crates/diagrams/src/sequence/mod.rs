@@ -399,8 +399,12 @@ impl<'a> Pen<'a> {
         if !self.chart.groups.is_empty() {
             self.y += if self.chart.groups.iter().any(|group| !group.text.is_empty()) { 26.0 } else { 8.0 };
         }
-        let late: Vec<usize> =
-            self.chart.steps.iter().filter_map(|step| if let Step::Create(who) = step { Some(*who) } else { None }).collect();
+        let late: Vec<usize> = self
+            .chart
+            .steps
+            .iter()
+            .filter_map(|step| if let Step::Create(who) = step { Some(*who) } else { None })
+            .collect();
         let bottom = self.y + self.head_high;
         for who in 0..self.heads.len() {
             if !late.contains(&who) {

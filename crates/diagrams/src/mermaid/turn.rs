@@ -60,8 +60,12 @@ pub fn chart(chart: &XyChartDiagram) -> Value {
     let order: Vec<String> = (0..chart.series.len()).map(name).collect();
     let layer = |at: usize| {
         let series = &chart.series[at];
-        let values: Vec<Value> =
-            series.values.iter().enumerate().map(|(n, value)| json!({ "x": place(n), "y": value, "s": name(at) })).collect();
+        let values: Vec<Value> = series
+            .values
+            .iter()
+            .enumerate()
+            .map(|(n, value)| json!({ "x": place(n), "y": value, "s": name(at) }))
+            .collect();
         let bar = series.kind == XySeriesKind::Bar;
         let mark = if bar { json!({ "type": "bar" }) } else { json!({ "type": "line" }) };
         let mut encoding = json!({
@@ -90,7 +94,8 @@ pub fn chart(chart: &XyChartDiagram) -> Value {
 
 /// Requirements as classes: their boxes grow with what is written in them.
 pub fn classes(chart: &RequirementDiagram, tools: &Tools) -> ClassDiagram {
-    let mut out = ClassDiagram { direction: chart.direction, class_defs: chart.class_defs.clone(), ..Default::default() };
+    let mut out =
+        ClassDiagram { direction: chart.direction, class_defs: chart.class_defs.clone(), ..Default::default() };
     let style = |name: &str| {
         let style = chart.node_styles.get(name).cloned().unwrap_or_default();
         (chart.node_classes.get(name).cloned().unwrap_or_default(), style)

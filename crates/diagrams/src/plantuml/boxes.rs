@@ -176,7 +176,8 @@ fn read(page: &Page, style: &Style) -> Result<FlowchartDiagram, Mistake> {
     }
     // A group with nothing in it is a thing like others.
     loop {
-        let empty = reader.chart.subgraphs.iter().position(|one| one.node_ids.is_empty() && one.child_subgraph_ids.is_empty());
+        let empty =
+            reader.chart.subgraphs.iter().position(|one| one.node_ids.is_empty() && one.child_subgraph_ids.is_empty());
         let Some(at) = empty else { break };
         let one = reader.chart.subgraphs.remove(at);
         for parent in &mut reader.chart.subgraphs {

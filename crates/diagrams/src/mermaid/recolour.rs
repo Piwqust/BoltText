@@ -143,16 +143,20 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
                 _ => {}
             }
         }
-        if rim && tag.name == "text" && tag.get("fill").and_then(read).is_some_and(|ink| ink == paint.soft || ink == paint.ink) {
+        if rim
+            && tag.name == "text"
+            && tag.get("fill").and_then(read).is_some_and(|ink| ink == paint.soft || ink == paint.ink)
+        {
             for (key, value) in [("stroke", hex(paint.paper)), ("stroke-width", "3".into())] {
                 tag.set(key, value);
             }
             tag.set("paint-order", "stroke".into());
         }
-        if !is_text && !marker {
-            if let Some(fill) = tag.get("fill").and_then(read) {
-                ground = fill;
-            }
+        if !is_text
+            && !marker
+            && let Some(fill) = tag.get("fill").and_then(read)
+        {
+            ground = fill;
         }
         if let Some(uml) = uml {
             if tag.name == "path"
@@ -210,9 +214,8 @@ fn swap(value: &str, line: bool, text: bool, marker: bool, ground: Rgb, paint: &
             _ => None,
         };
     }
-    const SANKEY: [&str; 10] = [
-        "#4e79a7", "#f28e2c", "#e15759", "#76b7b2", "#59a14f", "#edc949", "#af7aa1", "#ff9da7", "#9c755f", "#bab0ac",
-    ];
+    const SANKEY: [&str; 10] =
+        ["#4e79a7", "#f28e2c", "#e15759", "#76b7b2", "#59a14f", "#edc949", "#af7aa1", "#ff9da7", "#9c755f", "#bab0ac"];
     if let Some(at) = SANKEY.iter().position(|colour| *colour == value) {
         return Some(paint.hue(at));
     }
@@ -258,7 +261,10 @@ mod tests {
         let tools = Tools::new(&light());
         let svg = "<a href=\"http://x\"><rect x=\"1\" fill=\"#FFF5AD\" onclick=\"boo()\"/></a><text fill=\"#112233ff\">a</text>";
         let note = hex(tools.paint.note);
-        assert_eq!(recolour(svg, None, false, &tools), format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>"));
+        assert_eq!(
+            recolour(svg, None, false, &tools),
+            format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>")
+        );
     }
 
     #[test]

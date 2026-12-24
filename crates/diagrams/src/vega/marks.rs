@@ -24,7 +24,8 @@ pub struct Area {
 /// The greatest number that is shown as a size.
 pub fn most(layers: &[Layer]) -> Option<f64> {
     let all = layers.iter().flat_map(|layer| &layer.points).filter_map(|point| point.vals[SIZE].middle());
-    all.fold(None, |most: Option<f64>, value| Some(most.map_or(value, |most| most.max(value)))).filter(|most| *most > 0.0)
+    all.fold(None, |most: Option<f64>, value| Some(most.map_or(value, |most| most.max(value))))
+        .filter(|most| *most > 0.0)
 }
 
 pub fn radius(value: f64, most: f64) -> f32 {
@@ -192,7 +193,10 @@ pub fn draw(
                 let fixed = layer.field(SIZE).and_then(|field| field.value.as_ref()).and_then(number);
                 let size = match (point.vals[SIZE].middle(), most) {
                     (Some(value), Some(most)) => radius(value, most),
-                    _ => fixed.map(|size| size as f32).or(mark.size).map_or(4.0, |area| (area / PI).sqrt().clamp(0.8, 60.0)),
+                    _ => fixed
+                        .map(|size| size as f32)
+                        .or(mark.size)
+                        .map_or(4.0, |area| (area / PI).sqrt().clamp(0.8, 60.0)),
                 };
                 let hollow = mark.form == Form::Point && mark.filled != Some(true);
                 let shape = if hollow {
@@ -334,8 +338,7 @@ fn bar(canvas: &mut Canvas, (a, b): Reach, (from, to): (f32, f32), lying: bool, 
         };
     }
     let back = to - round * (to - from).signum();
-    let (a, b, from, to, back, c, d) =
-        (num(a), num(b), num(from), num(to), num(back), num(a + round), num(b - round));
+    let (a, b, from, to, back, c, d) = (num(a), num(b), num(from), num(to), num(back), num(a + round), num(b - round));
     let path = if lying {
         format!("M{from} {a}H{back}Q{to} {a} {to} {c}V{d}Q{to} {b} {back} {b}H{from}Z")
     } else {
