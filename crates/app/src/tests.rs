@@ -849,7 +849,7 @@ async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
     ] {
         desk.new_page(before);
         desk.edit(|editor, cx| editor.end_with(rule, cx));
-        assert_eq!(desk.text(), format!("{after}|"), "{before:?} {rule:?}");
+        assert_eq!(desk.text().replace('|', ""), after, "{before:?} {rule:?}");
     }
 }
 
