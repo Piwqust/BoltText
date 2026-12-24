@@ -180,10 +180,9 @@ pub fn remember(path: &Path, cx: &mut App) {
     recent.retain(|p| p != path);
     recent.insert(0, path.to_path_buf());
     recent.truncate(MOST_RECENT);
-    if !win::is_hidden() {
-        // For the list Windows shows on the button in the taskbar.
-        let path = path.to_path_buf();
-        cx.background_spawn(async move { win::add_to_jump_list(&path) }).detach();
+    // For the list Windows shows on the button in the taskbar.
+    if !win::is_hidden() && !cfg!(test) {
+        win::add_to_jump_list(path);
     }
 }
 

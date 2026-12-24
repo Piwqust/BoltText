@@ -1,7 +1,7 @@
 //! The two axes: from where to where they go, how long they are, and what is written beside them.
 
 use super::{
-    field::{Curve, Field, Kind, OFFSET, Val, X, X2, Y, Y2, number},
+    field::{Agg, Curve, Field, Kind, OFFSET, Val, X, X2, Y, Y2, number},
     read::{Form, Layer, Room, Spec},
     scale::{Scale, nice, ticks},
     stack, time,
@@ -125,6 +125,9 @@ impl Axis {
             }
             Domain::Line { low, high, curve, .. } => {
                 let count = count.unwrap_or((self.long / if flat { 64.0 } else { 42.0 }) as usize).max(2);
+                // There is no half of a record.
+                let whole = fields.iter().all(|field| matches!(field.agg, Some(Agg::Count | Agg::Distinct)));
+                let count = if whole { count.min((high - low).abs().max(1.0) as usize) } else { count };
                 let all = ticks(*low, *high, *curve, count, format).into_iter();
                 labels.all = all.filter_map(|(value, text)| Some((self.scale.place(value)?, vec![text]))).collect();
             }
