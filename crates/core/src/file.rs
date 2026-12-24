@@ -12,6 +12,7 @@ use std::{
 };
 
 use ropey::Rope;
+use serde::{Deserialize, Serialize};
 
 use crate::encoding::{Charset, LineEnding, Writer};
 
@@ -19,15 +20,49 @@ use crate::encoding::{Charset, LineEnding, Writer};
 const MOST_TEXT: u64 = 3 << 30;
 
 /// When a file was changed and how long it is: enough to notice that somebody else wrote it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Stamp {
-    modified: Option<SystemTime>,
+    /// Seconds since 1970, less than nothing before it, and billionths of a second more.
+    modified: Option<(i64, u32)>,
     pub len: u64,
 }
 
 impl Stamp {
     pub fn of(path: &Path) -> io::Result<Self> {
-        fs::metadata(path).map(|m| Self { modified: m.modified().ok(), len: m.len() })
+        fs::metadata(path).map(|meta| Self::from_meta(&meta))
+    }
+
+    fn from_meta(meta: &fs::Metadata) -> Self {
+        Self { modified: meta.modified().ok().map(moment), len: meta.len() }
+    }
+}
+
+fn moment(time: SystemTime) -> (i64, u32) {
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => (after.as_secs() as i64, after.subsec_nanos()),
+        // Some disks and archives have files from 1601.
+        Err(error) => {
+            let before = error.duration();
+            let more = (before.subsec_nanos() > 0) as u32;
+            (-(before.as_secs() as i64) - more as i64, more * 1_000_000_000 - before.subsec_nanos())
+        }
+    }
+}
+
+/// Whether the file lies in the cloud only. Whoever reads it has it downloaded.
+pub fn is_far_away(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+        };
+        let far = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+        std::os::windows::fs::MetadataExt::file_attributes(meta) & far != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
     }
 }
 
@@ -67,7 +102,7 @@ impl OpenedText {
 pub fn open(path: &Path, charset: Option<Charset>, home: Option<&str>) -> io::Result<Opened> {
     let mut file = File::open(path)?;
     let meta = file.metadata()?;
-    let stamp = Stamp { modified: meta.modified().ok(), len: meta.len() };
+    let stamp = Stamp::from_meta(&meta);
     let mut bytes = Vec::new();
     // The beginning alone tells a film from a text, whatever its size.
     (&mut file).take(64 * 1024).read_to_end(&mut bytes)?;
@@ -434,6 +469,52 @@ mod tests {
         // Only the name of the encoding is remembered with it.
         save(&path, &Rope::from_str(&read), Charset::UTF8, LineEnding::Lf).unwrap();
         assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_draft_whose_file_is_gone_still_knows_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, draft) = (dir.path().join("a.txt"), dir.path().join("1.txt"));
+        let samples: [(&str, &[u8]); 3] = [
+            ("UTF-8", b"\xD0 a log that was cut \xFF\n"),
+            ("windows-1253", b"\xC1\xAA\xD2 \xFF\n"),
+            ("UTF-16LE", b"\xFF\xFEa\0\x00\xD8b\0\n\0c"),
+        ];
+        for (name, bytes) in samples {
+            fs::write(&path, bytes).unwrap();
+            let Opened::Text(opened) = open(&path, Charset::by_name(name), None).unwrap() else {
+                panic!("this is text")
+            };
+            save(&draft, &opened.rope, Charset::UTF8, LineEnding::Lf).unwrap();
+            // What is remembered beside a draft.
+            let (bom, kept) = (opened.charset.bom, opened.charset.kept);
+            assert!(kept, "{name}");
+            fs::remove_file(&path).unwrap();
+            let text = Rope::from_str(&fs::read_to_string(&draft).unwrap());
+            let mut charset = Charset::by_name(name).unwrap();
+            (charset.bom, charset.kept) = (bom, kept);
+            save(&path, &text, charset, opened.ending).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stamp_can_be_written_down() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "a").unwrap();
+        let stamp = Stamp::of(&path).unwrap();
+        assert!(stamp.modified.is_some());
+        let of = |stamp: &Stamp| serde_json::from_str::<Stamp>(&serde_json::to_string(stamp).unwrap()).unwrap();
+        assert_eq!(of(&stamp), stamp);
+        let begin = SystemTime::UNIX_EPOCH;
+        // Windows counts in tenths of a millionth.
+        assert_eq!(moment(begin + Duration::new(5, 700)), (5, 700));
+        assert_eq!(moment(begin - Duration::from_secs(5)), (-5, 0));
+        assert_eq!(moment(begin - Duration::from_millis(5_250)), (-6, 750_000_000));
+        let old = Stamp { modified: Some(moment(begin - Duration::from_secs(11_644_473_600))), len: 1 };
+        assert_eq!(of(&old), old);
     }
 
     #[test]

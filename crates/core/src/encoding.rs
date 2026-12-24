@@ -25,8 +25,9 @@ pub struct Charset {
     kind: Kind,
     /// The file begins with a byte order mark.
     pub bom: bool,
-    /// Something in the file is no letter, and signs stand for it in the text.
-    kept: bool,
+    /// Something in the file is no letter: signs stand for it in the text and go back as bytes. Whoever keeps the text
+    /// apart from its file keeps this with it, or the signs are letters like any other.
+    pub kept: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

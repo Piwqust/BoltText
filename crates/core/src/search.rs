@@ -13,6 +13,7 @@ use ropey::Rope;
 use crate::{
     buffer::Lines as _,
     encoding::{Charset, LineEnding},
+    file::is_far_away,
     folder::Excluded,
 };
 
@@ -243,6 +244,10 @@ pub fn in_folders(
             if !entry.file_type().is_some_and(|t| t.is_file()) {
                 return WalkState::Continue;
             }
+            // Nobody who looks for a word wants a whole cloud downloaded.
+            if entry.metadata().is_ok_and(|meta| is_far_away(&meta)) {
+                return WalkState::Continue;
+            }
             let Ok(bytes) = std::fs::read(entry.path()) else { return WalkState::Continue };
             if !Charset::is_text(&bytes[..bytes.len().min(8192)]) {
                 return WalkState::Continue;
@@ -413,6 +418,30 @@ mod tests {
                 assert_eq!(&hit.shown[hit.marked.clone()], "слово", "{before} {space:?}");
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_the_cloud_is_not_fetched() {
+        use std::{
+            io::Write as _,
+            os::windows::fs::{MetadataExt as _, OpenOptionsExt as _},
+        };
+        const OFFLINE: u32 = 0x1000;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("here.txt"), "word").unwrap();
+        let far = dir.path().join("far.txt");
+        let mut file = std::fs::File::options().write(true).create_new(true).attributes(OFFLINE).open(&far).unwrap();
+        file.write_all(b"word").unwrap();
+        drop(file);
+        assert_ne!(std::fs::metadata(&far).unwrap().file_attributes() & OFFLINE, 0, "the disk takes the mark");
+        let found = std::sync::Mutex::new(Vec::new());
+        let query = Query { text: "word".into(), ..Query::default() };
+        let place = Where { folders: vec![dir.path().to_path_buf()], ..Where::default() };
+        in_folders(&place, &query, 100, &AtomicBool::new(false), |hits| found.lock().unwrap().push(hits.path)).unwrap();
+        assert_eq!(found.into_inner().unwrap(), [dir.path().join("here.txt")]);
+        // The list of files still has it.
+        assert_eq!(files(&place, 10).len(), 2);
     }
 
     #[test]
