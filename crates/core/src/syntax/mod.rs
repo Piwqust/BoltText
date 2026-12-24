@@ -303,7 +303,11 @@ impl Highlighter {
                 break;
             }
             let mut reader = Reader::new(&known);
-            let spans = self.lines_of(at).map(|line| reader.read_line(rope, line)).collect();
+            // One chunk of very long lines may take many times as long as there is: that is for the other thread too.
+            let last = until + budget;
+            let read = |line| (Instant::now() < last).then(|| reader.read_line(rope, line));
+            let spans: Option<Vec<LineSpans>> = self.lines_of(at).map(read).collect();
+            let Some(spans) = spans else { break };
             self.put(Parsed { chunk: at, spans: Some(spans), end: reader.known() });
             parsed = true;
             at += 1;
@@ -331,9 +335,8 @@ impl Highlighter {
         let chunk = &mut self.chunks[parsed.chunk];
         chunk.stale = false;
         chunk.rough = false;
-        if parsed.spans.is_some() {
-            chunk.spans = parsed.spans;
-        }
+        // Without new colours the old ones go all the same: they are those of the text before the edit.
+        chunk.spans = parsed.spans;
         if let Some(after) = self.chunks.get_mut(next)
             && after.start.as_ref() != Some(&parsed.end)
         {
@@ -418,7 +421,10 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::buffer::{Buffer, Doing, Selection};
+    use crate::{
+        buffer::{Buffer, Doing, Selection},
+        chance::chance,
+    };
 
     #[test]
     fn colours_come_back_after_a_look_far_away() {
@@ -499,6 +505,80 @@ mod tests {
             let (now, wanted) = (all(buffer.rope(), &mut highlighter), all(buffer.rope(), &mut fresh));
             assert!(now == wanted, "after the edit on line {line}");
         }
+    }
+
+    #[test]
+    fn colours_from_before_an_edit_are_not_kept_where_nobody_looked() {
+        let rust = Language::by_word("rust");
+        let mut buffer = Buffer::new(Rope::from_str(&"let a = 1;\n".repeat(CHUNK * 40)));
+        let mut highlighter = Highlighter::new(rust, buffer.rope().line_count());
+        all(buffer.rope(), &mut highlighter);
+        let nowhere = Selection::caret(0);
+        highlighter.edited(&buffer.edit(0..0, "/* ", nowhere, nowhere, Doing::Other));
+        // First far down, then in the middle.
+        settled(&mut highlighter, buffer.rope(), CHUNK * 35..CHUNK * 36);
+        settled(&mut highlighter, buffer.rope(), CHUNK * 10..CHUNK * 11);
+        for line in [CHUNK * 35, CHUNK * 10] {
+            let tokens: Vec<Token> = highlighter.spans(line).iter().map(|s| s.token).collect();
+            assert_eq!(tokens, [Token::Comment], "line {line}");
+        }
+    }
+
+    #[test]
+    fn any_edits_leave_the_colours_of_the_new_text() {
+        const PIECES: [(&str, [&str; 8]); 4] = [
+            ("rust", ["fn a() {\n", "/*", "*/", "\"", "}\n", "// x\n", "r#\"\n", "let b = 'c';\n"]),
+            ("html", ["<p>a</p>\n", "<script>\n", "</script>\n", "<!--", "-->\n", "<style>", "</style>", "a { b: c }\n"]),
+            ("python", ["def a():\n", "\"\"\"", "'", "# x\n", "    return 1\n", "f\"{", "}\"\n", "\n"]),
+            ("yaml", ["a: 1\n", "  b: |\n", "    text\n", "- c\n", "'", "\"", "# x\n", "---\n"]),
+        ];
+        for seed in 1..60 {
+            let mut next = chance(seed);
+            let (word, pieces) = PIECES[next(PIECES.len())];
+            let language = Language::by_word(word);
+            let text: String = (0..300 + next(600)).map(|_| pieces[next(pieces.len())]).collect();
+            let mut buffer = Buffer::new(Rope::from_str(&text));
+            let mut highlighter = Highlighter::new(language, buffer.rope().line_count());
+            all(buffer.rope(), &mut highlighter);
+            for _ in 0..8 {
+                let length = buffer.rope().len();
+                let start = next(length + 1);
+                let most = [1, 5, 400, 4000][next(4)];
+                let end = (start + next(most)).min(length);
+                let new: String = (0..[0, 1, 3, 300][next(4)]).map(|_| pieces[next(pieces.len())]).collect();
+                let nowhere = Selection::caret(0);
+                let change = buffer.edit(start..end, &new, nowhere, nowhere, Doing::Other);
+                highlighter.edited(&change);
+                let lines = buffer.rope().line_count();
+                let look = next(lines);
+                settled(&mut highlighter, buffer.rope(), look..(look + 50).min(lines));
+            }
+            let mut fresh = Highlighter::new(language, buffer.rope().line_count());
+            let (now, wanted) = (all(buffer.rope(), &mut highlighter), all(buffer.rope(), &mut fresh));
+            let first = now.iter().zip(&wanted).position(|(a, b)| a != b);
+            assert!(now.len() == wanted.len() && first.is_none(), "{word}, seed {seed}: line {first:?}");
+        }
+    }
+
+    #[test]
+    fn long_lines_do_not_hold_up_the_window() {
+        let rust = Language::by_word("rust");
+        let line = format!("{}\n", "let a = foo(1, \"x\"); ".repeat(270));
+        assert!(line.len() < LONG_LINE);
+        let text = line.repeat(CHUNK);
+        colour(rust, &line);
+        let start = Instant::now();
+        colour(rust, &text);
+        let whole = start.elapsed();
+        let rope = Rope::from_str(&text);
+        let mut highlighter = Highlighter::new(rust, rope.line_count());
+        let start = Instant::now();
+        let (parsed, job) = highlighter.settle(&rope, 0..CHUNK, whole / 20);
+        // Twice the time there was, and the line that was begun just before it was over.
+        assert!(start.elapsed() < whole / 3, "{:?} of {whole:?}", start.elapsed());
+        assert!(!parsed && job.is_some_and(|job| !job.is_empty()));
+        settled(&mut highlighter, &rope, 0..CHUNK);
+        assert!(!highlighter.spans(CHUNK - 1).is_empty());
     }
 
     #[test]
