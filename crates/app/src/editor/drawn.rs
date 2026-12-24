@@ -219,6 +219,10 @@ impl Env<'_> {
             let inside = &inlines[from.min(to)..to];
             let (flow, height) = self.paragraph(s, range, inside, paragraph.level, base, width);
             if flow.is_empty() {
+                // Nothing but `<br>` is empty rows.
+                let rows =
+                    self.block(flow, left, y, Rows { width: None, height, hang: false, along: Along::Start }).rows;
+                y += if rows.len() > 1 { height * rows.len() as f32 } else { 0.0 };
                 continue;
             }
             if number > 0 && y > 0.0 {

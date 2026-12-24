@@ -12,7 +12,7 @@ use folio_core::{
 use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
 
 use super::{
-    blocks::{Closed, Panel, Shown},
+    drawn::{Closed, Panel, Shown},
     layout::{Along, Bubble, Env, Face, Flow, LineLayout, Mark, Object, Plate, Rect, Rows, Style, Thing},
     math::Made,
 };

@@ -570,6 +570,7 @@ mod tests {
             [(Escape, "*".into()), (Math, "x^2".into()), (Emoji("😄"), ":smile:".into())]
         );
         assert_eq!(of("&copy; 2026"), [(Char('©'), "&copy;".into())]);
+        assert_eq!(of("one\\\ntwo"), [(Plain, "".into())]);
         assert_eq!(of("``a ` b``"), [(Code, "a ` b".into())]);
     }
 
@@ -694,7 +695,8 @@ mod tests {
             let doc = parse(text);
             (doc.maths.clone(), doc.headings.len(), doc.codes.len())
         };
-        assert_eq!(kinds_of("$$\na\n\n- b\n    c\n# d\n$$\nafter\n# e"), (vec![0..7], 1, 0));
+        let one = |lines: Range<usize>, headings| (Vec::from([lines]), headings, 0);
+        assert_eq!(kinds_of("$$\na\n\n- b\n    c\n# d\n$$\nafter\n# e"), one(0..7, 1));
         assert_eq!(kinds_of("a\n$$ x\n= 1 $$\n\n$$y$$\n"), (vec![1..3, 4..5], 0, 0));
         assert_eq!(kinds_of("$$\nnever closed\n\n# e"), (vec![], 1, 0));
         assert_eq!(kinds_of("it costs $$ here\n$$ there\n\n$$ x"), (vec![], 0, 0));

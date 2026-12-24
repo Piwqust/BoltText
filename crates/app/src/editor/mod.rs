@@ -3,8 +3,8 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
-mod blocks;
 mod commands;
+mod drawn;
 mod element;
 mod fold;
 mod heights;
@@ -48,13 +48,14 @@ use gpui_kit::{
 };
 use ropey::Rope;
 
+#[allow(unused_imports)] // What picture_at and picture_of tell others.
 pub use self::hover::PictureAt;
 use self::{
-    blocks::{Closed, Shown},
+    drawn::{Closed, Shown},
     element::EditorElement,
     fold::Folds,
     heights::Heights,
-    hover::{Hover, Press},
+    hover::Hover,
     layout::{Block, Env, Grid, LineLayout, Spot, Type},
     live::{Picture, Ways},
     math::Maths,

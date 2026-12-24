@@ -17,7 +17,7 @@ use resvg::{
     usvg::{self, fontdb},
 };
 
-use super::{Editor, blocks::Sketch, layout::Type};
+use super::{Editor, drawn::Sketch, layout::Type};
 use crate::theme::{self, Look};
 
 /// The time without a key after which a diagram is drawn anew.

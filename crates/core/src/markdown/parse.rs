@@ -219,6 +219,10 @@ impl<'a> Reader<'a> {
                     info.prefix = at + 3 + space.min(1) as u32;
                 }
             }
+            // A backslash at the end of a line says what the end of the line says already.
+            Event::HardBreak if self.text[range.start..].starts_with('\\') => {
+                self.mark(InlineKind::Plain, range.start..range.start + 1, 1, 0);
+            }
             Event::SoftBreak | Event::HardBreak | Event::Text(_) => {}
         }
     }

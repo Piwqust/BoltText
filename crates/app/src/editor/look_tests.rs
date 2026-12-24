@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use folio_core::{Selection, buffer::Lines as _};
 use gpui_kit::{AppContext as _, Context, TestAppContext, Window, point, px};
 
-use super::{Editor, blocks::Sketch, hover::Press, layout::Thing};
+use super::{Editor, drawn::Sketch, hover::Press, layout::Thing};
 use crate::{
     settings::{self, Settings},
     tests::{Desk, open},
