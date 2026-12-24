@@ -59,6 +59,15 @@ impl Editor {
         cx.notify();
     }
 
+    /// Folds the section the caret is in, or opens it.
+    pub fn fold_here(&mut self, cx: &mut Context<Self>) {
+        let line = self.caret_line();
+        let heading = self.doc.as_ref().and_then(|d| d.heading_of(line).map(|at| d.headings[at].line));
+        if let Some(line) = heading {
+            self.toggle_fold(line, cx);
+        }
+    }
+
     pub fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         self.folds.lines.clear();

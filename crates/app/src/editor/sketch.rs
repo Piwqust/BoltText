@@ -18,7 +18,10 @@ use resvg::{
 };
 
 use super::{Editor, drawn::Sketch, layout::Type};
-use crate::theme::{self, Look};
+use crate::{
+    picture::Source,
+    theme::{self, Look},
+};
 
 /// The time without a key after which a diagram is drawn anew.
 const PAUSE: Duration = Duration::from_millis(280);
@@ -59,6 +62,11 @@ impl Sketches {
 }
 
 impl Editor {
+    /// What is shown now for the block that begins in this line.
+    pub(super) fn sketch_of(&self, line: usize) -> Option<Rc<Sketch>> {
+        self.sketches.last.get(&line)?.sketch.clone()
+    }
+
     /// The picture of a diagram, or the one from before while the new one is drawn.
     pub(super) fn sketch(
         &mut self,
@@ -192,7 +200,15 @@ impl Asset for SvgFiles {
 /// An SVG as a picture no wider than `room` points.
 fn picture(svg: &str, room: f32, scale: f32) -> Result<Sketch, String> {
     let tree = usvg::Tree::from_str(svg, options()).map_err(|error| error.to_string())?;
-    raster(&tree, room, scale)
+    Ok(Sketch { svg: svg.into(), ..raster(&tree, room, scale)? })
+}
+
+/// A diagram to look at closely.
+pub(super) fn large(sketch: &Sketch, scale: f32) -> Source {
+    match picture(&sketch.svg, f32::MAX, scale) {
+        Ok(large) => Source::Drawn(large.image, (large.width, large.height)),
+        Err(_) => Source::Drawn(sketch.image.clone(), (sketch.width, sketch.height)),
+    }
 }
 
 fn raster(tree: &usvg::Tree, room: f32, scale: f32) -> Result<Sketch, String> {
@@ -216,7 +232,7 @@ fn raster(tree: &usvg::Tree, room: f32, scale: f32) -> Result<Sketch, String> {
     }
     let buffer = image::RgbaImage::from_raw(w, h, data).ok_or("too large")?;
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-    Ok(Sketch { image, width: width * share, height: height * share })
+    Ok(Sketch { image, svg: Arc::default(), width: width * share, height: height * share })
 }
 
 /// Our own fonts; those of the system are read when a letter is in none of them.

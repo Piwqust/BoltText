@@ -164,9 +164,9 @@ impl EditorElement {
             });
         });
         let editor = self.editor.clone();
-        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble {
-                editor.update(cx, |editor, cx| editor.mouse_up(cx));
+                editor.update(cx, |editor, cx| editor.mouse_let_go(event.position, window, cx));
             }
         });
         let (editor, over) = (self.editor.clone(), hitbox.clone());
@@ -568,7 +568,7 @@ impl Editor {
         if self.caret_move.is_none() {
             self.caret_seen = Some((head, to, tall));
         }
-        let shown = self.caret_on || self.drag.is_some();
+        let shown = (self.caret_on || self.drag.is_some()) && !self.reading;
         if shown && self.focus.is_focused(window) {
             picture.caret = Some(Rect { x: now.0.x, y: now.0.y, w: 2.0, h: now.1 });
         }

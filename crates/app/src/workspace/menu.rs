@@ -406,8 +406,11 @@ impl Workspace {
                 || of_file && !path
                 || no_folder
         };
+        let state = editor.filter(|e| e.is_markdown()).map(|e| e.format_state());
+        let written = commands::COMMANDS.iter().map(|c| c.id);
+        let written = written.filter(|id| state.as_ref().is_some_and(|s| s.is_on(id) == Some(true)));
         Facts {
-            on: switches.into_iter().filter(|s| s.1).map(|s| s.0).collect(),
+            on: switches.into_iter().filter(|s| s.1).map(|s| s.0).chain(written).collect(),
             idle: commands::COMMANDS.iter().filter(idle).map(|c| c.id).collect(),
             recent: cx.global::<desk::Desk>().recent.iter().take(12).cloned().collect(),
             theme: look(cx).name,

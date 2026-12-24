@@ -5,6 +5,7 @@
 mod board;
 pub mod figure;
 mod fit;
+mod git;
 mod recolour;
 mod sequence;
 pub mod turn;
@@ -189,6 +190,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
         Diagram::Timeline(chart) if !matches!(chart.direction.as_deref(), Some("TB" | "TD" | "BT")) => {
             return board::timeline(chart, &tools);
         }
+        Diagram::GitGraph(chart) => return git::draw(chart, &tools),
         Diagram::Journey(chart) => return board::journey(chart, &tools),
         Diagram::Kanban(chart) => return board::kanban(chart, &tools),
         Diagram::Requirement(chart) => diagram = Diagram::Class(turn::classes(chart, &tools)),
@@ -211,7 +213,7 @@ pub fn graph(mut diagram: Diagram, title: Option<&str>, style: &Style) -> Result
             | Diagram::Block(_)
             | Diagram::Architecture(_)
     );
-    let rim = matches!(diagram, Diagram::GitGraph(_) | Diagram::Sequence(_) | Diagram::Architecture(_));
+    let rim = matches!(diagram, Diagram::Sequence(_) | Diagram::Architecture(_));
     finish(&svg, title.filter(|_| titled), uml.as_ref(), rim, &tools)
 }
 

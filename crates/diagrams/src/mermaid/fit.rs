@@ -4,9 +4,7 @@
 
 use std::collections::HashMap;
 
-use mermaid_svg::ast::{
-    BlockItem, ClickAction, Diagram, GanttDiagram, GitEvent, MindmapNode, Style, TaskEnd, TaskStart,
-};
+use mermaid_svg::ast::{BlockItem, ClickAction, Diagram, GanttDiagram, MindmapNode, Style, TaskEnd, TaskStart};
 
 use super::{recolour::sure, uml};
 use crate::{
@@ -152,19 +150,6 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
                 for task in &mut section.tasks {
                     fit.line(&mut task.name, BOX, false);
                     forget(&mut task.click);
-                }
-            }
-        }
-        Diagram::GitGraph(chart) => {
-            // A branch is known by its name, so all its names have to change in the same way.
-            let name = |name: &mut String| fit.line(name, LINE, true);
-            name(&mut chart.config.main_branch_name);
-            for event in &mut chart.events {
-                match event {
-                    GitEvent::Branch { name: branch, .. } => name(branch),
-                    GitEvent::Checkout { name: branch } => name(branch),
-                    GitEvent::Merge { from, .. } => name(from),
-                    _ => {}
                 }
             }
         }

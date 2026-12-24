@@ -32,7 +32,7 @@ impl Card {
     }
 }
 
-fn title(canvas: &mut Canvas, text: Option<&str>, wide: &mut f32, tools: &Tools) -> f32 {
+pub fn title(canvas: &mut Canvas, text: Option<&str>, wide: &mut f32, tools: &Tools) -> f32 {
     let Some(text) = text.filter(|text| !text.trim().is_empty()) else { return PAD };
     let lines = tools.face.wrap(text, 16.0, true, (*wide - 2.0 * PAD).max(420.0));
     *wide = wide.max(tools.face.widest(&lines, 16.0, true) + 2.0 * PAD);

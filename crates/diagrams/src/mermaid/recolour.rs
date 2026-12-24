@@ -145,10 +145,8 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
                 _ => {}
             }
         }
-        // Bold are the names of branches, on a ground of their own.
         if rim
             && tag.name == "text"
-            && tag.get("font-weight") != Some("bold")
             && tag.get("fill").and_then(read).is_some_and(|ink| ink == paint.soft || ink == paint.ink)
         {
             for (key, value) in [("stroke", hex(paint.paper)), ("stroke-width", "3".into())] {

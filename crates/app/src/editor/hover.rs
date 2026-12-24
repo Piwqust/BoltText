@@ -3,6 +3,7 @@
 
 use std::{
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -17,10 +18,12 @@ use gpui_kit::{
 
 use super::{
     Editor, Placed,
+    drawn::Sketch,
     layout::{Mark, Rect, Thing},
     live::is_picture,
 };
 use crate::{
+    picture::Source,
     settings::Settings,
     theme::{Look, mix},
 };
@@ -191,6 +194,30 @@ impl Editor {
     pub fn picture_at(&self, position: Point<Pixels>) -> Option<PictureAt> {
         let (x, y) = self.in_text(position);
         self.pictures_on_screen().into_iter().find(|(rect, _)| rect.contains(x, y as f32)).map(|(_, picture)| picture)
+    }
+
+    /// The picture or the diagram under a point of the window, to be looked at alone.
+    pub(super) fn drawing_at(&self, position: Point<Pixels>, scale: f32) -> Option<Source> {
+        if let Some(picture) = self.picture_at(position) {
+            return self.local(&picture.address).filter(|path| path.is_file()).map(Source::File);
+        }
+        self.sketch_at(position).map(|sketch| super::sketch::large(&sketch, scale * 2.0))
+    }
+
+    fn sketch_at(&self, position: Point<Pixels>) -> Option<Rc<Sketch>> {
+        let doc = self.doc.as_ref().filter(|_| self.is_live())?;
+        let (x, y) = self.in_text(position);
+        let is_here = |p: &&Placed| {
+            let drawn = p.layout.drawn.is_some() && matches!(doc.line(p.number).kind, LineKind::Code { .. });
+            drawn && p.layout.pictures().iter().any(|r| r.contains(x, (y - p.y) as f32))
+        };
+        self.sketch_of(self.frame.lines.iter().find(is_here)?.number)
+    }
+
+    /// Whether a click with Ctrl, or any click while one reads, opens something here.
+    pub(super) fn is_drawing_at(&self, position: Point<Pixels>) -> bool {
+        self.sketch_at(position).is_some()
+            || self.picture_at(position).is_some_and(|p| self.local(&p.address).is_some_and(|path| path.is_file()))
     }
 
     /// The picture whose source holds this place, if it is on the screen.

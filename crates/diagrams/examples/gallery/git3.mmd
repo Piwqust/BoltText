@@ -1,0 +1,11 @@
+gitGraph BT:
+    commit id: "Первый" tag: "v1.0" tag: "v1.0-rc"
+    branch feature/user-authentication
+    commit id: "Add login form"
+    commit id: "Проверка пароля при входе" type: REVERSE
+    checkout main
+    branch hotfix
+    commit id: "fix"
+    checkout main
+    merge feature/user-authentication
+    cherry-pick id: "fix"
