@@ -263,8 +263,8 @@ async fn what_is_drawn_above_the_window_moves_nothing_in_it(cx: &mut TestAppCont
     desk.new_page(&format!("начало\n\n```mermaid\nflowchart\n{code}```\n\n{rest}"));
     desk.press("ctrl-home");
     // The block is drawn on another thread, and here it comes out as one large picture.
-    desk.look(|editor, _, _| {
-        editor.sketches.answer(Err("нет".into()));
+    desk.look(|editor, _, cx| {
+        editor.sketches.answer(Err("нет".into()), cx.background_executor().now());
         editor.epoch += 1;
     });
     desk.look(|editor, window, cx| {
@@ -283,9 +283,8 @@ async fn what_is_drawn_above_the_window_moves_nothing_in_it(cx: &mut TestAppCont
     let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
     let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(image)]));
     desk.look(|editor, _, cx| {
-        editor
-            .sketches
-            .answer(Ok(Sketch { image, svg: "".into(), paper: [255; 3], width: 400.0, height: 900.0 }.into()));
+        let sketch = Sketch { image, svg: "".into(), paper: [255; 3], width: 400.0, height: 900.0 };
+        editor.sketches.answer(Ok(sketch.into()), cx.background_executor().now());
         editor.epoch += 1;
         cx.notify();
     });

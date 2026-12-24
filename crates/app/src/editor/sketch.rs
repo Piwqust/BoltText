@@ -6,20 +6,18 @@ use std::{
     hash::{DefaultHasher, Hash as _, Hasher as _},
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, OnceLock},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{App, AppContext as _, Asset, Hsla, RenderImage, SharedString, Task};
 use letterpin_diagrams::{Kind, Style};
-use resvg::{
-    tiny_skia::{Color, Pixmap, Transform},
-    usvg::{self, fontdb},
-};
+use resvg::usvg;
 
 use super::{Editor, drawn::Sketch, layout::Type};
 use crate::{
-    picture::Source,
+    i18n::t,
+    picture::{self, Source},
     theme::{self, Look},
 };
 
@@ -27,8 +25,9 @@ use crate::{
 const PAUSE: Duration = Duration::from_millis(280);
 /// So many are kept.
 const MOST: usize = 64;
-/// More pixels than this in one direction no picture gets.
-const LARGEST: f32 = 6000.0;
+/// What did not come out is tried again after this time, and then each time after twice as long: the system may only have
+/// been busy, but a diagram that is too much for it is not to keep it at work.
+const AGAIN: Duration = Duration::from_secs(10);
 
 /// What there is to show for a block: the last picture that came out well, and what is wrong now.
 #[derive(Clone, Default)]
@@ -42,9 +41,22 @@ pub struct Drawn {
 
 pub type Done = Result<Rc<Sketch>, SharedString>;
 
+struct Made {
+    done: Done,
+    /// From when on it is tried again, and how long the wait was.
+    again: Instant,
+    wait: Duration,
+}
+
+impl Made {
+    fn new(done: Done, now: Instant, wait: Duration) -> Self {
+        Self { done, again: now + wait, wait }
+    }
+}
+
 #[derive(Default)]
 pub struct Sketches {
-    made: HashMap<u64, Done>,
+    made: HashMap<u64, Made>,
     /// By the first line of the block: what was shown for it last.
     last: HashMap<usize, Drawn>,
     /// What is being drawn for the block that begins in this line.
@@ -54,10 +66,10 @@ pub struct Sketches {
 #[cfg(test)]
 impl Sketches {
     /// Answers for the thread that draws.
-    pub fn answer(&mut self, done: Done) {
+    pub fn answer(&mut self, done: Done, now: Instant) {
         let keys: Vec<u64> = self.asked.values().map(|(key, _)| *key).chain(self.made.keys().copied()).collect();
         self.last.clear();
-        self.made.extend(keys.into_iter().map(|key| (key, done.clone())));
+        self.made.extend(keys.into_iter().map(|key| (key, Made::new(done.clone(), now, AGAIN))));
     }
 }
 
@@ -93,9 +105,16 @@ impl Editor {
         (style.dark, style.paper, style.panel, style.ink, style.accent).hash(&mut hash);
         (style.font_size.to_bits(), room.to_bits(), scale.to_bits()).hash(&mut hash);
         let key = hash.finish();
+        let now = cx.background_executor().now();
         let sketches = &mut self.sketches;
+        let mut wait = AGAIN;
+        if let Some(failed) = sketches.made.get(&key).filter(|made| made.done.is_err() && made.again <= now) {
+            wait = failed.wait * 2;
+            sketches.made.remove(&key);
+            sketches.asked.remove(&line);
+        }
         let last = sketches.last.entry(line).or_default();
-        if let Some(done) = sketches.made.get(&key) {
+        if let Some(Made { done, .. }) = sketches.made.get(&key) {
             sketches.asked.remove(&line);
             last.source = written;
             last.note = done.as_ref().err().cloned();
@@ -124,7 +143,8 @@ impl Editor {
                 if this.sketches.made.len() >= MOST {
                     this.sketches.made.clear();
                 }
-                this.sketches.made.insert(key, done.map(Rc::new).map_err(SharedString::from));
+                let done = done.map(Rc::new).map_err(SharedString::from);
+                this.sketches.made.insert(key, Made::new(done, cx.background_executor().now(), wait));
                 this.epoch += 1;
                 cx.notify();
             });
@@ -152,14 +172,8 @@ fn bytes(colour: Hsla) -> [u8; 3] {
 }
 
 fn draw(kind: Kind, source: &str, style: &Style, room: f32, scale: f32) -> Result<Sketch, String> {
-    let drawn = std::panic::catch_unwind(|| letterpin_diagrams::draw(kind, source, style)).unwrap_or_else(|_| {
-        Err(letterpin_diagrams::Mistake {
-            text: crate::i18n::t("cannot be drawn", "не получается нарисовать").into(),
-            line: None,
-        })
-    });
-    let drawing = drawn.map_err(|mistake| match mistake.line {
-        Some(line) => format!("{} {}: {}", crate::i18n::t("Line", "Строка"), line + 1, mistake.text),
+    let drawing = letterpin_diagrams::draw(kind, source, style).map_err(|mistake| match mistake.line {
+        Some(line) => format!("{} {}: {}", t("Line", "Строка"), line + 1, mistake.text),
         None => mistake.text,
     })?;
     picture(&drawing.svg, room, scale, style.paper)
@@ -186,121 +200,59 @@ impl Asset for SvgFiles {
     type Output = Option<Opened>;
 
     fn load(source: SvgFile, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        const LARGEST_FILE: u64 = 40 << 20;
-        async move {
-            let SvgFile(path, scale) = source;
-            std::fs::metadata(&path).ok().filter(|m| m.len() < LARGEST_FILE)?;
-            let tree = usvg::Tree::from_data(&std::fs::read(path).ok()?, options()).ok()?;
-            let picture = raster(&tree, f32::MAX, f32::from_bits(scale), None).ok()?;
-            Some((picture.image, (picture.width, picture.height)))
-        }
+        async move { picture::read_svg(source.0, f32::from_bits(source.1)) }
     }
 }
 
 /// An SVG as a picture no wider than `room` points.
 fn picture(svg: &str, room: f32, scale: f32, paper: [u8; 3]) -> Result<Sketch, String> {
-    let tree = usvg::Tree::from_str(svg, options()).map_err(|error| error.to_string())?;
+    let tree = usvg::Tree::from_str(svg, picture::svg_options()).map_err(|error| error.to_string())?;
+    let (width, height) = (tree.size().width(), tree.size().height());
+    let share = (room / width).min(1.0);
     // On its paper at once: over nothing the edges of white boxes come out grey when the picture is scaled.
-    Ok(Sketch { svg: svg.into(), paper, ..raster(&tree, room, scale, Some(paper))? })
+    let too_large = t("this diagram is too large for one picture", "эта схема слишком велика для одной картинки");
+    let image = picture::paint(&tree, share * scale, Some(paper)).ok_or(too_large)?;
+    Ok(Sketch { image, svg: svg.into(), paper, width: width * share, height: height * share })
 }
 
 /// A diagram to look at closely.
 pub(super) fn large(sketch: &Sketch, scale: f32) -> Source {
-    match picture(&sketch.svg, f32::MAX, scale, sketch.paper) {
-        Ok(large) => Source::Drawn(large.image, (large.width, large.height)),
-        Err(_) => Source::Drawn(sketch.image.clone(), (sketch.width, sketch.height)),
-    }
-}
-
-fn raster(tree: &usvg::Tree, room: f32, scale: f32, paper: Option<[u8; 3]>) -> Result<Sketch, String> {
-    let (width, height) = (tree.size().width(), tree.size().height());
-    let share = (room / width).min(1.0);
-    let sharp = (share * scale).min(LARGEST / width.max(height));
-    let pixels = |points: f32| ((points * sharp).ceil() as u32).max(1);
-    let mut pixmap = Pixmap::new(pixels(width), pixels(height)).ok_or("too large")?;
-    if let Some([r, g, b]) = paper {
-        pixmap.fill(Color::from_rgba8(r, g, b, 255));
-    }
-    resvg::render(tree, Transform::from_scale(sharp, sharp), &mut pixmap.as_mut());
-    let (w, h) = (pixmap.width(), pixmap.height());
-    let mut data = pixmap.take();
-    // GPUI wants blue first and colours that know nothing of how much of them there is.
-    for pixel in data.as_chunks_mut::<4>().0 {
-        let alpha = pixel[3] as u32;
-        if alpha > 0 && alpha < 255 {
-            for part in &mut pixel[..3] {
-                *part = ((*part as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
-            }
-        }
-        pixel.swap(0, 2);
-    }
-    let buffer = image::RgbaImage::from_raw(w, h, data).ok_or("too large")?;
-    let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-    Ok(Sketch {
-        image,
-        svg: Arc::default(),
-        paper: paper.unwrap_or_default(),
-        width: width * share,
-        height: height * share,
-    })
-}
-
-/// Our own fonts; those of the system are read when a letter is in none of them.
-fn options() -> &'static usvg::Options<'static> {
-    static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        let mut fonts = fontdb::Database::new();
-        for font in theme::FONTS {
-            fonts.load_font_source(fontdb::Source::Binary(Arc::new(font)));
-        }
-        fonts.set_sans_serif_family(theme::UI);
-        fonts.set_serif_family(theme::SERIF);
-        fonts.set_monospace_family(theme::MONO);
-        let own = usvg::FontResolver::default_font_selector();
-        let other = usvg::FontResolver::default_fallback_selector();
-        let resolver = usvg::FontResolver {
-            select_font: Box::new(move |font, fonts| {
-                let sans = fontdb::Query { families: &[fontdb::Family::SansSerif], ..Default::default() };
-                own(font, fonts).or_else(|| fonts.query(&sans))
-            }),
-            select_fallback: Box::new(move |letter, tried, fonts| {
-                other(letter, tried, fonts).or_else(|| {
-                    static ALL: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
-                    let mine = fonts.clone();
-                    *fonts = ALL
-                        .get_or_init(|| {
-                            let mut all = (*mine).clone();
-                            all.load_system_fonts();
-                            Arc::new(all)
-                        })
-                        .clone();
-                    other(letter, tried, fonts)
-                })
-            }),
-        };
-        usvg::Options {
-            fontdb: Arc::new(fonts),
-            font_family: theme::UI.into(),
-            font_resolver: resolver,
-            // A picture inside of the picture may be written into it, but no other file is read for it: the address
-            // could lead to another computer.
-            image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
-            ..Default::default()
-        }
-    })
+    let (image, size) = match picture(&sketch.svg, f32::MAX, scale, sketch.paper) {
+        Ok(large) => (large.image, (large.width, large.height)),
+        Err(_) => (sketch.image.clone(), (sketch.width, sketch.height)),
+    };
+    Source::Diagram { image, size, svg: sketch.svg.clone() }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use gpui_kit::TestAppContext;
 
-    #[test]
-    fn a_picture_reads_no_other_files() {
+    use super::*;
+    use crate::tests::{Desk, open};
+
+    #[gpui_kit::test]
+    async fn what_did_not_come_out_is_tried_again(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let other = dir.path().join("a.svg");
-        std::fs::write(&other, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>").unwrap();
-        let resolver = &options().image_href_resolver;
-        assert!((resolver.resolve_string)(other.to_str().unwrap(), options()).is_none());
+        let mut desk = open(dir.path(), &[], cx).await;
+        desk.new_page("```mermaid\nflowchart\n  A --> B\n```\n\nконец");
+        // Lays the lines out again, and says what is shown for the block.
+        let look = |desk: &mut Desk| {
+            desk.edit(|editor, cx| {
+                editor.epoch += 1;
+                cx.notify();
+            });
+            desk.settle();
+            let last = desk.edit(|editor, _| editor.sketches.last.get(&0).cloned()).expect("the block is on the screen");
+            (last.sketch.is_some(), last.note)
+        };
+        desk.edit(|editor, cx| editor.sketches.answer(Err("busy".into()), cx.background_executor().now()));
+        assert_eq!(look(&mut desk), (false, Some("busy".into())));
+        desk.cx.executor().advance_clock(AGAIN / 2);
+        assert_eq!(look(&mut desk), (false, Some("busy".into())), "not at once");
+        desk.cx.executor().advance_clock(AGAIN);
+        look(&mut desk);
+        assert_eq!(look(&mut desk), (true, None));
     }
 
     #[test]
