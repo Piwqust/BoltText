@@ -667,7 +667,7 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         desk.new_page(start);
         let mut history = History(seed, Vec::new());
         // Every other time as in a large text: it is parsed on another thread, behind the keys.
-        editor::PARSED_AT_ONCE.store(if seed % 2 == 0 { 0 } else { 300 * 1024 }, std::sync::atomic::Ordering::Relaxed);
+        editor::PARSED_AT_ONCE.set(if seed % 2 == 0 { 0 } else { 300 * 1024 });
         for _ in 0..250 {
             let step = if dice(3) == 0 { Err(TEXTS[dice(TEXTS.len())]) } else { Ok(KEYS[dice(KEYS.len())]) };
             history.1.push(format!("{step:?}"));
@@ -700,7 +700,7 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         // The first step back of all is the text itself coming into the page.
         assert_eq!(desk.text(), "|");
     }
-    editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
+    editor::PARSED_AT_ONCE.set(300 * 1024);
 }
 
 #[gpui_kit::test]

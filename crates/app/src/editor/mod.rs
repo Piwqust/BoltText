@@ -30,6 +30,7 @@ mod tags;
 mod tools;
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     ops::Range,
@@ -37,7 +38,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -78,8 +79,11 @@ use crate::{
 
 /// A longer line is laid out in rows of so many letters each, and only the rows on the screen.
 const LONG_LINE: usize = 32 * 1024;
-/// A Markdown text up to this size is parsed at every key press; a larger one on another thread.
-pub static PARSED_AT_ONCE: AtomicUsize = AtomicUsize::new(300 * 1024);
+thread_local! {
+    /// A Markdown text up to this size is parsed at every key press; a larger one on another thread. Tests change it, each
+    /// for itself.
+    pub static PARSED_AT_ONCE: Cell<usize> = const { Cell::new(300 * 1024) };
+}
 /// A longer text is searched on another thread.
 const FOUND_AT_ONCE: usize = 4 << 20;
 /// More places than this are replaced by writing that part of the text anew.
@@ -641,7 +645,7 @@ impl Editor {
             }
         }
         if let Some(doc) = &mut self.doc
-            && self.buffer.rope().len() > PARSED_AT_ONCE.load(Ordering::Relaxed)
+            && self.buffer.rope().len() > PARSED_AT_ONCE.get()
         {
             Arc::make_mut(doc).shift(changes, self.buffer.rope());
             self.refold();
@@ -669,7 +673,7 @@ impl Editor {
             return;
         }
         let rope = self.rope().clone();
-        if rope.len() <= PARSED_AT_ONCE.load(Ordering::Relaxed) {
+        if rope.len() <= PARSED_AT_ONCE.get() {
             self.doc = Some(Arc::new(markdown::parse_with(&rope.to_string(), self.syntax)));
             self.parsing = None;
             self.refold();
@@ -688,6 +692,7 @@ impl Editor {
                 if this.buffer.version() == version && this.syntax == syntax {
                     this.doc = Some(Arc::new(doc));
                     this.refold();
+                    this.reveal_caret();
                     this.guess_heights();
                     this.epoch += 1;
                     cx.emit(EditorEvent::Moved);

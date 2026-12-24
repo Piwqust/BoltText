@@ -496,7 +496,9 @@ async fn folding_goes_along_with_writing(cx: &mut TestAppContext) {
     ];
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
-    for seed in 1..=4_u64 {
+    for seed in 1..=8_u64 {
+        // Every other time as in a large text, which is parsed on another thread.
+        super::PARSED_AT_ONCE.set(if seed % 2 == 0 { 0 } else { 300 * 1024 });
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = |sides: usize| {
             state ^= state << 13;
@@ -530,4 +532,5 @@ async fn folding_goes_along_with_writing(cx: &mut TestAppContext) {
             assert!(!hidden, "seed {seed}: the caret is out of sight after {}", done.join(", "));
         }
     }
+    super::PARSED_AT_ONCE.set(300 * 1024);
 }

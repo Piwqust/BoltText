@@ -658,7 +658,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
         };
         // Every other time as in a large text, which is parsed on another thread.
         let at_once = if seed % 2 == 0 { 0 } else { 300 * 1024 };
-        crate::editor::PARSED_AT_ONCE.store(at_once, std::sync::atomic::Ordering::Relaxed);
+        crate::editor::PARSED_AT_ONCE.set(at_once);
         desk.new_page(start);
         let mut history = crate::tests::History(seed, Vec::new());
         for _ in 0..150 {
@@ -764,5 +764,5 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
             });
         }
     }
-    crate::editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
+    crate::editor::PARSED_AT_ONCE.set(300 * 1024);
 }
