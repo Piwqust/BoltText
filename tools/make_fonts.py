@@ -12,8 +12,8 @@ from fontTools.varLib import instancer
 
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
-user = Path(sys.argv[1])  # the folder with Inter and JetBrains Mono
-serif = Path(sys.argv[2])  # the folder with Noto Serif
+user = Path(sys.argv[2])  # the folder with Inter and JetBrains Mono
+serif = Path(sys.argv[3])  # the folder with Noto Serif
 
 KEEP = [
     (0x20, 0x7E), (0xA0, 0x24F), (0x250, 0x2FF), (0x300, 0x36F), (0x370, 0x3FF), (0x400, 0x52F),
