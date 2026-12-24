@@ -161,7 +161,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                 }
                 "key" => {
                     let key = if mac { crate::commands::same_on_mac(words[1]) } else { words[1].to_string() };
-                    let stroke = Keystroke::parse(&key).expect("a key");
+                    let stroke = Keystroke::parse_with_os(&key, crate::commands::system()).expect("a key");
                     let _ = window.update(cx, move |_, window, cx| window.dispatch_keystroke(stroke, cx));
                 }
                 "type" => {

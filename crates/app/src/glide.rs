@@ -111,7 +111,7 @@ impl Glide {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext as _, Context, InteractiveElement as _, Modifiers, ParentElement as _, PlatformInput, Render,
+        Context, InteractiveElement as _, Modifiers, ParentElement as _, PlatformInput, Render,
         StatefulInteractiveElement as _, TestAppContext, VisualTestContext, div, test::TestWindowExt as _,
     };
 

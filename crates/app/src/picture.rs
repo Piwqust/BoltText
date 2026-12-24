@@ -47,8 +47,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("right", Right, here),
         KeyBinding::new("up", Up, here),
         KeyBinding::new("down", Down, here),
-        KeyBinding::new(&crate::commands::here("ctrl-c"), CopyPicture, here),
-        KeyBinding::new(&crate::commands::here("ctrl-s"), SavePicture, here),
+        KeyBinding::new(crate::commands::here_for_good("ctrl-c"), CopyPicture, here),
+        KeyBinding::new(crate::commands::here_for_good("ctrl-s"), SavePicture, here),
         KeyBinding::new("escape", Close, here),
     ]);
 }

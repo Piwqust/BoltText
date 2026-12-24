@@ -86,9 +86,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", tree::Press, tree),
         KeyBinding::new("f2", tree::Rename, tree),
         KeyBinding::new("delete", tree::Remove, tree),
-        KeyBinding::new(&crate::commands::here("ctrl-c"), tree::Copy, tree),
-        KeyBinding::new(&crate::commands::here("ctrl-x"), tree::Cut, tree),
-        KeyBinding::new(&crate::commands::here("ctrl-v"), tree::Paste, tree),
+        KeyBinding::new(crate::commands::here_for_good("ctrl-c"), tree::Copy, tree),
+        KeyBinding::new(crate::commands::here_for_good("ctrl-x"), tree::Cut, tree),
+        KeyBinding::new(crate::commands::here_for_good("ctrl-v"), tree::Paste, tree),
         KeyBinding::new("escape", tree::Leave, Some("Tree > Input")),
         KeyBinding::new("escape", tree::Leave, tree),
     ]);

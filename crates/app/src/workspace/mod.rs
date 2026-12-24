@@ -470,7 +470,7 @@ impl Workspace {
         let (file, heading) =
             address.split_once('#').map_or((address.as_str(), None), |(f, h)| (f, Some(h.to_string())));
         if file.is_empty() {
-            let wanted = desk::plain(&heading.unwrap_or_default());
+            let wanted = bolttext_core::html::plain(&heading.unwrap_or_default());
             let line = editor.read(cx).doc().and_then(|doc| {
                 line_of(doc.headings.iter().map(|heading| (heading.title.as_str(), heading.line)), &wanted)
             });

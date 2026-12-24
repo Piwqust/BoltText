@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(find(r"one\ntwo", true).len(), 400_000);
         assert_eq!(find("two\none", false).len(), 399_999);
         // Only the end of the text is its end.
-        assert_eq!(find(r"\n\z", true), [text.len() - 1..text.len()]);
+        assert_eq!(find(r"\n\z", true), [Range { start: text.len() - 1, end: text.len() }]);
         assert_eq!(find(r"\Aone", true).len(), 1);
         assert_eq!(find("^one$", true).len(), 400_000);
         assert_eq!(find("x*", true).len(), 0, "nothing is not found");

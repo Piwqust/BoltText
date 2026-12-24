@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: first-${{ github.ref }}
+  group: first-${{ github.sha }}
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: never

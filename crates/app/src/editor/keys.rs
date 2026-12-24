@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, KeyBinding, actions};
 
-use crate::commands::here;
+use crate::commands::here_for_good;
 
 actions!(
     editor,
@@ -120,7 +120,7 @@ pub fn bind(cx: &mut App) {
     let editor = Some("Editor");
     macro_rules! keys {
         ($($key:literal => $action:ident),* $(,)?) => {
-            cx.bind_keys([$(KeyBinding::new(&here($key), $action, editor)),*])
+            cx.bind_keys([$(KeyBinding::new(here_for_good($key), $action, editor)),*])
         };
     }
     keys!(

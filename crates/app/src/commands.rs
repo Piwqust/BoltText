@@ -545,6 +545,11 @@ pub fn here(key: &str) -> String {
     if cfg!(target_os = "macos") { for_mac(key) } else { key.to_string() }
 }
 
+/// The same, for a key that is bound for good: GPUI wants its name for as long as the program runs. There are a few dozen.
+pub fn here_for_good(key: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { Box::leak(for_mac(key).into_boxed_str()) } else { key }
+}
+
 /// The system the keys are written for.
 pub fn system() -> OperatingSystem {
     if cfg!(windows) {

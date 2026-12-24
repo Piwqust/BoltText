@@ -116,8 +116,8 @@ pub fn open(page: Page, _window: &mut Window, cx: &mut App) {
         }
         cx.bind_keys([
             KeyBinding::new("escape", Leave, Some("Preferences")),
-            KeyBinding::new(&crate::commands::here("ctrl-w"), Leave, Some("Preferences")),
-            KeyBinding::new(&crate::commands::here("ctrl-f"), Search, Some("Preferences")),
+            KeyBinding::new(crate::commands::here_for_good("ctrl-w"), Leave, Some("Preferences")),
+            KeyBinding::new(crate::commands::here_for_good("ctrl-f"), Search, Some("Preferences")),
         ]);
         let hidden = win::is_hidden();
         let zoom = cx.global::<Settings>().interface_zoom;
