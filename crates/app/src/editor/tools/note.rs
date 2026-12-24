@@ -92,7 +92,6 @@ impl Editor {
         let (at, accent) = (note.at.clone(), look.accent);
         let way = if note.found.is_some() { t("Go to", "Перейти") } else { t("Create", "Создать") };
         let card = card(look)
-            .max_w(u(340.0))
             .p(u(5.0))
             .pl(u(12.0))
             .flex()
@@ -100,8 +99,7 @@ impl Editor {
             .gap(u(8.0))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .max_w(u(270.0))
                     .py(u(3.0))
                     .line_height(u(19.0))
                     .text_color(if written { look.ink } else { look.soft })

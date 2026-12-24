@@ -449,6 +449,18 @@ impl Editor {
                 edits.cut(d.inner.end..d.full.end);
             }
         }
+        if format == Format::Code {
+            // In code the marks of other formats would be letters like any other.
+            let inside = |d: &&Dress| {
+                let mark =
+                    matches!(d.what, What::Is(f) if f != Format::Code && f != Format::Math) || d.what == What::Span;
+                mark && piece.start <= d.full.start && d.full.end <= piece.end
+            };
+            for d in dresses.iter().filter(inside) {
+                edits.cut(d.full.start..d.inner.start);
+                edits.cut(d.inner.end..d.full.end);
+            }
+        }
         let literal = matches!(format, Format::Code | Format::Math);
         let others: Vec<&Dress> = dresses.iter().filter(|d| d.what != What::Is(format)).collect();
         for part in self.uncrossed(piece, &others, literal) {

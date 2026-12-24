@@ -11,7 +11,9 @@ pub struct Emoji {
 pub fn find(query: &str, most: usize) -> Vec<Emoji> {
     let query = query.to_lowercase();
     let mut found: Vec<(usize, usize, Emoji)> = Vec::new();
-    for emoji in emojis::iter() {
+    // Windows draws the flags of countries as two letters.
+    let is_country = |sign: &str| sign.starts_with(|c| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c));
+    for emoji in emojis::iter().filter(|e| !is_country(e.as_str())) {
         let best = emoji
             .shortcodes()
             .filter_map(|name| {

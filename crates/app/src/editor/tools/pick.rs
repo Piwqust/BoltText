@@ -157,18 +157,24 @@ pub(super) fn languages(query: &str) -> Vec<(String, String, Vec<usize>)> {
     if query.is_empty() {
         return all.map(|(word, title)| (word, title, Vec::new())).collect();
     }
-    let mut found: Vec<(i32, (String, String, Vec<usize>))> = all
+    let found: Vec<(i32, (String, String, Vec<usize>))> = all
         .enumerate()
         .filter_map(|(at, (word, title))| {
-            let exact = if word == query || title.eq_ignore_ascii_case(query) { 1000 } else { 0 };
+            let exact = if word == query || title.eq_ignore_ascii_case(query) { 300 } else { 0 };
             let usual = if at < USUAL.len() { 40 } else { 0 };
             let by_title = fuzzy(&title, query);
             let score = by_title.as_ref().map(|f| f.0).max(fuzzy(&word, query).map(|f| f.0))?;
             Some((score + exact + usual, (word, title, by_title.map(|f| f.1).unwrap_or_default())))
         })
         .collect();
+    best_first(found)
+}
+
+/// Without letters strewn over a long name, if there is a real find beside them.
+fn best_first<T>(mut found: Vec<(i32, T)>) -> Vec<T> {
     found.sort_by_key(|(score, _)| -score);
-    found.into_iter().map(|(_, one)| one).collect()
+    let best = found.first().map_or(0, |f| f.0);
+    found.into_iter().filter(|(score, _)| *score * 3 >= best).map(|(_, one)| one).collect()
 }
 
 impl Editor {
@@ -340,7 +346,7 @@ impl Editor {
         if query.is_empty() {
             return rows.into_iter().map(|(entry, _)| entry).collect();
         }
-        let mut found: Vec<(i32, Entry)> = rows
+        let found: Vec<(i32, Entry)> = rows
             .into_iter()
             .filter_map(|(entry, words)| {
                 let by_title = fuzzy(&entry.title, query);
@@ -353,10 +359,7 @@ impl Editor {
                 Some((score, Entry { group: None, places, ..entry }))
             })
             .collect();
-        found.sort_by_key(|(score, _)| -score);
-        // Letters strewn over a long name are no find beside a real one.
-        let best = found.first().map_or(0, |f| f.0);
-        found.into_iter().filter(|(score, _)| *score * 3 >= best).map(|(_, entry)| entry).collect()
+        best_first(found)
     }
 
     pub(super) fn pick_key(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -529,7 +532,10 @@ impl Editor {
         let info = doc.line(line);
         let text = self.rope().line_text(line);
         let after_slash = info.kind == LineKind::Text && &text[info.prefix as usize..] == "/";
-        let empty = info.kind == LineKind::Blank && info.item.is_none() && self.selection.head == self.end_of(line);
+        // The line that only parts two paragraphs is no empty paragraph.
+        let apart = (line == 0 || self.is_empty_line(line - 1)) && self.is_empty_line(line + 1);
+        let empty =
+            info.kind == LineKind::Blank && info.item.is_none() && apart && self.selection.head == self.end_of(line);
         let inside = doc.blocks_at(line).iter().any(|b| matches!(b.kind, BlockKind::Code(_) | BlockKind::Html));
         if !(empty && !inside && self.empty_formula(line).is_none()) && !after_slash {
             return;
@@ -551,7 +557,7 @@ impl Editor {
             Float::new(&cx.entity(), hint, move |e, own, window, cx| {
                 let spot = e.window_spot(at, window, cx)?;
                 let y = spot.center().y - own.height / 2.0;
-                Some(point(spot.left() + px(if after_slash { 5.0 } else { 1.0 }), y.round()))
+                Some(point(spot.left() + px(if after_slash { 6.0 } else { 3.0 }), y.round()))
             })
             .into_any_element(),
         );

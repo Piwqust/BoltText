@@ -76,6 +76,8 @@ pub(super) struct Tools {
     /// The bar over the selection is shown, and its colours.
     bar: bool,
     colours: bool,
+    /// Where the bar was drawn last.
+    bar_box: Bounds<Pixels>,
     /// The selection is being made with the keys: the bar waits until it is finished.
     by_keys: bool,
     waiting: Option<Task<()>>,
@@ -297,10 +299,13 @@ impl Editor {
         }
         if let Some(range) = self.lost_picture_at(point) {
             self.ask_for_picture(Some(range), window, cx);
+            // The keys go to the window that has opened, not to the text that was pressed.
+            window.prevent_default();
             return true;
         }
         if let Some(line) = self.code_name_at(point) {
             self.ask_for_language(line, window, cx);
+            window.prevent_default();
             return true;
         }
         if self.take_text(at, point, cx) {

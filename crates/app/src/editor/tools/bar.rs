@@ -102,26 +102,47 @@ impl Editor {
                 this.clear_format(cx);
                 this.tools.bar = true;
             })));
-        let palette = opened.then(|| self.palette(state.ink.as_deref(), state.ground.as_deref(), look, cx));
-        let whole = div().flex().flex_col().items_center().gap(u(5.0)).child(bar).children(palette);
-        all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, whole), move |e, own, window, cx| {
-                let height = f32::from(e.frame.bounds.size.height);
-                let strips = e.strips(&selection, false, height, window, cx);
-                let top = strips.iter().map(|r| r.y).fold(f32::MAX, f32::min);
-                let bottom = strips.iter().map(|r| r.y + r.h).fold(f32::MIN, f32::max);
-                if top > bottom || bottom < 0.0 || top > height {
-                    return None;
-                }
-                let first = strips.iter().filter(|r| r.y < top + 4.0);
-                let (from, to) = first.fold((f32::MAX, f32::MIN), |(a, b), r| (a.min(r.x), b.max(r.x + r.w)));
-                let (left, _) = e.column();
-                let corner = point(left + px(from), e.frame.bounds.top() + px(top.max(0.0)));
-                let target = Bounds::new(corner, size(px(to - from), px(bottom.min(height) - top.max(0.0))));
-                Some(beside(e.frame.bounds, target, own, (Side::Above, Along::Middle, 7.0)))
-            })
-            .into_any_element(),
-        );
+        let editor = cx.entity();
+        let lines = selection.clone();
+        let whole = fade(self.tools.number, bar);
+        let bar = Float::new(&editor, whole, move |e, own, window, cx| {
+            let target = e.selection_box(&lines, window, cx)?;
+            let place = beside(e.frame.bounds, target, own, (Side::Above, Along::Middle, 7.0));
+            e.tools.bar_box = Bounds::new(place, own);
+            Some(place)
+        });
+        all.push(bar.into_any_element());
+        if !opened {
+            return;
+        }
+        // The bar stays where it is: its colours go to the other side of the selection, or below both.
+        let palette = self.palette(state.ink.as_deref(), state.ground.as_deref(), look, cx);
+        let palette = Float::new(&editor, fade(self.tools.number + 1, palette), move |e, own, window, cx| {
+            let target = e.selection_box(&selection, window, cx)?.union(&e.tools.bar_box);
+            Some(beside(e.frame.bounds, target, own, (Side::Below, Along::Middle, 6.0)))
+        });
+        all.push(palette.into_any_element());
+    }
+
+    /// Where the selection is in the window: as tall as all of it, as wide as its first row.
+    fn selection_box(
+        &mut self,
+        selection: &Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let height = f32::from(self.frame.bounds.size.height);
+        let strips = self.strips(selection, false, height, window, cx);
+        let top = strips.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+        let bottom = strips.iter().map(|r| r.y + r.h).fold(f32::MIN, f32::max);
+        if top > bottom || bottom < 0.0 || top > height {
+            return None;
+        }
+        let first = strips.iter().filter(|r| r.y < top + 4.0);
+        let (from, to) = first.fold((f32::MAX, f32::MIN), |(a, b), r| (a.min(r.x), b.max(r.x + r.w)));
+        let (left, _) = self.column();
+        let corner = point(left + px(from), self.frame.bounds.top() + px(top.max(0.0)));
+        Some(Bounds::new(corner, size(px(to - from), px(bottom.min(height) - top.max(0.0)))))
     }
 
     /// The colours of the letters in the first row, those of the ground below.

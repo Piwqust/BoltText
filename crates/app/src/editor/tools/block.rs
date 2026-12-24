@@ -245,16 +245,16 @@ impl Editor {
         self.edit_lines(edits, cx);
     }
 
-    /// What the block with these lines can be turned into.
-    fn turns(&self, kind: BlockKind, empty: bool, cx: &Context<Self>) -> Vec<&'static str> {
-        let alerts = cx.global::<Settings>().alerts;
-        let alerts: &[&str] = if alerts { ALERTS } else { &[] };
+    /// What such a block can be turned into, row by row.
+    fn turns(&self, kind: BlockKind, cx: &Context<Self>) -> Vec<Vec<&'static str>> {
+        let alerts = if cx.global::<Settings>().alerts { ALERTS.to_vec() } else { Vec::new() };
         match kind {
-            BlockKind::Paragraph if empty => [HEADINGS, LISTS, &["paragraph.quote"], alerts].concat(),
-            BlockKind::Paragraph => [HEADINGS, LISTS, &["paragraph.quote"], alerts].concat(),
-            BlockKind::Heading(_) => HEADINGS.to_vec(),
-            BlockKind::List(_) => LISTS.to_vec(),
-            BlockKind::Quote | BlockKind::Alert(_) => [&["paragraph.plain", "paragraph.quote"], alerts].concat(),
+            BlockKind::Paragraph => vec![HEADINGS.to_vec(), [LISTS, &["paragraph.quote"]].concat(), alerts],
+            BlockKind::Heading(_) => vec![HEADINGS.to_vec()],
+            BlockKind::List(_) => vec![LISTS.to_vec()],
+            BlockKind::Quote | BlockKind::Alert(_) => {
+                vec![[vec!["paragraph.plain", "paragraph.quote"], alerts].concat()]
+            }
             _ => Vec::new(),
         }
     }
@@ -265,15 +265,17 @@ impl Editor {
         let first = lines.start;
         let Some(doc) = self.doc.clone() else { return };
         let Some((kind, now)) = self.kind_of(&doc, &lines) else { return };
-        let turns = self.turns(kind, false, cx);
+        let turns = self.turns(kind, cx);
         let turns = (!turns.is_empty()).then(|| {
-            let buttons = turns.into_iter().map(|id| {
+            let mut turn = |id: &'static str| {
                 let lines = lines.clone();
                 command_button(id, id == now, look, cx)
                     .size(u(30.0))
                     .on_click(cx.listener(move |this, _, _, cx| this.turn_into(lines.clone(), id, cx)))
-            });
-            div().flex().flex_wrap().w(u(212.0)).p(u(1.0)).children(buttons.collect::<Vec<_>>())
+            };
+            let rows =
+                turns.into_iter().map(|row| div().flex().children(row.into_iter().map(&mut turn).collect::<Vec<_>>()));
+            div().flex().flex_col().gap(u(2.0)).p(u(1.0)).children(rows.collect::<Vec<_>>())
         });
         let key = |id: &str| commands::by_id(id).map(|c| commands::shown_key(c, cx)).unwrap_or_default();
         let meta = kind == BlockKind::Meta;
@@ -286,7 +288,7 @@ impl Editor {
         let none = SharedString::default;
         let red = look.red;
         let card = card(look)
-            .w(u(224.0))
+            .w(u(236.0))
             .p(u(5.0))
             .when(turns.is_some(), |c| c.children(turns).child(line(look)))
             .when(!meta, |c| {
@@ -327,7 +329,7 @@ impl Editor {
             .child(item(
                 "new",
                 IconName::CornerDownLeft,
-                t("New paragraph below", "Новый абзац ниже"),
+                t("New paragraph", "Новый абзац"),
                 key("edit.create-paragraph"),
                 |e, lines, _, cx| {
                     e.with_block(&lines, false, cx);
