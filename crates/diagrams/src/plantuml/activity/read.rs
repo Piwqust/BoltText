@@ -71,9 +71,21 @@ pub fn read(page: &Page) -> Result<Vec<Item>, Mistake> {
     let mut reader = Reader { lines: &page.lines, at: 0, deep: 0 };
     let items = reader.items()?;
     match reader.now() {
-        Some(text) => Err(Mistake::at(reader.line(), &format!("{} has no beginning", short(text)))),
+        Some(text) => Err(Mistake::at(
+            reader.line(),
+            &format!("{} has no beginning", short(text)),
+            &format!("у {} нет начала", short(text)),
+        )),
         None => Ok(items),
     }
+}
+
+fn old(line: usize) -> Mistake {
+    Mistake::at(
+        line,
+        "the old activity syntax with (*) is not supported: use start and :step;",
+        "старая запись с (*) не поддерживается: пишите start и :шаг;",
+    )
 }
 
 fn short(text: &str) -> String {
@@ -162,7 +174,7 @@ impl Reader<'_> {
     fn items(&mut self) -> Result<Vec<Item>, Mistake> {
         self.deep += 1;
         if self.deep > DEEP {
-            return Err(Mistake::at(self.line(), "this is nested too deeply"));
+            return Err(Mistake::too_deep(self.line()));
         }
         let mut items = Vec::new();
         // The steps of the lane that is open.
@@ -216,15 +228,12 @@ impl Reader<'_> {
             }
             _ if text.starts_with('(') && text.ends_with(')') && text.chars().count() <= 6 => {
                 if text == "(*)" {
-                    return Err(Mistake::at(
-                        at,
-                        "the old activity syntax with (*) is not supported: use start and :step;",
-                    ));
+                    return Err(old(at));
                 }
                 Item::Spot(text[1..text.len() - 1].to_string())
             }
             _ if text.starts_with("(*)") || text.contains("-->") => {
-                return Err(Mistake::at(at, "the old activity syntax with (*) is not supported: use start and :step;"));
+                return Err(old(at));
             }
             _ => match word(&text).as_str() {
                 "if" => self.choice(&text)?,
@@ -237,7 +246,7 @@ impl Reader<'_> {
                     }
                     self.take(&["endswitch"]);
                     if cases.is_empty() {
-                        return Err(Mistake::at(at, "a switch needs a case"));
+                        return Err(Mistake::at(at, "a switch needs a case", "для switch нужен хотя бы один case"));
                     }
                     Item::Switch { question, cases }
                 }
@@ -315,7 +324,11 @@ impl Reader<'_> {
                     };
                     Item::Note { left, text: said }
                 }
-                _ => return Err(Mistake::at(at, "expected a step like :text; or a word like if, while, fork")),
+                _ => return Err(Mistake::at(
+                        at,
+                        "expected a step like :text; or a word like if, while, fork",
+                        "здесь должен быть шаг вида :текст; или слово вроде if, while, fork",
+                    )),
             },
         }))
     }
@@ -358,7 +371,7 @@ impl Reader<'_> {
             // One question inside the no of the other.
             self.deep += 1;
             if self.deep > DEEP {
-                return Err(Mistake::at(self.line(), "this is nested too deeply"));
+                return Err(Mistake::too_deep(self.line()));
             }
             let inside = self.choice(&other)?;
             self.deep -= 1;

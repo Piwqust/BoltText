@@ -188,6 +188,39 @@ fn spoilt_sources_do_no_harm() {
     });
 }
 
+/// Lines of one example between those of another, as somebody has them who puts two together.
+#[test]
+fn mixed_sources_do_no_harm() {
+    bare(|| {
+        let mut seed = 11 + rounds() as u64;
+        let mut next = move |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below.max(1)
+        };
+        let all = gallery();
+        let mut bad: Vec<String> = Vec::new();
+        for (name, kind, source) in &all {
+            let same: Vec<&String> = all.iter().filter(|other| other.1 == *kind).map(|other| &other.2).collect();
+            for _ in 0..rounds() {
+                let mut lines: Vec<&str> = source.lines().collect();
+                let other: Vec<&str> = same[next(same.len())].lines().collect();
+                for _ in 0..1 + next(6) {
+                    let (from, long) = (next(other.len()), 1 + next(3));
+                    // The first line says what it is.
+                    let at = 1 + next(lines.len());
+                    let some = other[from..(from + long).min(other.len())].iter().copied();
+                    lines.splice(at.min(lines.len())..at.min(lines.len()), some);
+                }
+                let mixed = lines.join("\n");
+                if catch_unwind(AssertUnwindSafe(|| _ = try_one(name, *kind, &mixed))).is_err() {
+                    bad.push(format!("{name}:\n{mixed}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} of them, the first is {}", bad.len(), bad[0]);
+    });
+}
+
 /// `DIAGRAM_ROUNDS=5000` looks longer for trouble.
 fn rounds() -> usize {
     std::env::var("DIAGRAM_ROUNDS").ok().and_then(|rounds| rounds.parse().ok()).unwrap_or(60)
@@ -276,6 +309,82 @@ fn what_somebody_writes_stays_text() {
     let source = "graph TD\nA[\"<a href='http://x'>l</a>\"]\nclick A \"http://y\"\nstyle A fill:url(http://z)";
     let drawing = draw(Kind::Mermaid, source, &light()).unwrap();
     assert!(!drawing.svg.replace("http://www.w3.org", "").contains("http"));
+}
+
+/// Whatever a source talks the drawing into, an exported page must not run it or load it.
+#[test]
+fn nothing_reaches_out_of_a_drawing() {
+    let own = "\"/><script>boo()</script><image href='file:///c:/x.png'/><rect x=\"";
+    for source in [
+        format!("C4Context\nPerson(a, \"A\")\nUpdateElementStyle(a, $bgColor={own}, $fontColor=\"url(http://x/y)\")"),
+        "C4Context\nPerson(a, \"A\")\nUpdateElementStyle(a, $bgColor=\"url(http://x/y)\", $borderColor=\"url(//x/y)\")".into(),
+        format!("gantt\ntodayMarker stroke:url(http://x);{own}\nsection a\nb: 3d"),
+        format!("flowchart LR\nA[<span style='color:url(http://x)'>a</span>] --> B[{own}]\nstyle A fill:{own}"),
+        format!("sankey-beta\na,b,1\n%%{{init: {{'sankey': {{'linkColor': '{own}'}}}}}}%%"),
+        "---\nconfig:\n  sankey:\n    linkColor: 'url(http://x/y)'\n---\nsankey-beta\na,b,1".into(),
+        format!("block-beta\na[\"x\"]\nstyle a fill:{own}"),
+    ] {
+        let Ok(drawing) = draw(Kind::Mermaid, &source, &light()) else { continue };
+        let svg = drawing.svg.replace("http://www.w3.org", "").to_lowercase();
+        for bad in ["<script", "<image", " href=", "=\"url(http", "=\"url(//", " onload", "javascript:"] {
+            assert!(!svg.contains(bad), "{bad} in the drawing of\n{source}\n{svg}");
+        }
+    }
+}
+
+/// An exported page has all drawings in it, and `url(#…)` finds the first thing of that name on the page.
+#[test]
+fn two_drawings_share_no_names() {
+    let names = |source: &str| -> Vec<String> {
+        let svg = draw(Kind::Mermaid, source, &light()).unwrap().svg;
+        let names: Vec<String> =
+            svg.split(" id=\"").skip(1).map(|rest| rest.split('"').next().unwrap().to_string()).collect();
+        for name in svg.split("=\"url(#").skip(1).map(|rest| rest.split(')').next().unwrap()) {
+            assert!(names.iter().any(|own| own == name), "{name} is nowhere in {svg}");
+        }
+        names
+    };
+    let (one, two) = (names("sankey-beta\na,b,1\nb,c,1"), names("sankey-beta\nx,y,1\ny,z,1"));
+    assert!(!one.is_empty() && one.iter().all(|name| !two.contains(name)), "{one:?} {two:?}");
+}
+
+/// A few kilobytes that would fill the memory, or go through all names for each name.
+#[test]
+fn many_small_things_take_neither_room_nor_time() {
+    let people: String = (0..5000).map(|n| format!("actor a{n}\n")).collect();
+    let rows: Vec<String> = (0..20_000).map(|n| format!("{{\"a\":\"n{n}\",\"b\":{n}}}")).collect();
+    let rows = rows.join(",");
+    let field = |name: &str, kind: &str| format!("{{\"field\":\"{name}\",\"type\":\"{kind}\"}}");
+    let chart = format!(
+        "{{\"data\":{{\"values\":[{rows}]}},\"mark\":\"bar\",\"encoding\":{{\"x\":{},\"y\":{},\"color\":{}}}}}",
+        field("a", "nominal"),
+        field("b", "quantitative"),
+        field("a", "nominal")
+    );
+    let numbers = format!("{{\"data\":{{\"values\":[{}1]}},\"mark\":\"bar\",\"encoding\":{{}}}}", "1,".repeat(1_500_000));
+    for (kind, source) in [
+        (Kind::PlantUml, format!("{people}{}", "...\n".repeat(10_000))),
+        (Kind::Sequence, "A->B: x\n".repeat(200_000)),
+        (Kind::Flowchart, "a=>start: x\n".repeat(100_000)),
+        (Kind::PlantUml, format!("class A\n{}", "package x {\nclass B\n".repeat(4000))),
+        (Kind::VegaLite, chart),
+        (Kind::VegaLite, numbers),
+    ] {
+        let start = Instant::now();
+        let drawn = draw(kind, &source, &light());
+        let head: String = source.chars().take(40).collect();
+        if let Err(mistake) = &drawn {
+            assert!(!mistake.text.contains("takes too long"), "{kind:?} {head}");
+        }
+        assert!(start.elapsed().as_secs_f32() < 3.0, "{kind:?} {head}: {:?}", start.elapsed());
+    }
+}
+
+/// Letters of icon fonts stand for boxes and figures while a drawing is made; somebody may have them in his text.
+#[test]
+fn icons_of_fonts_are_no_figures() {
+    let drawing = draw(Kind::Mermaid, "flowchart LR\nA[\u{E100} person] --> B[\u{E200}]", &light()).unwrap();
+    assert!(drawing.svg.contains("person"), "{}", drawing.svg);
 }
 
 #[test]

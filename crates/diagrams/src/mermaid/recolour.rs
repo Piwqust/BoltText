@@ -21,6 +21,26 @@ pub fn sure(colour: Rgb) -> String {
     hex(colour) + SURE
 }
 
+/// What a drawing consists of. A drawing may stand in an exported page, so nothing else gets through, whatever the text
+/// of a diagram has talked the crate into: no script, no address.
+const TAGS: [&str; 16] = [
+    "circle", "clipPath", "defs", "ellipse", "g", "line", "linearGradient", "marker", "path", "polygon", "polyline",
+    "radialGradient", "rect", "stop", "text", "tspan",
+];
+const PARTS: [&str; 52] = [
+    "clip-path", "cx", "cy", "d", "dominant-baseline", "dx", "dy", "fill", "fill-opacity", "fill-rule", "font-family",
+    "font-size", "font-style", "font-weight", "gradientUnits", "height", "id", "marker-end", "marker-start",
+    "markerHeight", "markerUnits", "markerWidth", "offset", "opacity", "orient", "paint-order", "points", "r", "refX",
+    "refY", "rx", "ry", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-linecap",
+    "stroke-linejoin", "stroke-opacity", "stroke-width", "text-anchor", "text-decoration", "transform", "viewBox",
+    "width", "x", "x1", "x2", "xml:space", "y", "y1", "y2",
+];
+
+/// Only something else in the same drawing may be pointed to.
+fn is_ours((key, value): &(&str, String)) -> bool {
+    PARTS.contains(key) && (!value.to_ascii_lowercase().contains("url(") || value.starts_with("url(#"))
+}
+
 struct Tag<'a> {
     name: &'a str,
     parts: Vec<(&'a str, String)>,
@@ -78,6 +98,8 @@ pub struct Care {
     /// Text lies on lines and gets a rim in the colour of the page.
     pub rim: bool,
     pub cells: Option<Cells>,
+    /// Empty paper to the right of the last bar goes.
+    pub tight: bool,
     /// Notes of several lines. In the drawing one letter stands for each.
     pub notes: Vec<Vec<String>>,
 }
@@ -101,7 +123,7 @@ pub fn recolour(body: &str, care: &Care, tools: &Tools) -> String {
         rest = &rest[at + end + 1..];
         if inside.starts_with('/') {
             marker &= inside != "/marker";
-            if inside != "/a" {
+            if TAGS.contains(&inside[1..].trim()) {
                 out.push('<');
                 out.push_str(inside);
                 out.push('>');
@@ -110,9 +132,8 @@ pub fn recolour(body: &str, care: &Care, tools: &Tools) -> String {
         }
         let mut tag = Tag::read(inside);
         match tag.name {
-            "a" => continue,
-            // Shadows, and what a pointer would be told.
-            "filter" | "title" | "desc" | "style" => {
+            // Shadows, what a pointer would be told, and what does something.
+            "filter" | "title" | "desc" | "style" | "script" | "foreignObject" => {
                 if !tag.single {
                     let close = format!("</{}>", tag.name);
                     rest = rest.find(&close).map_or("", |at| &rest[at + close.len()..]);
@@ -133,9 +154,11 @@ pub fn recolour(body: &str, care: &Care, tools: &Tools) -> String {
                 }
                 tag.set("markerUnits", "userSpaceOnUse".into());
             }
+            // What is inside of a link stays.
+            name if !TAGS.contains(&name) => continue,
             _ => {}
         }
-        tag.parts.retain(|(key, _)| !matches!(*key, "filter" | "onclick" | "class" | "style" | "cursor"));
+        tag.parts.retain(is_ours);
         for (_, value) in &mut tag.parts {
             // Empty parts of a chart have no place, and a drawing with such a number cannot be read.
             for odd in ["NaN", "inf"] {
@@ -357,6 +380,15 @@ mod tests {
             recolour(svg, &Care::default(), &tools),
             format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>")
         );
+    }
+
+    #[test]
+    fn only_what_is_drawn_gets_through() {
+        let tools = Tools::new(&light());
+        let clean = |svg: &str| recolour(svg, &Care::default(), &tools);
+        assert_eq!(clean("<script>boo()</script><g onload=\"boo()\"><path d=\"M0 0\"/></g>"), "<g><path d=\"M0 0\"/></g>");
+        assert_eq!(clean("<image href=\"file:///c:/x.png\"/><rect x=\"1\" fill=\"url(http://x)\"/>"), "<rect x=\"1\"/>");
+        assert_eq!(clean("<rect fill=\"url(#grad)\"/>"), "<rect fill=\"url(#grad)\"/>");
     }
 
     #[test]

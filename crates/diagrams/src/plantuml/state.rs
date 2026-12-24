@@ -10,7 +10,7 @@ use mermaid_svg::{
     parse,
 };
 
-use super::{Page, flow::link, named, plain, trim_marks};
+use super::{Page, find, flow::link, named, plain, trim_marks};
 use crate::{Drawing, Mistake, Style, mermaid};
 
 #[derive(Default)]
@@ -83,7 +83,7 @@ pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
             let (head, ..) = trim_marks(head);
             let small = head.to_lowercase();
             let side = if small.starts_with("left") { "left" } else { "right" };
-            if let Some(who) = small.find(" of ").map(|at| head[at + 4..].to_string()) {
+            if let Some(who) = find(&head, " of ").map(|at| head[at + 4..].to_string()) {
                 let who = reader.name(&who);
                 reader.write(at, &format!("note {side} of {who} : {}", said.replace(['\n', ':'], " ")));
             }
@@ -125,7 +125,7 @@ pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
             let (from, ..) = trim_marks(from);
             let (to, ..) = trim_marks(to);
             if from.is_empty() || to.is_empty() {
-                return Err(Mistake::at(at, "an arrow needs a state at both ends"));
+                return Err(Mistake::at(at, "an arrow needs a state at both ends", "на обоих концах стрелки нужно состояние"));
             }
             let (from, to) = (reader.name(&from), reader.name(&to));
             let mut arrow = format!("{from} --> {to}");
@@ -138,7 +138,11 @@ pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
             let name = reader.name(name);
             reader.said.entry(name.clone()).or_default().push(plain(said.trim()));
         } else {
-            return Err(Mistake::at(at, "expected a state or an arrow between two states"));
+            return Err(Mistake::at(
+                at,
+                "expected a state or an arrow between two states",
+                "здесь должно быть состояние или стрелка между двумя состояниями",
+            ));
         }
     }
     for _ in 0..deep {
@@ -151,10 +155,11 @@ pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
     let before = head.lines().count();
     let source = head + &reader.out;
     let mut chart = parse(&source).map_err(|error| match error {
-        ParseError::Syntax { message, line, .. } => {
-            Mistake { text: message, line: reader.from.get(line.saturating_sub(before + 1)).copied() }
+        ParseError::Syntax { kind, message, line } => {
+            let line = reader.from.get(line.saturating_sub(before + 1)).copied();
+            Mistake { line, ..mermaid::syntax(kind, &message, 0) }
         }
-        other => Mistake::new(&other.to_string()),
+        _ => Mistake::failed(),
     })?;
     if let Diagram::State(chart) = &mut chart {
         for state in &mut chart.states {

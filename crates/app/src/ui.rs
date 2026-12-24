@@ -210,11 +210,24 @@ pub fn icon(name: IconName, size: f32) -> gpui_kit::Svg {
 pub fn long_hint(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyView + 'static {
-    let text = text.into();
+    let text: SharedString = text.into();
     move |window, cx| {
-        let text = text.clone();
+        let home = home_folder().map(|home| home.display().to_string());
+        let text = SharedString::from(paths_to_read(&text, home.as_deref()));
         Tooltip::element(move |_, _| div().max_w(u(460.0)).child(text.clone())).build(window, cx)
     }
+}
+
+/// Lines with paths: the home folder is "~", and a path may be broken where a folder ends, not in the middle of a name.
+fn paths_to_read(text: &str, home: Option<&str>) -> String {
+    let is_end = |rest: &str| rest.is_empty() || rest.starts_with(['/', '\\']);
+    let short = |line: &str| match home.and_then(|home| line.strip_prefix(home)).filter(|rest| is_end(rest)) {
+        Some(rest) => format!("~{rest}"),
+        None => line.to_string(),
+    };
+    let text = text.split('\n').map(short).collect::<Vec<_>>().join("\n");
+    // Nobody sees this letter, but a line may end after it.
+    text.replace('\\', "\\\u{200B}").replace('/', "/\u{200B}")
 }
 
 pub fn file_icon(kind: FileKind) -> IconName {
@@ -268,4 +281,19 @@ pub fn marked(text: SharedString, places: &[usize], colour: gpui_kit::Hsla) -> i
         }
     }
     gpui_kit::StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style)).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_paths_are_broken_between_folders() {
+        let read = |text: &str| paths_to_read(text, Some("C:\\Users\\me")).replace('\u{200B}', "|");
+        assert_eq!(read("C:\\Users\\me\\notes\\a.md"), "~\\|notes\\|a.md");
+        assert_eq!(read("C:\\Users\\me"), "~");
+        assert_eq!(read("C:\\Users\\meg\\a.md"), "C:\\|Users\\|meg\\|a.md");
+        assert_eq!(read("D:\\x\nC:\\Users\\me\\y"), "D:\\|x\n~\\|y");
+        assert_eq!(paths_to_read("/home/me/a", Some("/home/me")), "~/\u{200B}a");
+    }
 }

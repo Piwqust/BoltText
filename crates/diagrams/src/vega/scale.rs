@@ -1,5 +1,7 @@
 //! From values to places: scales with steps for names, and lines for numbers and dates.
 
+use std::collections::HashMap;
+
 use super::{
     field::{Curve, Val, plain},
     time,
@@ -7,9 +9,10 @@ use super::{
 
 #[derive(Clone, Debug)]
 pub enum Scale {
-    /// Names, one step each.
+    /// Names, one step each, and which step belongs to whom.
     Names {
-        names: Vec<String>,
+        places: HashMap<String, usize>,
+        count: usize,
         from: f32,
         to: f32,
     },
@@ -22,13 +25,21 @@ pub enum Scale {
     },
 }
 
+/// Where each name stands among the others. One that comes twice stands where it came first.
+pub fn places(names: &[String]) -> HashMap<String, usize> {
+    let mut places = HashMap::with_capacity(names.len());
+    for (at, name) in names.iter().enumerate() {
+        places.entry(name.clone()).or_insert(at);
+    }
+    places
+}
+
 impl Scale {
     pub fn at(&self, value: &Val) -> Option<f32> {
         match self {
-            Self::Names { names, .. } => {
+            Self::Names { places, .. } => {
                 let Val::Name(name) = value else { return None };
-                let place = names.iter().position(|other| other == name)?;
-                Some(self.first() + self.step() * place as f32)
+                Some(self.first() + self.step() * *places.get(name)? as f32)
             }
             Self::Line { .. } => self.place(value.middle()?),
         }
@@ -42,7 +53,7 @@ impl Scale {
     /// From one name to the next. It has a sign: up is less.
     pub fn step(&self) -> f32 {
         match self {
-            Self::Names { names, from, to } => (to - from) / names.len().max(1) as f32,
+            Self::Names { count, from, to, .. } => (to - from) / (*count).max(1) as f32,
             Self::Line { .. } => 0.0,
         }
     }

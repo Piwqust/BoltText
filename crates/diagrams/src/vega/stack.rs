@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use super::{
     field::{COLOUR, Curve, DETAIL, Field, OFFSET, Sort, Stack, Val, X, X2, Y, Y2},
     read::{Form, Layer},
+    scale::places,
 };
 
 /// Puts bars and areas of one place on top of each other, the first name at the top as in the legend.
-pub fn stack(layer: &mut Layer, colours: &[String]) {
+pub fn stack(layer: &mut Layer, colours: &HashMap<String, usize>) {
     if !matches!(layer.mark.form, Form::Bar | Form::Area) || layer.field(X2).is_some() || layer.field(Y2).is_some() {
         return;
     }
@@ -24,7 +25,7 @@ pub fn stack(layer: &mut Layer, colours: &[String]) {
         return;
     }
     let rank = |val: &Val| match val {
-        Val::Name(name) => colours.iter().position(|other| other == name).unwrap_or(usize::MAX),
+        Val::Name(name) => colours.get(name).copied().unwrap_or(usize::MAX),
         _ => 0,
     };
     let mut order: Vec<usize> = (0..layer.points.len()).collect();
@@ -88,13 +89,15 @@ pub fn names(layers: &[Layer], channel: usize) -> Vec<String> {
             None => names.sort(),
         }
         if !first.order.is_empty() {
-            names.sort_by_key(|name| first.order.iter().position(|other| other == name).unwrap_or(usize::MAX));
+            let order = places(&first.order);
+            names.sort_by_key(|name| order.get(name).copied().unwrap_or(usize::MAX));
         }
     }
     match sort {
         Sort::Down => names.reverse(),
         Sort::List(list) => {
-            names.sort_by_key(|name| list.iter().position(|other| other == name).unwrap_or(usize::MAX));
+            let order = places(list);
+            names.sort_by_key(|name| order.get(name).copied().unwrap_or(usize::MAX));
         }
         Sort::Channel(by, down) => {
             let mut sums: HashMap<&str, f64> = HashMap::new();
