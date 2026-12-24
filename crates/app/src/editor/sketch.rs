@@ -294,11 +294,11 @@ mod tests {
     #[test]
     fn a_drawing_becomes_a_picture_that_fits() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="#ff0000"/><text x="10" y="50" font-family="Inter" font-size="20">Привет</text></svg>"##;
-        let sketch = picture(svg, 200.0, 2.0).unwrap();
+        let sketch = picture(svg, 200.0, 2.0, [255; 3]).unwrap();
         assert_eq!((sketch.width, sketch.height), (200.0, 50.0));
         assert_eq!(sketch.image.size(0).width.0, 400);
         assert_eq!(sketch.image.as_bytes(0).unwrap()[..4], [0, 0, 255, 255], "blue, green, red, all of it");
         assert!(sketch.image.as_bytes(0).unwrap().chunks(4).any(|p| p[2] < 128), "the letters are there");
-        assert!(picture("<svg", 200.0, 1.0).is_err());
+        assert!(picture("<svg", 200.0, 1.0, [255; 3]).is_err());
     }
 }

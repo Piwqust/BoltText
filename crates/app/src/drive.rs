@@ -4,6 +4,7 @@
 //! ```text
 //! size 1280 820 · open path · do ToggleLive · theme Midnight dark · set text_size 18
 //! click x y [count] [ctrl|shift] [right] · move x y · drag x1 y1 x2 y2 · wheel x y lines
+//! press x y · pull x y · release x y (the parts of a drag, for a picture of it)
 //! window last (the steps after it go to the window opened last) · window main
 //! key ctrl-f · type some text · wait 300 · shot file.bmp · frames 120 (scrolls and tells how long a frame took)
 //! ```
@@ -128,6 +129,12 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     }
                     send(window, up(to, MouseButton::Left, 1, modifiers), cx);
                 }
+                "press" => {
+                    send(window, moved(at(1), None, modifiers), cx);
+                    send(window, down(at(1), MouseButton::Left, 1, modifiers), cx);
+                }
+                "pull" => send(window, moved(at(1), Some(MouseButton::Left), modifiers), cx),
+                "release" => send(window, up(at(1), MouseButton::Left, 1, modifiers), cx),
                 "wheel" => {
                     send(window, wheel(at(1), ScrollDelta::Lines(point(0.0, number(3))), modifiers), cx);
                     rest = 500;

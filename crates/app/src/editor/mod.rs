@@ -25,6 +25,7 @@ mod pairs;
 mod pictures;
 mod sketch;
 pub mod spelling;
+mod tables;
 mod tags;
 mod tools;
 
@@ -51,9 +52,9 @@ use folio_core::{
     syntax::{self, Highlighter, Language, LineSpans},
 };
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, EventEmitter, FocusHandle, Focusable, ImgResourceLoader,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource, Styled as _, Task,
-    WeakEntity, Window, div, px,
+    App, AppContext as _, Bounds, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    ImgResourceLoader, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
 };
 use ropey::Rope;
 
@@ -175,6 +176,8 @@ enum Drag {
     Words,
     Lines,
     Scrollbar,
+    /// Something of the tools, or selected text, see `tools::carry`.
+    Carry,
 }
 
 pub struct Editor {
@@ -705,6 +708,7 @@ impl Editor {
             self.touch_here();
         }
         self.bring = Some(bring);
+        self.tools_follow(cx);
         self.wake_caret(cx);
         cx.emit(EditorEvent::Moved);
         cx.notify();
@@ -1797,13 +1801,21 @@ impl Focusable for Editor {
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div().size_full().track_focus(&self.focus).key_context(if self.is_markdown() {
             "Editor Markdown"
         } else {
             "Editor"
         });
-        commands::listen(root, cx).child(EditorElement { editor: cx.entity() }).text_size(px(14.0))
+        let floating = self.tools(window, cx);
+        commands::listen(root, cx)
+            .id("editor")
+            .on_mouse_move(cx.listener(|this, event, window, cx| this.tools_hover(event, window, cx)))
+            .on_hover(cx.listener(|this, over, window, cx| this.tools_left(*over, window, cx)))
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| this.dragged(event, cx)))
+            .child(EditorElement { editor: cx.entity() })
+            .children(floating)
+            .text_size(px(14.0))
     }
 }
 

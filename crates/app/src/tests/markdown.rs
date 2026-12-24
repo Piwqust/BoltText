@@ -253,6 +253,7 @@ async fn formats_go_on_and_off(cx: &mut TestAppContext) {
         "==‹ab›==", "ctrl-shift-h" => "‹ab›";
         "‹ab›", "ctrl-d" => "~~‹ab›~~";
         "‹ab›", "ctrl-`" => "`‹ab›`";
+        "‹a **b** c›", "ctrl-`" => "`‹a b c›`";
         "‹a`b›", "ctrl-`" => "`` ‹a`b› ``";
         "‹ab›", "ctrl-shift-m" => "$‹ab›$";
         // A part of a dressed piece.

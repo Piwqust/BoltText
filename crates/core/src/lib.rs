@@ -10,6 +10,7 @@
 //! - [`html`], [`from_html`]: a text as a page, and back
 
 pub mod buffer;
+pub mod emoji;
 pub mod encoding;
 pub mod file;
 pub mod folder;

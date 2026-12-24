@@ -11,7 +11,7 @@ use folio_core::{
 };
 use gpui_kit::Context;
 
-use super::{Bring, Editor, blocks::Edits};
+use super::{Editor, blocks::Edits};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -358,6 +358,11 @@ impl Editor {
         })
     }
 
+    /// Whether there is something in the selection that a format could go on.
+    pub(super) fn can_dress(&self) -> bool {
+        self.doc.as_ref().is_some_and(|doc| self.is_prose(doc) && !self.pieces(doc).is_empty())
+    }
+
     pub(super) fn toggle_format(&mut self, format: Format, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone().filter(|doc| self.is_prose(doc)) else { return };
         let (open, close) = format.marks();
@@ -440,6 +445,18 @@ impl Editor {
         for d in dresses.iter().filter(|d| d.what == What::Is(format)) {
             if d.full.start <= piece.end && piece.start <= d.full.end {
                 piece = piece.start.min(d.full.start)..piece.end.max(d.full.end);
+                edits.cut(d.full.start..d.inner.start);
+                edits.cut(d.inner.end..d.full.end);
+            }
+        }
+        if format == Format::Code {
+            // In code the marks of other formats would be letters like any other.
+            let inside = |d: &&Dress| {
+                let mark =
+                    matches!(d.what, What::Is(f) if f != Format::Code && f != Format::Math) || d.what == What::Span;
+                mark && piece.start <= d.full.start && d.full.end <= piece.end
+            };
+            for d in dresses.iter().filter(inside) {
                 edits.cut(d.full.start..d.inner.start);
                 edits.cut(d.inner.end..d.full.end);
             }
@@ -840,11 +857,6 @@ impl Editor {
         }
         (state.ink, state.ground) = self.colours(&pieces);
         state
-    }
-
-    /// Selects a part of the text and shows it.
-    pub(super) fn select_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        self.select(Selection { anchor: range.start, head: range.end }, Bring::Near, cx);
     }
 }
 

@@ -123,6 +123,25 @@ impl Language {
         all
     }
 
+    /// What is written after ``` for this language: its name, or an extension if the name is no word.
+    pub fn word(self) -> String {
+        let name = self.name().to_lowercase();
+        let usual = match name.as_str() {
+            "c++" => Some("cpp"),
+            "c#" => Some("csharp"),
+            "javascript" => Some("js"),
+            "typescript" => Some("ts"),
+            "plain text" => Some("text"),
+            _ => None,
+        };
+        if let Some(word) = usual {
+            return word.into();
+        }
+        let extensions = self.reference().file_extensions.iter().map(|e| e.to_lowercase());
+        let good = |word: &String| !word.contains(char::is_whitespace) && Self::by_word(word) == self;
+        std::iter::once(name.clone()).chain(extensions).find(good).unwrap_or_else(|| name.replace(' ', "-"))
+    }
+
     /// By what stands after ``` in Markdown: a name, an extension.
     pub fn by_word(word: &str) -> Self {
         let word = word.trim().to_lowercase();
@@ -195,6 +214,15 @@ mod tests {
         assert_eq!(of("deploy.ps1", ""), "PowerShell");
         assert_eq!(of("notes.txt", ""), "Plain text");
         assert_eq!(of("strange.qqq", ""), "Plain text");
+    }
+
+    #[test]
+    fn a_language_is_found_by_the_word_it_is_written_with() {
+        for name in ["rust", "python", "js", "ts", "cpp", "csharp", "html", "css", "json", "yaml", "sql", "toml"] {
+            assert_eq!(Language::by_word(name).word(), name);
+        }
+        let lost: Vec<_> = Language::all().into_iter().filter(|l| Language::by_word(&l.word()) != *l).collect();
+        assert!(lost.len() < 12, "{lost:?}");
     }
 
     #[test]

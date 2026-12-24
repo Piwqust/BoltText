@@ -190,6 +190,11 @@ impl Workspace {
     }
 
     pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        // Pictures over a Markdown text become a part of it.
+        let taken = self.editor().cloned().is_some_and(|e| e.update(cx, |e, cx| e.dropped(paths, window, cx)));
+        if taken {
+            return;
+        }
         let (others, ours): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|path| Self::is_only_imported(path));
         others.into_iter().for_each(|path| self.import_file(path, window, cx));
         self.open(ours.into_iter().map(Request::new).collect(), window, cx);

@@ -10,7 +10,7 @@ use folio_core::{
 use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, InteractiveElement as _, Window};
 
 use super::{
-    Bring, Editor, EditorEvent,
+    Bring, Editor,
     formats::Format,
     keys::*,
     pictures::{Source, is_picture},
@@ -27,7 +27,10 @@ macro_rules! on {
         $root$(.on_action($cx.listener(
             |$editor: &mut Editor, _: &$action, $window: &mut Window, $context: &mut Context<Editor>| {
                 let _ = (&$editor, &$window, &$context);
-                $body
+                // An open list or menu may want the key.
+                if !$editor.tool_key(stringify!($action), $window, $context) {
+                    $body
+                }
             },
         )))*
     };
@@ -187,10 +190,6 @@ fn comment_marks(language: &str) -> Option<(&'static str, &'static str)> {
 }
 
 impl Editor {
-    fn not_yet(&mut self, cx: &mut Context<Self>) {
-        cx.emit(EditorEvent::Say(crate::i18n::t("Not there yet", "Этого пока нет").into()));
-    }
-
     fn page(&self) -> usize {
         let line = self.setting.as_ref().map_or(22.0, |s| if s.live { s.ty.text_line() } else { s.ty.code_line() });
         ((f32::from(self.frame.bounds.size.height) / line) as usize).saturating_sub(3).max(1)

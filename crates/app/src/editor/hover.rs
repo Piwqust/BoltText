@@ -63,6 +63,8 @@ pub struct PictureAt {
     pub width: Option<f32>,
     pub align: Option<Align>,
     pub is_tag: bool,
+    /// There is only a frame: it could not be found, or it is still being read.
+    pub is_frame: bool,
 }
 
 impl Editor {
@@ -72,12 +74,12 @@ impl Editor {
         (f32::from(position.x - origin.x) - self.frame.left + self.scroll.x, f32::from(position.y - origin.y) as f64)
     }
 
-    fn zoom(&self) -> f32 {
+    pub(super) fn zoom(&self) -> f32 {
         self.setting.as_ref().map_or(1.0, |s| s.ty.zoom)
     }
 
     /// The arrow that folds: before the title and the signs that hang there while it is written.
-    fn arrow(&self, placed: &Placed) -> Rect {
+    pub(super) fn arrow(&self, placed: &Placed) -> Rect {
         let side = (18.0 * self.zoom()).round();
         let room = self.setting.as_ref().map_or(0.0, |s| s.room);
         let mirrored = self.setting.as_ref().is_some_and(|s| s.ways.right_to_left);
@@ -89,7 +91,7 @@ impl Editor {
     }
 
     /// The button that copies the block that begins in `first`, if a part of the block is on the screen.
-    fn copy_button(&self, first: usize) -> Option<Rect> {
+    pub(super) fn copy_button(&self, first: usize) -> Option<Rect> {
         let doc = self.doc.as_ref()?;
         let block = doc.block_of(first)?;
         let mut lines = self.frame.lines.iter().filter(|p| block.contains(&p.number) && p.layout.height > 0.0);
@@ -209,7 +211,7 @@ impl Editor {
         let (x, y) = self.in_text(position);
         let is_here = |p: &&Placed| {
             let drawn = p.layout.drawn.is_some() && matches!(doc.line(p.number).kind, LineKind::Code { .. });
-            drawn && p.layout.pictures().iter().any(|r| r.contains(x, (y - p.y) as f32))
+            drawn && p.layout.pictures().iter().any(|(r, _)| r.contains(x, (y - p.y) as f32))
         };
         self.sketch_of(self.frame.lines.iter().find(is_here)?.number)
     }
@@ -238,7 +240,7 @@ impl Editor {
             };
             let inlines = doc.inlines_of(lines).iter().filter(|i| is_picture(i));
             // They are drawn in the order they are written.
-            for (inline, rect) in inlines.zip(placed.layout.pictures()) {
+            for (inline, (rect, is_frame)) in inlines.zip(placed.layout.pictures()) {
                 let info = match inline.kind {
                     InlineKind::Picture(at) => doc.pictures.get(at as usize),
                     _ => None,
@@ -262,6 +264,7 @@ impl Editor {
                     width: info.and_then(|p| p.width),
                     align: info.and_then(|p| p.align),
                     is_tag: info.is_some(),
+                    is_frame,
                 };
                 out.push((rect, picture));
             }
@@ -321,15 +324,17 @@ impl Editor {
 }
 
 impl super::layout::LineLayout {
-    /// Where the pictures of the line are, in their order.
-    fn pictures(&self) -> Vec<Rect> {
+    /// Where the pictures of the line are, in their order, and whether there is only a frame.
+    fn pictures(&self) -> Vec<(Rect, bool)> {
         let is_picture = |thing: &Thing| matches!(thing, Thing::Picture(..) | Thing::Frame { .. });
+        let is_frame = |thing: &Thing| matches!(thing, Thing::Frame { .. });
         let mut out = Vec::new();
         for block in &self.blocks {
             for row in &block.rows {
                 for (x, y, object) in row.objects().filter(|(.., o)| is_picture(&o.kind)) {
                     let height = object.up + object.down;
-                    out.push(Rect { x: block.x + x, y: block.y + y - object.up, w: object.width, h: height });
+                    let rect = Rect { x: block.x + x, y: block.y + y - object.up, w: object.width, h: height };
+                    out.push((rect, is_frame(&object.kind)));
                 }
             }
         }
@@ -337,7 +342,8 @@ impl super::layout::LineLayout {
             if let Mark::Object { x, y, object } = mark
                 && is_picture(&object.kind)
             {
-                out.push(Rect { x: *x, y: y - object.up, w: object.width, h: object.up + object.down });
+                let rect = Rect { x: *x, y: y - object.up, w: object.width, h: object.up + object.down };
+                out.push((rect, is_frame(&object.kind)));
             }
         }
         out

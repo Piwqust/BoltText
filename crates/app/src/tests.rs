@@ -611,6 +611,9 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
             });
             assert!(whole, "the caret stands inside a letter");
         }
+        // A window that asks for a picture may be open: the keys are in it.
+        desk.settle();
+        desk.press("escape escape").settle();
         for _ in 0..400 {
             desk.press("ctrl-z");
         }
@@ -733,3 +736,4 @@ async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
 }
 
 mod markdown;
+mod tools;

@@ -137,4 +137,5 @@ pub fn bind(cx: &mut App) {
         "ctrl-]" => IndentLines, "ctrl-[" => OutdentLines, "tab" => Indent, "shift-tab" => Outdent,
         "escape" => Cancel,
     );
+    super::tools::bind(cx);
 }
