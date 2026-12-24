@@ -1,12 +1,12 @@
 //! The marks themselves.
 
-use std::f32::consts::PI;
+use std::{collections::HashMap, f32::consts::PI};
 
 use super::{
     field::{COLOUR, DETAIL, Field, OFFSET, SIZE, TEXT, Val, X, X2, Y, Y2, name, number},
     plot::Colours,
     read::{Bend, Form, Layer, Point, Spec},
-    scale::{Scale, label},
+    scale::{Scale, label, places},
     stack,
 };
 use crate::{
@@ -63,6 +63,7 @@ pub fn draw(
             let (along, across) = if lying { (x, y) } else { (y, x) };
             let (value, other, beside) = if lying { (X, Y, X2) } else { (Y, X, Y2) };
             let groups = if layer.field(OFFSET).is_some() { stack::names(&spec.layers, OFFSET) } else { Vec::new() };
+            let groups = (places(&groups), groups.len());
             let wide = bar_width(layer, across, other, area, lying);
             for point in &layer.points {
                 let (from, to) = match (point.stack, &point.vals[value]) {
@@ -84,10 +85,10 @@ pub fn draw(
                     }
                     val => {
                         let Some(centre) = across.at(val) else { continue };
-                        match (&point.vals[OFFSET], groups.len()) {
+                        match (&point.vals[OFFSET], groups.1) {
                             (Val::Name(name), count) if count > 0 => {
                                 let step = across.step().abs() * 0.84 / count as f32;
-                                let place = groups.iter().position(|other| other == name).unwrap_or(0) as f32;
+                                let place = groups.0.get(name).copied().unwrap_or(0) as f32;
                                 let start = centre - step * count as f32 / 2.0 + place * step;
                                 let gap = (step * 0.06).clamp(0.3, 1.5);
                                 (start + gap, start + step - gap)
@@ -349,17 +350,19 @@ fn bar(canvas: &mut Canvas, (a, b): Reach, (from, to): (f32, f32), lying: bool, 
 
 /// The points of each line: those that share colour and detail.
 fn runs(layer: &Layer) -> Vec<Vec<&Point>> {
-    let mut runs: Vec<(String, Vec<&Point>)> = Vec::new();
+    let mut runs: Vec<Vec<&Point>> = Vec::new();
+    let mut known: HashMap<String, usize> = HashMap::new();
     for point in &layer.points {
         // A line in shades of a number is one line all the same.
         let colour = if let Val::Name(name) = &point.vals[COLOUR] { name.as_str() } else { "" };
         let key = format!("{colour}\n{}", point.vals[DETAIL].key());
-        match runs.iter_mut().find(|run| run.0 == key) {
-            Some(run) => run.1.push(point),
-            None => runs.push((key, vec![point])),
+        let place = *known.entry(key).or_insert(runs.len());
+        if place == runs.len() {
+            runs.push(Vec::new());
         }
+        runs[place].push(point);
     }
-    runs.into_iter().map(|run| run.1).collect()
+    runs
 }
 
 fn curve(points: &[(f32, f32)], bend: Bend, start: &str, lying: bool) -> String {

@@ -94,17 +94,21 @@ pub fn turn(chart: &ClassDiagram, title: Option<&str>, tools: &Tools) -> (Flowch
             ids.entry(name).or_insert(id);
         }
     }
+    let mut deepest: HashMap<&str, usize> = HashMap::new();
+    for space in &chart.namespaces {
+        for name in &space.class_names {
+            let deep = deepest.entry(name).or_default();
+            *deep = space.depth.max(*deep);
+        }
+    }
     for (at, space) in chart.namespaces.iter().enumerate() {
         let label = space.label.as_deref().unwrap_or(&space.name);
         let mut one = group(&format!("ns{at}"), label);
         // A class belongs to the innermost of the packages it is listed in.
-        let deeper = |name: &String| {
-            chart.namespaces.iter().any(|other| other.depth > space.depth && other.class_names.contains(name))
-        };
         one.node_ids = space
             .class_names
             .iter()
-            .filter(|name| !deeper(name))
+            .filter(|name| deepest.get(name.as_str()) == Some(&space.depth))
             .filter_map(|name| ids.get(name.as_str()).cloned())
             .collect();
         let parent = chart.namespaces[..at].iter().rposition(|other| other.depth + 1 == space.depth);

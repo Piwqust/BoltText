@@ -1,5 +1,7 @@
 //! Charts and requirements are drawn as something else that knows how to give a text its room.
 
+use std::collections::HashMap;
+
 use mermaid_svg::ast::{
     ClassDiagram, ClassMember, ClassRelation, ClassRelationKind, MemberKind, ReqRelationKind, RequirementDiagram,
     RequirementKind, UmlClass, Visibility, XyAxis, XyAxisKind, XyChartDiagram, XySeriesKind,
@@ -22,16 +24,18 @@ pub fn chart(chart: &XyChartDiagram) -> Value {
         Some(XyAxis { kind: XyAxisKind::Range { min, max }, .. }) => Some((*min, *max)),
         _ => None,
     };
-    // Names may come twice, but each has its own place.
+    // Names may come twice, but each has its own place: spaces behind it tell them apart, as bits of a number.
     let mut names: Vec<String> = Vec::new();
+    let mut times: HashMap<String, usize> = HashMap::new();
     for at in 0..most.max(named.map_or(0, Vec::len)) {
         let mut name = named.and_then(|names| names.get(at)).map_or(String::new(), |name| lines(name).join(" "));
         if named.is_none() {
             name = (at + 1).to_string();
         }
-        while names.contains(&name) {
-            name.push(' ');
-        }
+        let time = times.entry(name.clone()).or_default();
+        let bits = (0..usize::BITS).map(|bit| *time >> bit).take_while(|rest| *rest > 0);
+        name.extend(bits.map(|rest| if rest & 1 == 1 { ' ' } else { '\u{2009}' }));
+        *time += 1;
         names.push(name);
     }
     let title = |axis: &Option<XyAxis>| axis.as_ref().and_then(|axis| axis.title.clone()).unwrap_or_default();

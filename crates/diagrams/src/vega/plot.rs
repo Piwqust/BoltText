@@ -1,11 +1,13 @@
 //! Puts a chart together: axes, marks and the legend beside them.
 
+use std::collections::HashMap;
+
 use super::{
     axis::Axis,
     field::{COLOUR, Field, SIZE, THETA, Val, X, Y},
     marks,
     read::{Form, Layer, Point, Spec},
-    scale::{label, write},
+    scale::{label, places, write},
     stack,
 };
 use crate::{
@@ -20,6 +22,7 @@ const PAD: f32 = 14.0;
 /// What colour stands for what.
 pub struct Colours {
     pub names: Vec<String>,
+    pub places: HashMap<String, usize>,
     list: Vec<Rgb>,
     /// From the least to the greatest number.
     span: Option<(f64, f64)>,
@@ -66,14 +69,14 @@ impl Colours {
             }
         });
         let plain = plain.collect();
-        Self { names, list, span: (low <= high).then_some((low, high)), ends, plain }
+        Self { places: places(&names), names, list, span: (low <= high).then_some((low, high)), ends, plain }
     }
 
     pub fn of(&self, layer: &Layer, at: usize, point: &Point) -> Rgb {
         let fixed = layer.field(COLOUR).and_then(|field| field.value.as_ref()).and_then(|value| value.as_str());
         let own = fixed.and_then(paint::read).or(layer.mark.colour).unwrap_or(self.plain[at]);
         match (&point.vals[COLOUR], self.span) {
-            (Val::Name(name), _) => self.names.iter().position(|other| other == name).map_or(own, |at| self.list[at]),
+            (Val::Name(name), _) => self.places.get(name).map_or(own, |at| self.list[*at]),
             (Val::None, _) | (_, None) => own,
             (value, Some((low, high))) => {
                 let share = if high > low { (value.middle().unwrap_or(low) - low) / (high - low) } else { 1.0 };
@@ -95,13 +98,13 @@ pub fn draw(mut spec: Spec, tools: &Tools) -> Result<Drawing, Mistake> {
         return ring(&spec, layer, &colours, tools);
     }
     if spec.layers.iter().all(|layer| layer.points.is_empty()) {
-        return Err(Mistake::new("the chart has no data"));
+        return Err(Mistake::new("the chart has no data", "у графика нет данных"));
     }
     if spec.layers.iter().all(|layer| layer.field(X).is_none() && layer.field(Y).is_none()) {
-        return Err(Mistake::new("the chart needs x or y"));
+        return Err(Mistake::new("the chart needs x or y", "графику нужен x или y"));
     }
     for layer in &mut spec.layers {
-        stack::stack(layer, &colours.names);
+        stack::stack(layer, &colours.places);
     }
     let paint = &tools.paint;
     let (mut x, mut y) = (Axis::new(&spec, X, tools), Axis::new(&spec, Y, tools));
@@ -188,7 +191,7 @@ fn ring(spec: &Spec, layer: &Layer, colours: &Colours, tools: &Tools) -> Result<
     for point in &layer.points {
         let value = point.vals[THETA].middle().unwrap_or(if layer.field(THETA).is_none() { 1.0 } else { 0.0 });
         let place = match &point.vals[COLOUR] {
-            Val::Name(name) => colours.names.iter().position(|other| other == name).unwrap_or(usize::MAX),
+            Val::Name(name) => colours.places.get(name).copied().unwrap_or(usize::MAX),
             _ => parts.len(),
         };
         let name = label(&point.vals[COLOUR], format, spec.russian);
@@ -196,7 +199,7 @@ fn ring(spec: &Spec, layer: &Layer, colours: &Colours, tools: &Tools) -> Result<
     }
     parts.sort_by_key(|part| part.0);
     if parts.len() > 200 {
-        return Err(Mistake::new("there are too many parts for one ring"));
+        return Err(Mistake::new("there are too many parts for one ring", "слишком много частей для одного круга"));
     }
     let parts: Vec<pie::Part> = parts.into_iter().map(|part| part.1).collect();
     pie::draw(&spec.title, &parts, layer.mark.hole, tools)

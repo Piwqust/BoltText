@@ -12,6 +12,8 @@ use crate::{
 
 /// So many things on one picture at most.
 const POINTS: usize = 20_000;
+/// So many rows may be counted and summed for them.
+const ROWS: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
@@ -90,27 +92,40 @@ pub struct Spec {
     pub russian: bool,
 }
 
+fn one_chart(word: &str) -> Mistake {
+    Mistake::new(
+        &format!("{word} is not supported: one chart at a time"),
+        &format!("{word} не поддерживается: рисуется один график за раз"),
+    )
+}
+
+fn too_much() -> Mistake {
+    Mistake::new("there is too much data for one picture", "слишком много данных для одной картинки")
+}
+
 pub fn spec(from: &Value, russian: bool) -> Result<Spec, Mistake> {
-    let Some(top) = from.as_object() else { return Err(Mistake::new("a chart is an object in braces")) };
+    let Some(top) = from.as_object() else {
+        return Err(Mistake::new("a chart is an object in braces", "график — это объект в фигурных скобках"));
+    };
     if top.is_empty() {
         return Err(Mistake::empty());
     }
     for word in ["facet", "hconcat", "vconcat", "concat", "repeat", "projection"] {
         if top.contains_key(word) {
-            return Err(Mistake::new(&format!("{word} is not supported: one chart at a time")));
+            return Err(one_chart(word));
         }
     }
     let mut layers = Vec::new();
     let mut sets = HashMap::new();
     if let Some(all) = top.get("datasets").and_then(Value::as_object) {
         for (name, values) in all {
-            sets.insert(name.as_str(), rows(values)?);
+            sets.insert(name.as_str(), values);
         }
     }
     let config = top.get("config").and_then(|config| config.get("mark"));
     collect(top, Rc::default(), &Map::new(), config, &sets, russian, &mut layers, 0)?;
     if layers.is_empty() {
-        return Err(Mistake::new("the chart has no mark"));
+        return Err(Mistake::new("the chart has no mark", "у графика нет mark"));
     }
     let title = match top.get("title") {
         Some(Value::String(text)) => text.clone(),
@@ -139,16 +154,19 @@ fn collect(
     data: Rc<Vec<Row>>,
     around: &Map<String, Value>,
     config: Option<&Value>,
-    sets: &HashMap<&str, Vec<Row>>,
+    sets: &HashMap<&str, &Value>,
     russian: bool,
     out: &mut Vec<Layer>,
     depth: usize,
 ) -> Result<(), Mistake> {
     if depth > 8 || out.len() > 60 {
-        return Err(Mistake::new("there are too many layers"));
+        return Err(Mistake::new("there are too many layers", "слишком много слоёв"));
     }
     if from.get("transform").and_then(Value::as_array).is_some_and(|all| !all.is_empty()) {
-        return Err(Mistake::new("transform is not supported: put the finished numbers into data.values"));
+        return Err(Mistake::new(
+            "transform is not supported: put the finished numbers into data.values",
+            "transform не поддерживается: впишите готовые числа в data.values",
+        ));
     }
     let data = match from.get("data") {
         None | Some(Value::Null) => data,
@@ -159,14 +177,19 @@ fn collect(
         channels.extend(own.iter().map(|(key, value)| (key.clone(), value.clone())));
     }
     if let Some(all) = from.get("layer") {
-        let Some(all) = all.as_array() else { return Err(Mistake::new("layer has to be a list")) };
+        let Some(all) = all.as_array() else {
+            return Err(Mistake::new("layer has to be a list", "layer — это список"));
+        };
         for one in all {
-            let Some(one) = one.as_object() else { return Err(Mistake::new("a layer is an object in braces")) };
+            let Some(one) = one.as_object() else {
+                return Err(Mistake::new("a layer is an object in braces", "слой — это объект в фигурных скобках"));
+            };
             collect(one, data.clone(), &channels, config, sets, russian, out, depth + 1)?;
         }
         return Ok(());
     }
-    let mark = mark(from.get("mark").ok_or_else(|| Mistake::new("the chart has no mark"))?, config)?;
+    let mark = from.get("mark").ok_or_else(|| Mistake::new("the chart has no mark", "у графика нет mark"))?;
+    let mark = mark_of(mark, config)?;
     let mut fields: [Option<Field>; CHANNELS] = Default::default();
     for (name, value) in &channels {
         let channel = match name.as_str() {
@@ -181,7 +204,7 @@ fn collect(
             "xOffset" | "yOffset" => OFFSET,
             "detail" => DETAIL,
             "row" | "column" | "facet" => {
-                return Err(Mistake::new(&format!("{name} is not supported: one chart at a time")));
+                return Err(one_chart(name));
             }
             // Tooltips, links, shapes and the like are not drawn.
             _ => continue,
@@ -206,22 +229,30 @@ fn collect(
         }
     }
     let points = points(&fields, &data, russian);
-    if points.len() > POINTS {
-        return Err(Mistake::new("there is too much data for one picture"));
+    if out.iter().map(|layer| layer.points.len()).sum::<usize>() + points.len() > POINTS {
+        return Err(too_much());
     }
     out.push(Layer { mark, fields, points });
     Ok(())
 }
 
-fn table(data: &Value, sets: &HashMap<&str, Vec<Row>>) -> Result<Vec<Row>, Mistake> {
+fn table(data: &Value, sets: &HashMap<&str, &Value>) -> Result<Vec<Row>, Mistake> {
     if let Some(values) = data.get("values") {
         return rows(values);
     }
     if data.get("url").is_some() {
-        return Err(Mistake::new("nothing is loaded from the network: put the data into data.values"));
+        return Err(Mistake::new(
+            "nothing is loaded by address: put the data into data.values",
+            "по адресу ничего не загружается: впишите данные в data.values",
+        ));
     }
     if let Some(name) = data.get("name").and_then(Value::as_str) {
-        return sets.get(name).cloned().ok_or_else(|| Mistake::new(&format!("there is no data called {name}")));
+        return match sets.get(name) {
+            Some(values) => rows(values),
+            None => {
+                Err(Mistake::new(&format!("there is no data called {name}"), &format!("данных с именем {name} нет")))
+            }
+        };
     }
     if let Some(sequence) = data.get("sequence") {
         let of = |key: &str, or: f64| sequence.get(key).and_then(Value::as_f64).unwrap_or(or);
@@ -231,7 +262,7 @@ fn table(data: &Value, sets: &HashMap<&str, Vec<Row>>) -> Result<Vec<Row>, Mista
         let row = |at: usize| Row::from_iter([(name.to_string(), Value::from(start + step * at as f64))]);
         return Ok((0..count as usize).map(row).collect());
     }
-    Err(Mistake::new("the data has no values"))
+    Err(Mistake::new("the data has no values", "у данных нет values"))
 }
 
 fn rows(values: &Value) -> Result<Vec<Row>, Mistake> {
@@ -240,10 +271,12 @@ fn rows(values: &Value) -> Result<Vec<Row>, Mistake> {
         other => Row::from_iter([("data".to_string(), other.clone())]),
     };
     match values {
+        Value::Array(all) if all.len() > ROWS => Err(too_much()),
+        Value::String(text) if text.lines().count() > ROWS => Err(too_much()),
         Value::Array(all) => Ok(all.iter().map(one).collect()),
         Value::Object(_) => Ok(vec![one(values)]),
         Value::String(text) => Ok(csv(text)),
-        _ => Err(Mistake::new("data.values has to be a list")),
+        _ => Err(Mistake::new("data.values has to be a list", "data.values — это список")),
     }
 }
 
@@ -258,7 +291,7 @@ fn csv(text: &str) -> Vec<Row> {
     lines.map(row).collect()
 }
 
-fn mark(from: &Value, config: Option<&Value>) -> Result<Mark, Mistake> {
+fn mark_of(from: &Value, config: Option<&Value>) -> Result<Mark, Mistake> {
     let word = from.as_str().or_else(|| from.get("type").and_then(Value::as_str)).unwrap_or_default();
     let form = match word {
         "bar" => Form::Bar,
@@ -272,8 +305,11 @@ fn mark(from: &Value, config: Option<&Value>) -> Result<Mark, Mistake> {
         "rule" => Form::Rule,
         "tick" => Form::Tick,
         "text" => Form::Text,
-        "" => return Err(Mistake::new("the mark has no type")),
-        other => return Err(Mistake::new(&format!("the mark {other} is not supported"))),
+        "" => return Err(Mistake::new("the mark has no type", "у mark нет type")),
+        other => return Err(Mistake::new(
+                &format!("the mark {other} is not supported"),
+                &format!("mark {other} не поддерживается"),
+            )),
     };
     let get = |key: &str| from.get(key).or_else(|| config.and_then(|config| config.get(key)));
     let size = |key: &str| get(key).and_then(Value::as_f64).map(|size| size.clamp(-10_000.0, 10_000.0) as f32);
