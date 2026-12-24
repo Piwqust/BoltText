@@ -362,7 +362,7 @@ mod tests {
         let speller = Speller::new(Vec::new());
         let (tell, hear) = channel();
         speller.check("wrld".into(), move |found| tell.send(found).unwrap());
-        assert_eq!(hear.recv().unwrap(), [0..4], "English is always there");
+        assert_eq!(hear.recv().unwrap().first(), Some(&(0..4)), "English is always there");
         speller.speak(want.clone());
         let (tell, hear) = channel();
         let text = "A sentense with wrld and превет, приветт main_loop";

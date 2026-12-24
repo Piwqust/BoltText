@@ -71,19 +71,47 @@ fn try_one(name: &str, kind: Kind, source: &str) -> Result<Drawing, Mistake> {
     drawn
 }
 
+/// The fonts of the program, if they are there.
+fn fonts() -> Option<usvg::Options<'static>> {
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/assets/fonts");
+    let mut options = usvg::Options::default();
+    Arc::make_mut(&mut options.fontdb).load_fonts_dir(&fonts);
+    fonts.exists().then_some(options)
+}
+
 #[test]
 fn everything_is_drawn_and_can_be_read() {
-    let mut options = usvg::Options::default();
-    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/assets/fonts");
-    Arc::make_mut(&mut options.fontdb).load_fonts_dir(&fonts);
+    let own = fonts();
+    let known = own.is_some();
+    let options = own.unwrap_or_default();
     for (name, kind, source) in gallery() {
-        for size in [14.0, 18.0] {
-            let style = Style { font_size: size, dark: size > 14.0, ..light() };
+        for (font, size) in [("Inter", 14.0), ("Noto Serif", 18.0), ("JetBrains Mono", 14.0)] {
+            let style = Style { font: font.into(), font_size: size, dark: size > 14.0, ..light() };
             let drawing = draw(kind, &source, &style).unwrap_or_else(|mistake| panic!("{name}: {mistake:?}"));
             let tree = usvg::Tree::from_str(&drawing.svg, &options).unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!((tree.size().width(), tree.size().height()), (drawing.width, drawing.height), "{name}");
-            if fonts.exists() {
+            if known {
                 inside(&name, tree.root(), &drawing);
+            }
+        }
+    }
+}
+
+#[test]
+fn letters_are_as_wide_as_we_think() {
+    let Some(options) = fonts() else { return };
+    for font in ["Inter", "Noto Serif", "JetBrains Mono"] {
+        for text in ["Открыть файл и сохранить", "How are you, John?", "ЖУРНАЛ №5: 1 234,56 ₽", "«Щёлк» — fjord"]
+        {
+            for weight in ["normal", "bold"] {
+                let svg = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"999\" height=\"99\"><text y=\"50\" font-size=\"20\" \
+                     font-family=\"{font}\" font-weight=\"{weight}\" text-decoration=\"underline\">{text}</text></svg>"
+                );
+                let tree = usvg::Tree::from_str(&svg, &options).unwrap();
+                let real = tree.root().abs_bounding_box().width();
+                let ours = crate::text::Face::of(font).width(text, 20.0, weight == "bold");
+                assert!((0.98..1.05).contains(&(ours / real)), "{font} {weight} \"{text}\": {ours} for {real}");
             }
         }
     }

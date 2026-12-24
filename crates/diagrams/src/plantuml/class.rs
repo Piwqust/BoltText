@@ -83,8 +83,16 @@ fn read(page: &Page) -> Result<ClassDiagram, Mistake> {
             if from.is_empty() || to.is_empty() {
                 return Err(Mistake::at(line.at, "a line needs a class at both ends"));
             }
-            if from.starts_with('(') || to.starts_with('(') {
-                return Err(Mistake::at(line.at, "classes of a relation are not supported"));
+            // `(A, B) .. C`: a class of the relation between two others is tied to both.
+            let pair = |end: &str| end.strip_prefix('(').and_then(|end| end.strip_suffix(')')).map(str::to_string);
+            if let Some((pair, other)) = pair(from).map(|pair| (pair, to)).or(pair(to).map(|pair| (pair, from))) {
+                for one in pair.split(',').filter(|one| !one.trim().is_empty()) {
+                    let (one, other) = (reader.who(one), reader.who(other));
+                    let of = |at: usize| reader.chart.classes[at].name.clone();
+                    let new = relation(&of(one), &of(other), Kind::LinkDashed, "");
+                    reader.chart.relations.push(new);
+                }
+                continue;
             }
             for (note, other) in [(from, to), (to, from)] {
                 if let Some(&at) = reader.notes.get(note) {
@@ -187,7 +195,7 @@ impl Reader {
     }
 
     fn who(&mut self, name: &str) -> usize {
-        let name = name.trim().trim_matches('"').to_string();
+        let name = name.trim().trim_matches('"').trim().to_string();
         if let Some(&at) = self.places.get(&name) {
             return at;
         }

@@ -543,7 +543,7 @@ impl Sidebar {
                         IconName::FolderPlus,
                         t("New folder", "Новая папка"),
                         cx,
-                        { move |this, window, cx| this.name(folder.clone(), What::NewFolder, window, cx) },
+                        move |this, window, cx| this.name(folder.clone(), What::NewFolder, window, cx),
                     )),
             )
         });

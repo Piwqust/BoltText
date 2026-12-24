@@ -84,8 +84,15 @@ fn word(text: &str) -> String {
     text.split([' ', '\t', '(', '{', ':', ';']).next().unwrap_or_default().to_lowercase()
 }
 
+/// `(no) elseif (b) then (yes)` into what stands before the word and the rest.
+fn before(text: &str) -> (&str, &str) {
+    let rest = text.strip_prefix('(').and_then(|text| text.split_once(')'));
+    rest.map(|(said, rest)| (said, rest.trim())).filter(|(_, rest)| word(rest) == "elseif").unwrap_or(("", text))
+}
+
 /// Words that belong to something around them.
 fn closes(text: &str) -> bool {
+    let (_, text) = before(text);
     let small = text.to_lowercase();
     matches!(
         word(text).as_str(),
@@ -344,13 +351,15 @@ impl Reader<'_> {
         let question = said(&all, &["if", "elseif", "else if"]);
         let label = all.iter().skip(1).map(|part| part.1.as_str()).find(|text| !text.is_empty()).unwrap_or_default();
         let yes = (label.to_string(), self.items()?);
-        let no = if let Some(other) = self.take(&["elseif", "else if"]) {
+        let (label, other) = self.now().map_or(("", ""), before);
+        let (label, other) = (plain(label), other.to_string());
+        let no = if matches!(word(&other).as_str(), "elseif") || other.to_lowercase().starts_with("else if") {
+            self.at += 1;
             // One question inside the no of the other.
             self.deep += 1;
             if self.deep > DEEP {
                 return Err(Mistake::at(self.line(), "this is nested too deeply"));
             }
-            let label = if other.trim_start().starts_with('(') { said(&parts(&other), &[""]) } else { String::new() };
             let inside = self.choice(&other)?;
             self.deep -= 1;
             (label, vec![inside])

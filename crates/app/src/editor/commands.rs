@@ -141,9 +141,9 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         DuplicateBlock => |e, w, cx| e.not_yet(cx),
         CreateParagraph => |e, w, cx| e.not_yet(cx),
         DeleteBlock => |e, w, cx| e.not_yet(cx),
-        CopyRich => |e, w, cx| e.not_yet(cx),
-        CopyHtml => |e, w, cx| e.not_yet(cx),
-        CopyMarkdown => |e, w, cx| e.not_yet(cx),
+        CopyRich => |e, w, cx| e.copy_rich(cx),
+        CopyHtml => |e, w, cx| e.copy_html(cx),
+        CopyMarkdown => |e, w, cx| e.copy_markdown(cx),
         Cancel => |e, w, cx| cx.propagate(),
     )
 }
@@ -587,6 +587,9 @@ impl Editor {
 
     fn paste_from_clipboard(&mut self, plain: bool, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
+        if !plain && let Some(text) = self.dressed_clipboard() {
+            return self.write(&text, Doing::Other, cx);
+        }
         self.paste_item(item, plain, cx);
     }
 

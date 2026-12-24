@@ -155,7 +155,7 @@ impl PictureView {
 /// GPUI keeps blue first.
 fn png_of(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let mut rgba = bgra.to_vec();
-    rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgba);

@@ -248,9 +248,13 @@ impl Reader {
         if name.starts_with("()") {
             key = key.trim_matches('"').to_string();
         }
-        if let Some(id) = self.names.get(&key) {
+        // A group may be called what a thing in it is called: `(pay)` is never the group `pay`.
+        let own = name.trim();
+        let known = self.names.get(own).or(self.names.get(&key).filter(|id| own == key || !id.starts_with('g')));
+        if let Some(id) = known {
             return id.clone();
         }
+        let own = own.to_string();
         let id = format!("n{}", self.chart.nodes.len());
         let mut label = plain(&shown);
         if let Some(word) = stereotype {
@@ -266,7 +270,8 @@ impl Reader {
         }
         self.place(&id);
         self.chart.nodes.push(new);
-        self.names.insert(key, id.clone());
+        self.names.insert(own, id.clone());
+        self.names.entry(key).or_insert(id.clone());
         self.last = Some(id.clone());
         id
     }
@@ -315,6 +320,8 @@ mod tests {
         let texts: Vec<_> = chart.nodes.iter().map(|node| node.text.as_str()).collect();
         assert!(texts.contains(&"First Component") && texts.contains(&"many\\nlines"), "{texts:?}");
         assert_eq!(chart.subgraphs.len(), 1);
+        let same = self::chart("rectangle pay {\nA -- (pay)\n(pay) --> B\n}");
+        assert_eq!((same.nodes.len(), same.edges.len(), same.subgraphs[0].node_ids.len()), (3, 2, 3));
         assert_eq!(texts.iter().filter(|text| **text == "First Component").count(), 1);
         assert_eq!(chart.edges.len(), 4);
     }

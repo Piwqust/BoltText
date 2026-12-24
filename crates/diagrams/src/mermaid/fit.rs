@@ -13,7 +13,6 @@ use crate::{
     paint::{on, read},
     svg::Tools,
     text::{Face, lines},
-    vega::time,
 };
 
 /// A letter without width.
@@ -194,23 +193,34 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
     }
 }
 
-/// The crate goes through a plan day by day and marks each one that is excluded: a year half typed makes that thousands of
-/// years, and a week without a working day never ends.
+/// The crate goes through a plan day by day, and a year half typed makes that thousands of years; a week without a working
+/// day never ends.
 fn calm(chart: &mut GanttDiagram) {
-    const LONG: f64 = 20.0 * 366.0;
-    let (mut first, mut last, mut sum) = (f64::MAX, f64::MIN, 0.0);
+    let full = chart.date_format.as_deref().is_none_or(|format| format.contains("YYYY"));
+    let far = |date: &str| {
+        let numbers = date.split(|letter: char| !letter.is_ascii_digit()).filter(|part| !part.is_empty());
+        let most = numbers.map(|part| part.parse().unwrap_or(u64::MAX)).max().unwrap_or(0);
+        most > 2500 || full && most < 1500
+    };
     for task in chart.sections.iter_mut().flat_map(|section| &mut section.tasks) {
-        let start = if let TaskStart::Date(date) = &task.start { Some(date) } else { None };
-        let end = if let TaskEnd::Date(date) = &task.end { Some(date) } else { None };
-        for date in [start, end].into_iter().flatten() {
-            // What cannot be read here could be anything there.
-            let day = time::read(date).map_or(0.0, |ms| ms / time::DAY);
-            (first, last) = (first.min(day), last.max(day));
+        if matches!(&task.start, TaskStart::Date(date) if far(date)) {
+            task.start = TaskStart::AfterPrevious;
         }
-        if let TaskEnd::Duration(days) = &mut task.end {
-            *days = if days.is_finite() { days.clamp(0.0, 100.0 * 366.0) } else { 1.0 };
-            sum += *days;
+        match &mut task.end {
+            TaskEnd::Date(date) if far(date) => task.end = TaskEnd::Duration(1.0),
+            TaskEnd::Duration(days) => *days = if days.is_finite() { days.clamp(0.0, 3660.0) } else { 1.0 },
+            _ => {}
         }
+    }
+    // The labels under the axis are wider than it thinks.
+    if chart.axis_format.is_some() || full {
+        let format = chart.axis_format.get_or_insert("%Y-%m-%d".into());
+        let room = format.matches('%').count();
+        format.extend(std::iter::repeat_n(ROOM, room));
+    }
+    // More marks than anybody could read.
+    if chart.tick_interval.as_ref().is_some_and(|text| text.trim().starts_with('0')) {
+        chart.tick_interval = None;
     }
     let days = [("mon", 1), ("tue", 2), ("wed", 4), ("thu", 8), ("fri", 16), ("sat", 32), ("sun", 64)];
     let mut off = 0;
@@ -224,12 +234,8 @@ fn calm(chart: &mut GanttDiagram) {
             96
         };
     }
-    let long = last - first + sum > LONG;
-    if long || off == 127 {
+    if off == 127 {
         chart.excludes.clear();
-    }
-    if long {
-        chart.tick_interval = None;
     }
 }
 

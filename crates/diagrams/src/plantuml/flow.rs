@@ -41,7 +41,7 @@ pub fn link(line: &str) -> Option<Link<'_>> {
             {
                 return None;
             }
-            b'-' | b'.' | b'=' if round <= 0 && square <= 0 && is_arrow(bytes, at) => {
+            b'-' | b'.' | b'=' | b'~' if round <= 0 && square <= 0 && is_arrow(bytes, at) => {
                 start = Some(at);
                 break;
             }
@@ -63,7 +63,7 @@ pub fn link(line: &str) -> Option<Link<'_>> {
     let (mut up, mut hidden) = (false, false);
     while at < bytes.len() {
         match bytes[at] {
-            b'-' | b'.' | b'=' => at += 1,
+            b'-' | b'.' | b'=' | b'~' => at += 1,
             b'[' => {
                 let end = line[at..].find(']')? + at;
                 hidden |= line[at..end].contains("hidden");
@@ -96,8 +96,8 @@ pub fn link(line: &str) -> Option<Link<'_>> {
     let (to, label) = cut_label(rest);
     let (to, to_note) = beside(to.trim(), true);
     let body = &line[first..shaft];
-    let dashed =
-        body.trim_matches(|letter: char| letter.is_ascii_lowercase()).contains('.') || line[left..first].contains('.');
+    let dashed = body.trim_matches(|letter: char| letter.is_ascii_lowercase()).contains(['.', '~'])
+        || line[left..first].contains('.');
     Some(Link {
         from,
         to,
@@ -116,11 +116,12 @@ pub fn link(line: &str) -> Option<Link<'_>> {
 fn is_arrow(bytes: &[u8], at: usize) -> bool {
     let before = at.checked_sub(1).map(|at| bytes[at]);
     let after = bytes.get(at + 1).copied();
-    let sign =
-        |byte: Option<u8>| byte.is_some_and(|byte| matches!(byte, b'-' | b'.' | b'=' | b'>' | b'[' | b'\\' | b'/'));
+    let sign = |byte: Option<u8>| {
+        byte.is_some_and(|byte| matches!(byte, b'-' | b'.' | b'=' | b'~' | b'>' | b'[' | b'\\' | b'/'))
+    };
     let space = |byte: Option<u8>| byte.is_none_or(|byte| byte.is_ascii_whitespace());
     let end = before.is_some_and(|byte| ENDS.contains(&byte) && !byte.is_ascii_alphanumeric());
-    if bytes[at] == b'=' && !sign(after) {
+    if matches!(bytes[at], b'=' | b'~') && !sign(after) {
         return false;
     }
     sign(after)

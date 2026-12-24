@@ -143,6 +143,10 @@ impl Workspace {
         // The one to be seen comes first, the others while it is being read.
         self.pending.sort_by_key(|(number, _)| (*number != active, *number));
         let queue = self.pending.clone();
+        if queue.is_empty() && requests.is_empty() {
+            // The keys of the window work without a text too.
+            self.focus_page(window, cx);
+        }
         if !requests.is_empty() {
             self.open(requests, window, cx);
         }
@@ -186,7 +190,9 @@ impl Workspace {
     }
 
     pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        self.open(paths.iter().cloned().map(Request::new).collect(), window, cx);
+        let (others, ours): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|path| Self::is_only_imported(path));
+        others.into_iter().for_each(|path| self.import_file(path, window, cx));
+        self.open(ours.into_iter().map(Request::new).collect(), window, cx);
     }
 
     pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -238,17 +244,16 @@ impl Workspace {
         let Some(path) = self.active_path(cx) else { return };
         let old = name_of(&path);
         let stem = old.rfind('.').filter(|at| *at > 0).unwrap_or(old.len());
-        let act: Rc<dyn Fn(&mut Self, String, &mut Window, &mut Context<Self>)> =
-            Rc::new(move |this, name, window, cx| {
-                if !folder::is_name(&name) {
-                    let said = t("Windows does not take this name", "Windows не примет такое имя");
-                    return this.say(format!("{said}: {name}"), window, cx);
-                }
-                let to = path.with_file_name(name);
-                if to != path {
-                    this.move_on_disk(&path, &to, window, cx);
-                }
-            });
+        let act: ask::ActWithName = Rc::new(move |this, name, window, cx| {
+            if !folder::is_name(&name) {
+                let said = t("Windows does not take this name", "Windows не примет такое имя");
+                return this.say(format!("{said}: {name}"), window, cx);
+            }
+            let to = path.with_file_name(name);
+            if to != path {
+                this.move_on_disk(&path, &to, window, cx);
+            }
+        });
         self.ask_name(t("Rename", "Переименовать"), old, 0..stem, act, window, cx);
     }
 

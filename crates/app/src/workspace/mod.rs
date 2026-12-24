@@ -430,7 +430,7 @@ impl Workspace {
             let line = editor
                 .read(cx)
                 .doc()
-                .and_then(|d| d.headings.iter().find(|h| anchor(&h.title) == wanted).map(|h| h.line));
+                .and_then(|d| d.headings.iter().find(|h| html::anchor(&h.title) == wanted).map(|h| h.line));
             if let Some(line) = line {
                 editor.update(cx, |editor, cx| editor.go_to(line, 0, cx));
             }
@@ -442,17 +442,6 @@ impl Workspace {
             None => self.say(format!("{}: {file}", t("There is no such file", "Такого файла нет")), window, cx),
         }
     }
-}
-
-/// The name a heading has in an address.
-fn anchor(title: &str) -> String {
-    title
-        .trim()
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
-        .map(|c| if c == ' ' { '-' } else { c })
-        .collect()
 }
 
 impl Focusable for Workspace {
@@ -574,13 +563,5 @@ impl Render for Workspace {
                     )
                     .child(menu::appear("palette", palette))
             }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn headings_have_the_addresses_github_gives_them() {
-        assert_eq!(super::anchor("Как устроен `Folio`?"), "как-устроен-folio");
     }
 }

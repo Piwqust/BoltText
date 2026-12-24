@@ -30,7 +30,7 @@ pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppCo
         editor::keys::bind(cx);
         workspace::bind(cx);
         crate::commands::bind(crate::commands::Keys::default(), cx);
-        cx.set_global(desk::Desk::new(folder, false));
+        cx.set_global(desk::Desk::new(folder));
     });
     let order = Order { files: files.iter().map(|f| Request::new(f.to_path_buf())).collect(), ..Order::default() };
     let mut later = cx.to_async();
@@ -71,6 +71,12 @@ impl Desk<'_> {
             self.cx.run_until_parked();
         }
         self
+    }
+
+    fn dispatch(&mut self, action: impl gpui_kit::Action) {
+        let action = Box::new(action);
+        self.cx.update_window(self.window, |_, window, cx| window.dispatch_action(action, cx)).expect("the window");
+        self.cx.run_until_parked();
     }
 
     pub(crate) fn write(&mut self, text: &str) -> &mut Self {
@@ -319,6 +325,123 @@ async fn all_places_are_replaced(cx: &mut TestAppContext) {
         desk.press("ctrl-z ctrl-z");
         assert_eq!(desk.text().replace('|', ""), "кот и кот, ".repeat(count));
     }
+}
+
+/// What another program has put on the clipboard: plain text and the same as HTML.
+fn on_clipboard(desk: &mut Desk, text: &str, html: Option<&str>) {
+    editor::clipboard::fake::HTML.set(html.map(String::from));
+    desk.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
+}
+
+#[gpui_kit::test]
+async fn html_is_pasted_as_markdown(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let page = "<h2>Глава</h2><p>Текст с <b>жирным</b>.</p>";
+    on_clipboard(&mut desk, "Глава\nТекст с жирным.", Some(page));
+    check!(desk, "", "ctrl-v", "## Глава\n\nТекст с **жирным**.|");
+    // A heading does not grow into the line it is pasted into.
+    check!(desk, "до", "ctrl-v", "до\n\n## Глава\n\nТекст с **жирным**.|");
+    check!(desk, "", "ctrl-shift-v", "Глава\nТекст с жирным.|");
+    // Code takes it as it is, and so does a table.
+    check!(desk, "```\n\n```", "up ctrl-v", "```\nГлава\nТекст с жирным.|\n```");
+    // Colours out of a code editor are no formatting.
+    let code = "<div style=\"font-family: Consolas, monospace; white-space: pre;\"><span>**x**</span></div>";
+    on_clipboard(&mut desk, "**x**", Some(code));
+    check!(desk, "", "ctrl-v", "**x**|");
+    // Words join the line.
+    on_clipboard(&mut desk, "b", Some("<i>b</i>"));
+    check!(desk, "a ", "ctrl-v", "a *b*|");
+}
+
+#[gpui_kit::test]
+async fn a_text_is_copied_with_its_looks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let clipboard = |desk: &mut Desk| desk.cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    on_clipboard(&mut desk, "", None);
+    desk.new_page("- [x] **раз**\n- два").press("ctrl-a ctrl-shift-c");
+    assert_eq!(clipboard(&mut desk), "- [x] **раз**\n- два");
+    let html = editor::clipboard::fake::taken().unwrap();
+    assert!(html.contains("<li>☑ <strong>раз</strong></li>"), "{html}");
+    // Our own comes back as it was, not by way of HTML.
+    desk.press("backspace ctrl-v");
+    assert_eq!(desk.text(), "- [x] **раз**\n- два|");
+    desk.press("ctrl-a");
+    desk.dispatch(editor::keys::CopyHtml);
+    assert!(clipboard(&mut desk).starts_with("<ul>\n<li><input"), "{}", clipboard(&mut desk));
+    // Without a selection it is the line.
+    desk.new_page("раз\n**два**");
+    desk.dispatch(editor::keys::CopyHtml);
+    assert_eq!(clipboard(&mut desk), "<p><strong>два</strong></p>\n");
+    desk.dispatch(editor::keys::CopyMarkdown);
+    assert_eq!(clipboard(&mut desk), "**два**");
+}
+
+#[gpui_kit::test]
+async fn a_text_is_exported_out_of_the_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("отчёт.md");
+    std::fs::write(&file, "# Отчёт\n\n==важно==").unwrap();
+    let data = dir.path().join("data");
+    let mut desk = open(&data, &[&file], cx).await;
+    desk.dispatch(workspace::ExportHtml);
+    desk.settle();
+    assert!(!dir.path().join("отчёт.html").exists(), "first the dialog asks");
+    desk.press("enter");
+    desk.settle();
+    let page = std::fs::read_to_string(dir.path().join("отчёт.html")).unwrap();
+    assert!(page.contains("<title>отчёт</title>") && page.contains("<mark>важно</mark>"), "{page}");
+    assert!(data.join("export.json").exists(), "the choices are remembered");
+    // The keys go into the text again.
+    desk.press("ctrl-end").write("!");
+    assert_eq!(desk.text(), "# Отчёт\n\n==важно==!|");
+}
+
+#[gpui_kit::test]
+async fn a_page_is_imported_into_a_new_tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.html");
+    std::fs::write(&file, "<h1>Привет</h1><ul><li>раз</li></ul>").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    desk.with(|workspace, window, cx| workspace.import_file(file.clone(), window, cx));
+    desk.settle();
+    assert_eq!(desk.text().replace('|', ""), "# Привет\n\n- раз");
+    assert!(desk.edit(|editor, _| editor.file.path.is_none()), "the page itself is left alone");
+}
+
+#[gpui_kit::test]
+async fn the_settings_work_at_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("a");
+    let main = desk.window;
+    desk.dispatch(workspace::Preferences);
+    desk.settle();
+    let windows = desk.cx.update(|cx| cx.windows());
+    let other = *windows.iter().find(|w| **w != main).expect("a window of its own");
+    // Once more brings up the same one, at the page that is asked for.
+    desk.dispatch(workspace::ShowKeys);
+    desk.settle();
+    assert_eq!(desk.cx.update(|cx| cx.windows()).len(), 2);
+    // Looking for something and drawing all that is found.
+    for text in ["шрифт", "ctrl+s", "а", "нет такого"] {
+        desk.cx
+            .update_window(other, |_, window, cx| {
+                window.press("ctrl-f", cx);
+                window.press("ctrl-a", cx);
+                window.input(text, cx);
+            })
+            .unwrap();
+        desk.cx.run_until_parked();
+        desk.cx.update_window(other, |_, window, cx| window.render_frame(cx)).unwrap();
+    }
+    // Escape empties the field, and once more closes the window. The other one stays.
+    for _ in 0..2 {
+        desk.cx.update_window(other, |_, window, cx| window.press("escape", cx)).unwrap();
+        desk.cx.run_until_parked();
+    }
+    assert_eq!(desk.cx.update(|cx| cx.windows()), [main]);
 }
 
 /// Tells what was pressed if the window falls.

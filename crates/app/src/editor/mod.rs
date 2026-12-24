@@ -3,6 +3,7 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
+pub mod clipboard;
 mod commands;
 mod drawn;
 mod element;
@@ -190,6 +191,8 @@ pub struct Editor {
     columns: HashMap<u64, Rc<Vec<f32>>>,
     /// Shows Markdown as finished text rather than as it is written.
     live: bool,
+    /// Nothing can be written, and a click opens links.
+    pub reading: bool,
     /// What else than plain Markdown the text was read with.
     syntax: Syntax,
     sketches: Sketches,
@@ -198,8 +201,6 @@ pub struct Editor {
     pushed: HashMap<usize, f32>,
     /// How large the SVG pictures of the text were asked for.
     svg_scale: f32,
-    /// Nothing can be written, and a click opens links.
-    pub reading: bool,
 
     setting: Option<Setting>,
     /// Layouts made before this number changed are of no use.
@@ -282,12 +283,12 @@ impl Editor {
             blocks: HashMap::new(),
             columns: HashMap::new(),
             live,
+            reading: false,
             syntax: syntax_of(settings),
             sketches: Sketches::default(),
             folds: Folds::default(),
             pushed: HashMap::new(),
             svg_scale: 1.0,
-            reading: false,
             setting: None,
             epoch: 0,
             layouts: HashMap::new(),

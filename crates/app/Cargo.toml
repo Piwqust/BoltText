@@ -12,8 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 folio-core.workspace = true
-folio-diagrams.workspace = true
 folio-spell.workspace = true
+folio-diagrams.workspace = true
 ropey.workspace = true
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 anyhow = "1"
@@ -39,14 +39,19 @@ windows-link = "0.2"
 version = "0.61"
 features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
+    "Win32_System_DataExchange",
     "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_Time",

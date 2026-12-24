@@ -19,6 +19,9 @@ pub(super) enum Weight {
     Plain,
 }
 
+/// The same with what was written in the field.
+pub(super) type ActWithName = Rc<dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>)>;
+
 pub(super) type Act = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
 impl Workspace {
@@ -95,7 +98,7 @@ impl Workspace {
         title: &'static str,
         value: SharedString,
         selected: std::ops::Range<usize>,
-        act: Rc<dyn Fn(&mut Self, String, &mut Window, &mut Context<Self>)>,
+        act: ActWithName,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -1946,10 +1946,15 @@ dependencies = [
 name = "folio-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chardetng",
  "emojis",
  "encoding_rs",
+ "folio-diagrams",
+ "html5ever",
  "ignore",
+ "katex-native",
+ "markup5ever_rcdom",
  "memchr",
  "pulldown-cmark",
  "regex",

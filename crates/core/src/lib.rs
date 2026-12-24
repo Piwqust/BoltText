@@ -6,12 +6,14 @@
 //! - [`buffer`]: the text being edited, with undo
 //! - [`syntax`]: colours for code, worked out only where the text has changed
 //! - [`markdown`]: what every line of a Markdown text is and where its marks are
-//! - [`search`], [`stats`], [`html`]: finding, counting, exporting
+//! - [`search`], [`stats`]: finding, counting
+//! - [`html`], [`from_html`]: a text as a page, and back
 
 pub mod buffer;
 pub mod encoding;
 pub mod file;
 pub mod folder;
+pub mod from_html;
 pub mod html;
 pub mod kinds;
 pub mod markdown;

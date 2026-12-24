@@ -214,7 +214,10 @@ fn columns(chart: &Chart, heads: &[heads::Head], laid: &[Laid]) -> Vec<f32> {
                 need(*a, a + 1, LOOP + laid.wide + 24.0);
             }
             Step::Message(Message { from: End::Of(a), to: End::Of(b), .. }) => {
-                need(*a.min(b), *a.max(b), laid.wide + 40.0);
+                // To somebody who comes in with it the arrow ends at his box.
+                let new = chart.steps.iter().any(|step| matches!(step, Step::Create(who) if who == b));
+                let half = if new { heads[*b].half } else { 0.0 };
+                need(*a.min(b), *a.max(b), laid.wide + 40.0 + half);
             }
             Step::Note { side: Side::Right(a), .. } => need(*a, a + 1, laid.wide + 48.0),
             Step::Note { side: Side::Left(a), .. } if *a > 0 => need(a - 1, *a, laid.wide + 48.0),
