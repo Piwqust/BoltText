@@ -24,6 +24,40 @@ impl Editor {
         self.rope().byte_to_utf16_idx(range.start)..self.rope().byte_to_utf16_idx(range.end)
     }
 
+    /// Writes the letters an input method works on. However often it changes them, they are one step to take back.
+    /// False: nothing can be written here.
+    fn compose(
+        &mut self,
+        going_on: bool,
+        range: Range<usize>,
+        text: &str,
+        after: Selection,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (steps, version) = (self.buffer.steps(), self.version());
+        if !going_on {
+            self.composed = steps;
+        }
+        self.replace(range, text, after, Doing::Typing, cx);
+        if going_on && self.buffer.steps() > steps {
+            self.buffer.join();
+        }
+        self.version() != version
+    }
+
+    /// The input method takes its letters away again. It says so too when there are none, and then nothing happens:
+    /// what is selected is not its business.
+    fn give_up(&mut self, cx: &mut Context<Self>) {
+        let Some(range) = self.marked.take() else { return };
+        if self.buffer.steps() > self.composed {
+            // What they were written over comes back with them.
+            self.step_back(true, cx);
+        } else {
+            let after = Selection::caret(range.start);
+            self.compose(true, range, "", after, cx);
+        }
+    }
+
     /// Where a byte of the text is in the window, if its line is on the screen.
     pub(super) fn window_spot(
         &mut self,
@@ -79,14 +113,21 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range.map(|r| self.in_bytes(&r)).or(self.marked.take());
-        match range {
-            Some(range) => {
+        if range.is_none() && text.is_empty() {
+            return self.give_up(cx);
+        }
+        let range = range.map(|r| self.in_bytes(&r));
+        match (range, self.marked.take()) {
+            (Some(range), _) => {
                 let after = Selection::caret(range.start + text.len());
                 self.replace(range, text, after, Doing::Typing, cx);
             }
-            None if self.tool_letter(text, cx) => return,
-            None => self.typed(text, cx),
+            (None, Some(range)) => {
+                let after = Selection::caret(range.start + text.len());
+                self.compose(true, range, text, after, cx);
+            }
+            (None, None) if self.tool_letter(text, cx) => return,
+            (None, None) => self.typed(text, cx),
         }
         self.suggest(cx);
     }
@@ -99,6 +140,10 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if range.is_none() && text.is_empty() {
+            return self.give_up(cx);
+        }
+        let going_on = self.marked.is_some();
         let range = range.map(|r| self.in_bytes(&r)).or(self.marked.clone()).unwrap_or(self.selection.range());
         let start = range.start;
         let place = |utf16: usize| {
@@ -118,8 +163,9 @@ impl EntityInputHandler for Editor {
             Some(selected) => Selection { anchor: place(selected.start), head: place(selected.end) },
             None => Selection::caret(start + text.len()),
         };
-        self.replace(range, text, after, Doing::Typing, cx);
-        self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        if self.compose(going_on, range, text, after, cx) {
+            self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        }
     }
 
     fn bounds_for_range(

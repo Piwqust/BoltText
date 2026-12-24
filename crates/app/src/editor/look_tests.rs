@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use gpui_kit::{AppContext as _, Context, TestAppContext, Window, point, px};
+use gpui_kit::{AppContext as _, Context, EntityInputHandler as _, TestAppContext, Window, point, px};
 use letterpin_core::{Selection, buffer::Lines as _};
 
 use super::{Editor, drawn::Sketch, hover::Press, layout::Thing};
@@ -52,6 +52,44 @@ impl Desk<'_> {
             objects.map(|(.., o)| name(&o.kind)).collect()
         })
     }
+}
+
+#[gpui_kit::test]
+async fn what_an_input_method_writes_is_one_step(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let think = |desk: &mut Desk, text: &str| {
+        desk.look(|e, window, cx| e.replace_and_mark_text_in_range(None, text, None, window, cx));
+    };
+    let settle_on = |desk: &mut Desk, text: &str| {
+        desk.look(|e, window, cx| e.replace_text_in_range(None, text, window, cx));
+    };
+    desk.new_page("да ");
+    ["n", "ni", "nih", "你"].iter().for_each(|text| think(&mut desk, text));
+    settle_on(&mut desk, "你好");
+    assert_eq!(desk.text(), "да 你好|");
+    desk.press("ctrl-z");
+    assert_eq!(desk.text(), "да |", "no half of a word comes back");
+    // A dead key belongs to the word it stands in.
+    desk.new_page("").write("caf");
+    let steps = desk.look(|e, _, _| e.steps());
+    think(&mut desk, "´");
+    settle_on(&mut desk, "é");
+    assert_eq!((desk.text(), desk.look(|e, _, _| e.steps())), ("café|".into(), steps));
+    // Given up, it leaves what it was written over.
+    desk.new_page("один два").look(|e, _, cx| e.choose(0, "один".len(), cx));
+    think(&mut desk, "n");
+    think(&mut desk, "");
+    assert_eq!(desk.look(|e, _, _| (e.rope().to_string(), e.chosen())), ("один два".into(), 0.."один".len()));
+    // What it says when it has written nothing is no reason to delete what is selected.
+    settle_on(&mut desk, "");
+    think(&mut desk, "");
+    assert_eq!(desk.text().replace('|', ""), "один два");
+    // Where nothing may be written nothing is remembered either.
+    desk.look(|e, _, cx| e.set_reading(true, cx));
+    think(&mut desk, "ni");
+    let marked = desk.look(|e, window, cx| e.marked_text_range(window, cx));
+    assert_eq!((desk.text().replace('|', ""), marked), ("один два".into(), None));
 }
 
 #[gpui_kit::test]

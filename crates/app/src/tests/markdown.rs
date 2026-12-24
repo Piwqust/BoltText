@@ -454,6 +454,14 @@ async fn tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn comments_stand_before_blanks_of_any_length(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    // A blank of one byte above one of two: the second line may not be cut inside of its blank.
+    keys!(desk; "‹ a\n\u{A0}b›", "ctrl-/" => "‹ <!-- a -->\n<!-- \u{A0}b -->›";);
+}
+
+#[gpui_kit::test]
 async fn backspace_and_delete(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;

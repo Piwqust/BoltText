@@ -188,6 +188,8 @@ pub struct Editor {
     selection: Selection,
     /// Letters an input method has not finished yet.
     marked: Option<Range<usize>>,
+    /// How many steps could be taken back before the input method began.
+    composed: usize,
     /// The column that moving up and down keeps to.
     goal: Option<f32>,
     /// What is touched, for showing the marks around it.
@@ -293,6 +295,7 @@ impl Editor {
             buffer: Buffer::new(rope),
             selection: Selection::default(),
             marked: None,
+            composed: 0,
             goal: None,
             touch: 0..0,
             language,
@@ -516,6 +519,14 @@ impl Editor {
         self.changed(&[change], cx);
     }
 
+    /// Does something to the text that is no writing of the person's: it is done also while one only reads.
+    fn unlocked(&mut self, act: impl FnOnce(&mut Self)) {
+        let (readonly, reading) = (self.file.readonly, self.reading);
+        (self.file.readonly, self.reading) = (false, false);
+        act(self);
+        (self.file.readonly, self.reading) = (readonly, reading);
+    }
+
     fn may_write(&self, cx: &mut Context<Self>) -> bool {
         if self.reading {
             return false;
@@ -543,6 +554,8 @@ impl Editor {
             self.heights.edited(change, guess);
             self.move_folds(change);
             self.move_sketches(change);
+            // The text may change while the button is down: where the selection was begun moves along.
+            self.drag_from = change.follow(self.drag_from.start)..change.follow(self.drag_from.end);
             if change.line < self.scroll.line {
                 self.scroll.line =
                     (self.scroll.line + change.lines_inserted).saturating_sub(change.lines_removed).max(change.line);
@@ -557,7 +570,10 @@ impl Editor {
         // A caret outside of the text would be the end of the program.
         let place = |at: usize| self.rope().floor_char_boundary(at.min(self.rope().len()));
         debug_assert_eq!(place(self.selection.head), self.selection.head);
-        self.selection = Selection { anchor: place(self.selection.anchor), head: place(self.selection.head) };
+        (self.selection, self.drag_from) = (
+            Selection { anchor: place(self.selection.anchor), head: place(self.selection.head) },
+            place(self.drag_from.start)..place(self.drag_from.end),
+        );
         self.epoch += 1;
         self.marked = None;
         self.parse(cx);
@@ -706,7 +722,7 @@ impl Editor {
             same_end -= 1;
         }
         (self.file.charset, self.file.ending) = (opened.charset, opened.ending);
-        (self.file.stamp, self.file.readonly, self.file.damaged) = (Some(opened.stamp), false, opened.damaged);
+        (self.file.stamp, self.file.damaged) = (Some(opened.stamp), opened.damaged);
         if old != new {
             let range = same_start..old.len() - same_end;
             let text = &new[same_start..new.len() - same_end];
@@ -720,7 +736,7 @@ impl Editor {
             };
             let after =
                 Selection { anchor: change.follow(self.selection.anchor), head: change.follow(self.selection.head) };
-            self.replace(range, text, after, Doing::Other, cx);
+            self.unlocked(|this| this.replace(range, text, after, Doing::Other, cx));
             self.bring = None;
         }
         self.file.readonly = opened.readonly;
@@ -745,9 +761,7 @@ impl Editor {
     pub fn take_draft(&mut self, text: &str, cx: &mut Context<Self>) {
         let whole = 0..self.rope().len();
         // It was written when that was allowed, and is not to be lost if it no longer is.
-        let readonly = std::mem::replace(&mut self.file.readonly, false);
-        self.replace(whole, text, Selection::default(), Doing::Other, cx);
-        self.file.readonly = readonly;
+        self.unlocked(|this| this.replace(whole, text, Selection::default(), Doing::Other, cx));
         self.buffer.mark_unsaved();
         self.bring = None;
     }

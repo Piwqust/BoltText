@@ -566,7 +566,8 @@ impl Editor {
                     edits.push((from - space..end, String::new()));
                 }
             } else {
-                let from = start + least;
+                // Blanks are not all of one length: this may be the middle of one.
+                let from = start + text.floor_char_boundary(least);
                 edits.push((from..from, format!("{open} ")));
                 if !close.is_empty() {
                     edits.push((start + text.len()..start + text.len(), format!(" {close}")));
@@ -576,7 +577,10 @@ impl Editor {
         self.edit_lines(edits, cx);
     }
 
-    fn step_back(&mut self, back: bool, cx: &mut Context<Self>) {
+    pub(super) fn step_back(&mut self, back: bool, cx: &mut Context<Self>) {
+        if !self.may_write(cx) {
+            return;
+        }
         let step = if back { self.buffer.undo() } else { self.buffer.redo() };
         if let Some((selection, changes)) = step {
             self.selection = selection;
@@ -637,7 +641,7 @@ impl Editor {
             }
             return;
         };
-        let text = text.replace("\r\n", "\n");
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let whole = WHOLE_LINE.with_borrow(|line| line.as_ref() == Some(&text));
         if whole && self.selection.is_empty() && !plain {
             let start = self.start_of(self.caret_line());

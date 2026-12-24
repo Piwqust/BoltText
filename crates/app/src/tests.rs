@@ -307,6 +307,32 @@ async fn a_file_changed_by_others_is_read_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_file_that_is_only_read_follows_the_disk_too(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "раз\n").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    desk.edit(|editor, cx| editor.set_reading(true, cx));
+    std::fs::write(&file, "раз\nдва\n").unwrap();
+    desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+    desk.settle();
+    // With the old text on the screen the next saving would throw away what others wrote.
+    assert_eq!(desk.text().replace('|', ""), "раз\nдва\n");
+    assert!(desk.edit(|editor, _| editor.reading && !editor.is_changed()));
+    // Nothing is taken back while one reads.
+    desk.press("ctrl-z");
+    assert_eq!(desk.text().replace('|', ""), "раз\nдва\n");
+}
+
+#[gpui_kit::test]
+async fn line_ends_of_every_kind_are_pasted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    on_clipboard(&mut desk, "a\r\nb\rc\nd", None);
+    check!(desk, "", "ctrl-shift-v", "a\nb\nc\nd|");
+}
+
+#[gpui_kit::test]
 async fn all_places_are_replaced(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;

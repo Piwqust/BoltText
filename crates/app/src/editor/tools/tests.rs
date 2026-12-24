@@ -234,6 +234,31 @@ async fn selected_text_is_moved_and_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_text_may_change_under_a_held_button(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "раз два три\n\nещё";
+    // While something is being selected.
+    desk.new_page(text);
+    let (from, to) = (desk.spot(text.len()), desk.spot(0));
+    desk.hold(from);
+    desk.press("ctrl-a ctrl-a").write("я");
+    desk.pull(to, Modifiers::default());
+    desk.let_go(to, Modifiers::default());
+    assert_eq!((desk.plain(), desk.edit(|e, _| e.chosen())), ("я".into(), 0.."я".len()));
+    // While a block is in hand that is not there any more.
+    desk.new_page(text);
+    let handle = desk.handle(2);
+    desk.hold(handle);
+    desk.pull(point(handle.x, handle.y - px(30.0)), Modifiers::default());
+    desk.press("ctrl-a ctrl-a delete");
+    desk.pull(to, Modifiers::default());
+    desk.let_go(to, Modifiers::default());
+    assert_eq!(desk.plain(), "");
+    assert_eq!(desk.undo(), text);
+}
+
+#[gpui_kit::test]
 async fn the_bar_over_a_selection(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
