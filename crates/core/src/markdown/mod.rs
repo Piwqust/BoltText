@@ -416,12 +416,18 @@ impl Doc {
                 (inline.open, inline.close) = (0, 0);
             }
         }
-        let below = |line: usize| {
-            if line > first { (line + change.lines_inserted).saturating_sub(change.lines_removed) } else { line }
+        let last = first + change.lines_removed;
+        let moved = |line: usize| line - change.lines_removed + change.lines_inserted;
+        // A line that is gone became one with what was written.
+        let below = |line: usize| match line {
+            _ if line > last => moved(line),
+            _ if line > first => first + change.lines_inserted,
+            _ => line,
         };
+        // Between two lines: what was among the lines that are gone is behind what was written.
+        let edge = |line: usize| if line > first { moved(line.max(last + 1)) } else { line };
         self.headings.iter_mut().for_each(|h| h.line = below(h.line));
         self.notes.iter_mut().filter_map(|n| n.line.as_mut()).for_each(|line| *line = below(*line));
-        let last = first + change.lines_removed;
         for page in &mut self.pages {
             // What is written in a block of HTML shows it as it is written.
             if page.lines.start <= last && first < page.lines.end {
@@ -439,7 +445,7 @@ impl Doc {
         let meta = self.meta.iter_mut().map(|m| &mut m.lines);
         let blocks = self.blocks.iter_mut().map(|b| &mut b.lines);
         for lines in tables.chain(codes).chain(pages).chain(meta).chain(blocks).chain(self.maths.iter_mut()) {
-            *lines = below(lines.start)..below(lines.end).max(below(lines.start));
+            *lines = edge(lines.start)..edge(lines.end);
         }
     }
 
@@ -893,6 +899,27 @@ mod tests {
             doc.shift(&[change], buffer.rope());
             check(&doc, &buffer.rope().to_string());
         }
+    }
+
+    #[test]
+    fn blocks_keep_their_order_when_many_lines_go() {
+        let text = "$$\na\n$$\nb\n\n$$\nc\nd\n$$\ne\n\n$$\nf\n$$\n# g\n";
+        let after = |cut: Range<usize>, new: &str| {
+            let mut buffer = Buffer::new(Rope::from_str(text));
+            let mut doc = parse(text);
+            let nowhere = Selection::caret(0);
+            let change = buffer.edit(cut, new, nowhere, nowhere, Doing::Other);
+            doc.shift(&[change], buffer.rope());
+            check(&doc, &buffer.rope().to_string());
+            (doc.maths, doc.headings[0].line)
+        };
+        let place = |of: &str| text.find(of).unwrap();
+        // From the first formula into the second, and into the last.
+        assert_eq!(after(place("a")..place("d"), ""), (vec![0..2, 2..3, 5..8], 8));
+        assert_eq!(after(place("a")..place("f"), ""), (vec![0..2, 2..2, 2..3], 3));
+        assert_eq!(after(place("a")..place("d"), "x\ny"), (vec![0..3, 3..4, 6..9], 9));
+        // The heading is gone, and what stood for it is in the text.
+        assert_eq!(after(place("a")..text.len() - 1, "").1, 1);
     }
 
     /// Texts made to take long.
