@@ -787,7 +787,7 @@ impl MenuOf {
         .detach();
         // The same as with the key, which stands beside it.
         let keyed = |label: &'static str, key: &str, idle: bool, action: Box<dyn gpui_kit::Action>| {
-            menu::row(label, commands::written(key), menu::Mark::None, idle, action, self.focus.clone())
+            menu::row(label, commands::written(&commands::here(key)), menu::Mark::None, idle, action, self.focus.clone())
         };
         let item = |label: &'static str, act: fn(&mut Sidebar, PathBuf, &mut Window, &mut Context<Sidebar>)| {
             let (view, path) = (view.clone(), self.path.clone());

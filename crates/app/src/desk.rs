@@ -507,7 +507,7 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
         return;
     }
     let leave = order.leave.as_deref();
-    let (front, apart) = cx.update(|cx| {
+    let (front, apart, asleep) = cx.update(|cx| {
         let settings = cx.global::<Settings>();
         let apart = settings.files_in_new_window && !order.files.is_empty();
         let desk = cx.global::<Desk>();
@@ -519,15 +519,18 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
         let mut states = cx.update(sleepers);
         let last = states.pop().unwrap_or_default();
         for state in states {
-            open_window(state, Vec::new(), true, cx).await;
+            open_asleep(state, Vec::new(), cx).await;
         }
-        if let Some((window, _, hwnd)) = open_window(last, order.files, true, cx).await {
+        let opened = open_asleep(last, order.files, cx).await;
+        // Windows has put a new one in front already.
+        if let Some((window, _, hwnd)) = opened.filter(|_| !cfg!(windows)) {
             bring_up(window, hwnd, leave, cx);
         }
         return;
     };
     if (order.new_window || apart) && !hidden {
-        if let Some((window, _, hwnd)) = open_window(WindowState::default(), order.files, true, cx).await {
+        let opened = open_window(WindowState::default(), order.files, true, cx).await;
+        if let Some((window, _, hwnd)) = opened.filter(|_| !cfg!(windows)) {
             bring_up(window, hwnd, leave, cx);
         }
         return;
@@ -629,6 +632,7 @@ pub fn quit(cx: &mut App) {
     }
     cx.global_mut::<Desk>().quitting = true;
     settings::keep(cx);
+    cx.quit();
 }
 
 #[cfg(test)]

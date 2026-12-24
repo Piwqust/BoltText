@@ -347,6 +347,8 @@ pub struct OpenFile {
     pub charset: Option<String>,
     /// The file begins with a byte order mark.
     pub bom: bool,
+    /// It has bytes that are no letters. They stand in the draft as signs of their own and go back as they were.
+    pub kept: bool,
     pub ending: Option<String>,
     pub language: Option<String>,
     pub caret: usize,
@@ -357,7 +359,7 @@ pub struct OpenFile {
 
 /// A stamp as the session remembers it. It is only ever compared with another one.
 pub fn mark_of(stamp: Stamp) -> String {
-    format!("{stamp:?}")
+    serde_json::to_string(&stamp).unwrap_or_default()
 }
 
 impl Session {
