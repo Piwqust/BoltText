@@ -2,3 +2,6 @@
 /dist
 /backup
 *.log
+
+# For the owner only: drafts and reports.
+/docs/internal/
