@@ -3,7 +3,7 @@
 use folio_core::{
     Selection,
     buffer::{Doing, Lines as _},
-    markdown::{InlineKind, LineKind},
+    markdown::{InlineKind, LineKind, Part},
 };
 use gpui_kit::Context;
 
@@ -34,10 +34,20 @@ impl Editor {
         };
         let at = self.selection.head;
         let line = self.caret_line();
-        let prose = matches!(
-            doc.line(line).kind,
-            LineKind::Text | LineKind::Heading(_) | LineKind::Blank | LineKind::Table { .. } | LineKind::AlertTitle
-        );
+        // `~~|~~` looks like the beginning of a block of code.
+        let tildes = matches!(doc.line(line).kind, LineKind::Code { part: Part::Open, .. })
+            && self.rope().line_text(line).trim().chars().all(|c| c == '~');
+        let prose = tildes
+            || matches!(
+                doc.line(line).kind,
+                LineKind::Text
+                | LineKind::Heading(_)
+                | LineKind::Blank
+                | LineKind::Table { .. }
+                | LineKind::AlertTitle
+                // Four stars with the caret in the middle look like one.
+                | LineKind::Rule
+            );
         let literal = |kind| matches!(kind, InlineKind::Code | InlineKind::Math);
         let inside = doc.inlines(line).iter().any(|i| literal(i.kind) && i.full.start < at && at < i.full.end);
         if prose && !inside { Ground::Prose } else { Ground::Code }
@@ -92,7 +102,10 @@ impl Editor {
         let at = self.selection.head;
         let (left, right) = runs(&before, &after, letter);
         if close == letter && right > 0 {
-            let fresh = left == right && matches!(letter, '*' | '_' | '~');
+            // Behind a word the same letters close what was opened before it.
+            let first = before.trim_end_matches(letter).chars().next_back();
+            let opens = first.is_none_or(|c| c.is_whitespace() || "([{«\"'>*_~".contains(c));
+            let fresh = left == right && opens && matches!(letter, '*' | '_' | '~');
             if !fresh || left >= 3 {
                 return self.step_over(letter, &after, cx);
             }

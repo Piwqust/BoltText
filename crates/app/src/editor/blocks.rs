@@ -590,6 +590,13 @@ impl Editor {
         if let Some(block) = doc.inner(self.lines().start).filter(|b| b.kind == kind) {
             return self.unfence(&doc, &block, cx);
         }
+        if kind == BlockKind::Math
+            && let Some(lines) = self.empty_formula(self.caret_line())
+        {
+            let start = self.start_of(lines.start) + doc.line(lines.start).prefix as usize;
+            let range = start..self.end_of(lines.end - 1);
+            return self.replace(range, "", Selection::caret(start), Doing::Other, cx);
+        }
         if self.selection.is_empty() {
             self.put_block(&format!("{open}\n\n{close}"), open.len() + 1, cx);
         } else {

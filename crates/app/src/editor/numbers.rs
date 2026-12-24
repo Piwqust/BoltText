@@ -167,9 +167,9 @@ impl Editor {
             let now = this.lines().start.min(line);
             for n in [now, now + 1, now + 2] {
                 let items = this.siblings(n);
-                let Some((head, _)) = items.first() else { continue };
+                let Some((head, marker)) = items.first() else { continue };
                 // Only a list that has lost its first item needs to be told where to begin.
-                this.renumber(n, first.filter(|_| *head >= line), cx);
+                this.renumber(n, first.filter(|number| *head >= line && *number != marker.number), cx);
                 break;
             }
         });

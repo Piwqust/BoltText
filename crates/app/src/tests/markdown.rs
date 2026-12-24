@@ -45,9 +45,9 @@ macro_rules! keys {
         $desk.page($before);
         let start = $desk.edit(|editor, _| (editor.rope().to_string(), editor.steps()));
         for key in $keys.split(' ') {
-            // What stands in quotes is typed.
+            // What stands behind a quote is typed, `·` is a space.
             match key.strip_prefix('\'') {
-                Some(text) => drop($desk.write(&text.replace('_', " "))),
+                Some(text) => drop($desk.write(&text.replace('·', " "))),
                 None => drop($desk.press(key)),
             }
         }
@@ -191,6 +191,7 @@ async fn code_formulas_and_other_blocks(cx: &mut TestAppContext) {
         "a|b\n\nc", "ctrl-alt-n" => "ab\n\n$$\n|\n$$\n\nc";
         "‹x^2›", "ctrl-alt-n" => "$$\n|x^2\n$$";
         "$$\nx|\n$$", "ctrl-alt-n" => "x|";
+        "|", "ctrl-alt-n ctrl-alt-n" => "|";
         "|", "ctrl-alt-h" => "<div>\n|\n</div>";
         "<div>\na|\n</div>", "ctrl-alt-h" => "a|";
         "- a|\n- b", "ctrl-alt-n" => "- a\n\n  $$\n  |\n  $$\n\n- b";
@@ -339,4 +340,230 @@ async fn the_state_at_the_caret(cx: &mut TestAppContext) {
     assert_eq!(on("**‹a** b›"), "plain");
     assert_eq!(on("| `a¦` |\n|---|"), "table code");
     assert_eq!(on("---\na: 1|\n---"), "front-matter");
+}
+
+#[gpui_kit::test]
+async fn enter(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "a|", "enter" => "a\n\n|";
+        "a| b", "enter" => "a\n\n|b";
+        "|a", "enter" => "\n\n|a";
+        "a|\n\nb", "enter" => "a\n\n|\n\nb";
+        "a|", "enter enter" => "a\n\n\n|";
+        "a|", "shift-enter" => "a\n|";
+        "a|", "shift-enter shift-enter" => "a\n\n|";
+        "‹a\n\nb›c", "enter" => "\n\n|c";
+        // Headings.
+        "# a|b", "enter" => "# a\n\n|b";
+        "# |ab", "enter" => "\n\n# |ab";
+        "# a|", "enter" => "# a\n\n|";
+        "# |", "enter" => "|";
+        "a|\n===", "enter" => "a\n===\n\n|";
+        "# a|b", "shift-enter" => "# a<br/>|b";
+        // Lists.
+        "- a|b\n- c", "enter" => "- a\n- |b\n- c";
+        "- |a", "enter" => "- \n- |a";
+        "1. a|\n2. b\n3. c", "enter" => "1. a\n2. |\n3. b\n4. c";
+        "1. a|\n1. b", "enter" => "1. a\n1. |\n1. b";
+        "9. a|\n10. b\n    c", "enter" => "9. a\n10. |\n11. b\n    c";
+        "8. a|\n9. b\n   c", "enter" => "8. a\n9. |\n10. b\n    c";
+        "3) a|", "enter" => "3) a\n4) |";
+        "* a|", "enter" => "* a\n* |";
+        "- a|\n\n- b", "enter" => "- a\n\n- |\n\n- b";
+        "- [x] a|", "enter" => "- [x] a\n- [ ] |";
+        "- a\n- |", "enter" => "- a\n\n|";
+        "- a\n- |\n- b", "enter" => "- a\n\n|\n\n- b";
+        "- a\n  - b\n  - |", "enter" => "- a\n  - b\n- |";
+        "1. a\n   - b\n   - |\n2. c", "enter" => "1. a\n   - b\n2. |\n3. c";
+        "- |", "enter" => "|";
+        "- a|", "shift-enter" => "- a\n  |";
+        "- a\n\n  b|", "enter" => "- a\n\n  b\n\n  |";
+        "- a\n\n  b|", "enter enter" => "- a\n\n  b\n- |";
+        "- a\n  b|", "enter" => "- a\n  b\n- |";
+        // Quotes.
+        "> a|", "enter" => "> a\n>\n> |";
+        "> a|", "enter enter" => "> a\n\n|";
+        "> a|\n>\n> b", "enter enter" => "> a\n\n|\n\n> b";
+        "> |", "enter" => "|";
+        "> a|", "shift-enter" => "> a\n> |";
+        "> [!NOTE]|", "enter" => "> [!NOTE]\n> |";
+        "> - a|", "enter" => "> - a\n> - |";
+        "> - a\n> - |", "enter" => "> - a\n>\n> |";
+        // What completes itself.
+        "$$|", "enter" => "$$\n|\n$$";
+        "```rust|", "enter" => "```rust\n|\n```";
+        "- ~~~|", "enter" => "- ~~~\n  |\n  ~~~";
+        "```|\n\n```js\na\n```", "enter" => "```\n|\n```\n\n```js\na\n```";
+        "```js|\na\n```", "enter" => "```js\n|a\n```";
+        "<div>|", "enter" => "<div>\n|\n</div>";
+        "<br>|", "enter" => "<br>\n|";
+        // Code.
+        "```\n  a|\n```", "enter" => "```\n  a\n  |\n```";
+        "```\n{|}\n```", "enter" => "```\n{\n    |\n}\n```";
+        "```\na|\n```", "shift-enter" => "```\na\n```\n\n|";
+        "```\na\n```|\nb", "enter" => "```\na\n```\n\n|\n\nb";
+        "> ```\n> a|\n> ```", "enter" => "> ```\n> a\n> |\n> ```";
+        "$$\na|\n$$", "enter" => "$$\na\n|\n$$";
+    );
+    keys!(desk;
+        "|a|b|¦", "enter" => "|a|b|\n| --- | --- |\n| ¦ |  |";
+        "| a¦ | b |\n|---|---|\n| c | d |", "enter" => "| a | b |\n|---|---|\n| c¦ | d |";
+        "| a | b |\n|---|---|\n| c¦ | d |", "enter" => "| a | b |\n|---|---|\n| c | d |\n\n¦";
+        "| a¦ |\n|---|\n\nb", "enter" => "| a |\n|---|\n\n¦b";
+        "| a¦b |\n|---|", "shift-enter" => "| a<br/>¦b |\n|---|";
+        "| a¦ |\n|---|", "ctrl-enter" => "| a |\n|---|\n| ¦  |";
+    );
+    // The source is written line by line.
+    desk.press("ctrl-e");
+    keys!(desk;
+        "a|", "enter" => "a\n|";
+        "- a|", "enter" => "- a\n- |";
+    );
+}
+
+#[gpui_kit::test]
+async fn tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "- a\n- |b\n  c\n- d", "tab" => "- a\n  - |b\n    c\n- d";
+        "- |a\n- b", "tab" => "- |a\n- b";
+        "1. a\n2. b|\n3. c", "tab" => "1. a\n   1. b|\n2. c";
+        "1. a\n   1. x\n2. b|\n3. c", "tab" => "1. a\n   1. x\n   2. b|\n2. c";
+        "- a\n  - b|\n  - c", "shift-tab" => "- a\n- b|\n  - c";
+        "1. a\n   - b|\n   - c\n2. d", "shift-tab" => "1. a\n2. b|\n   - c\n3. d";
+        "- a\n  1. b|\n  2. c", "shift-tab" => "- a\n- b|\n  1. c";
+        "- a|", "shift-tab" => "- a|";
+        "- a\n‹- b\n- c›\n- d", "tab" => "- a\n‹  - b\n  - c›\n- d";
+        "**ab|**", "tab" => "**ab**|";
+        "[ab|](c)", "tab" => "[ab](|c)";
+        "[ab](c|)", "tab" => "[ab](c)|";
+        "`ab|`", "tab" => "`ab`|";
+        "a|", "tab" => "a   |";
+        "a|", "ctrl-] ctrl-[" => "a|";
+        "> a|", "ctrl-]" => ">     a|";
+        "```\n‹a\nb›\n```", "tab" => "```\n‹    a\n    b›\n```";
+        "> ```\n> ‹a›\n> ```", "tab shift-tab" => "> ```\n> ‹a›\n> ```";
+        "```html\ndiv#a.b|\n```", "tab" => "```html\n<div id=\"a\" class=\"b\">|</div>\n```";
+    );
+    desk.set(|s| s.real_tabs = true);
+    keys!(desk; "a|", "tab" => "a\t|";);
+}
+
+#[gpui_kit::test]
+async fn backspace_and_delete(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "a\n\n|b", "backspace" => "a|b";
+        "a\n\n\n|b", "backspace" => "a\n\n|b";
+        "a\n|b", "backspace" => "a|b";
+        "a\n\n|", "backspace" => "a|";
+        "# |a", "backspace" => "|a";
+        "a\n\n# |b", "backspace backspace" => "a|b";
+        "> |a\n> b", "backspace" => "|a\nb";
+        "> a\n>\n> |b", "backspace" => "> a|b";
+        "> [!NOTE]\n> |a", "backspace" => "> |a";
+        "- |a\n- b", "backspace" => "|a\n\n- b";
+        "- a\n- |b", "backspace" => "- a\n\n  |b";
+        "- a\n- |b", "backspace backspace" => "- a|b";
+        "1. a\n2. |\n3. b", "backspace backspace" => "1. a|\n2. b";
+        "- a\n  - |b", "backspace" => "- a\n\n  |b";
+        "- [ ] |a", "backspace" => "|a";
+        "[^1]: |a", "backspace" => "|a";
+        "```\n|a\nb\n```", "backspace" => "|a\nb";
+        "```\na\n|b\n```", "backspace" => "```\na|b\n```";
+        "```\na\n```\n\n|", "backspace" => "```\na|\n```";
+        "```\na\n```\n\n|b", "backspace" => "```\na|\n```\n\nb";
+        "$$\n|\n$$", "backspace" => "|";
+        "a\n\n---\n\n|b", "backspace" => "a\n\n|b";
+        "![a](b)|", "backspace" => "‹![a](b)›";
+        "![a](b)|", "backspace backspace" => "|";
+        "**‹ab›** c", "backspace" => "| c";
+        "(|)", "backspace" => "|";
+        "**|**", "backspace" => "*|*";
+        "(|)", "delete" => "|";
+        "a|\n\nb", "delete" => "a|b";
+        "a|\n\n## b", "delete" => "a|b";
+        "a|\n\n- b\n- c", "delete" => "a|b\n- c";
+        "a|\n\n```\nb\n```", "delete" => "a|\n\n```\nb\n```";
+        "a\n\n|\n\n# b", "delete" => "a\n\n|# b";
+        "> a|\n> b", "delete" => "> a|b";
+        "```\na|\n```", "delete" => "```\na|\n```";
+        "‹1. a\n›2. b\n3. c", "delete" => "|1. b\n2. c";
+        "1. a\n‹2. b\n›3. c", "delete" => "1. a\n|2. c";
+    );
+    keys!(desk;
+        "| a | ¦b |\n|---|---|", "backspace" => "| a¦ | b |\n|---|---|";
+        "| ¦  |\n|---|\n|  |", "backspace" => "|";
+        "| a¦ |\n|---|", "delete" => "| a¦ |\n|---|";
+        "| ‹a | b› |\n|---|---|", "delete" => "| ‹ | › |\n|---|---|";
+        "| a |\n|---|\n‹| b |›\n| c |", "delete delete" => "| a¦ |\n|---|\n| c |";
+    );
+}
+
+#[gpui_kit::test]
+async fn pairs(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "|", "'(" => "(|)";
+        "|", "'(a)" => "(a)|";
+        "|", "'\"" => "\"|\"";
+        "|", "'don't" => "don't|";
+        "|", "'*" => "*|*";
+        "|", "'*·a" => "* a|";
+        "|", "'**a**" => "**a**|";
+        "|", "'***" => "***|";
+        "a |", "'***a***" => "a ***a***|";
+        "|", "'~~a~~" => "~~a~~|";
+        "|", "'~~~" => "~~~|";
+        "|", "'```" => "```|";
+        "|", "'$$" => "$$|";
+        "a|", "'*" => "a*|";
+        "\\|", "'*" => "\\*|";
+        "snake|", "'_" => "snake_|";
+        "`a |`", "'*" => "`a *|`";
+        "```\n|\n```", "'*(" => "```\n*(|)\n```";
+        "‹ab›", "'(" => "(‹ab›)";
+        "‹ab›", "'**" => "**‹ab›**";
+        "‹ab›", "'«" => "«‹ab›»";
+        "‹a\n\nb›", "'*" => "*|";
+        "|b", "'(" => "(|b";
+    );
+    desk.set(|s| (s.pair_marks, s.pair_quotes) = (false, false));
+    keys!(desk;
+        "|", "'*\"(" => "*\"(|)";
+    );
+    desk.set(|s| s.pair_brackets = false);
+    keys!(desk; "|", "'(" => "(|";);
+}
+
+#[gpui_kit::test]
+async fn everything_is_selected_in_steps(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "# a|b\n\nc", "ctrl-a" => "# ‹ab›\n\nc";
+        "# a|b\n\nc", "ctrl-a ctrl-a" => "‹# ab\n\nc›";
+        "```\na|\nb\n```\n\nc", "ctrl-a" => "```\n‹a\nb›\n```\n\nc";
+        "| a¦ | b |\n|---|---|\n\nc", "ctrl-a" => "| ‹a› | b |\n|---|---|\n\nc";
+        "| a¦ | b |\n|---|---|\n\nc", "ctrl-a ctrl-a" => "‹| a | b |\n|---|---|›\n\nc";
+        "| a¦ | b |\n|---|---|\n\nc", "ctrl-a ctrl-a ctrl-a" => "‹| a | b |\n|---|---|\n\nc›";
+    );
+}
+
+#[gpui_kit::test]
+async fn tasks_hang_together(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk; "- [ ] a|\n  - [ ] b", "ctrl-space" => "- [x] a|\n  - [ ] b";);
+    desk.set(|s| s.link_tasks = true);
+    keys!(desk;
+        "- [ ] a|\n  - [ ] b\n  - [ ] c", "ctrl-space" => "- [x] a|\n  - [x] b\n  - [x] c";
+        "- [ ] a\n  - [ ] b|\n  - [x] c", "ctrl-space" => "- [x] a\n  - [x] b|\n  - [x] c";
+        "- [x] a\n  - [x] b|\n  - [x] c", "ctrl-space" => "- [ ] a\n  - [ ] b|\n  - [x] c";
+    );
 }

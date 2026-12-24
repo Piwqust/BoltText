@@ -126,10 +126,10 @@ async fn lists_go_on_by_themselves(cx: &mut TestAppContext) {
     assert_eq!(desk.text(), "- раз\n- два|");
     // Enter on an empty item ends the list.
     desk.press("enter enter").write("дальше");
-    assert_eq!(desk.text(), "- раз\n- два\nдальше|");
+    assert_eq!(desk.text(), "- раз\n- два\n\nдальше|");
     check!(desk, "9. a", "enter", "9. a\n10. |");
     check!(desk, "- [x] a", "enter", "- [x] a\n- [ ] |");
-    check!(desk, "> a", "enter", "> a\n> |");
+    check!(desk, "> a", "enter", "> a\n>\n> |");
     check!(desk, "- a\n- b", "tab", "- a\n  - b|");
     check!(desk, "- a\n  - b", "shift-tab", "- a\n- b|");
 }
@@ -154,14 +154,14 @@ async fn everything_can_be_taken_back(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
     desk.new_page("начало").write(" и ещё").press("enter").write("конец");
-    assert_eq!(desk.text(), "начало и ещё\nконец|");
+    assert_eq!(desk.text(), "начало и ещё\n\nконец|");
     // Word after word.
     desk.press("ctrl-z ctrl-z ctrl-z");
     assert_eq!(desk.text(), "начало и |");
     desk.press("ctrl-z ctrl-z");
     assert_eq!(desk.text(), "начало|");
     desk.press("ctrl-y ctrl-y ctrl-y ctrl-y ctrl-y");
-    assert_eq!(desk.text(), "начало и ещё\nконец|");
+    assert_eq!(desk.text(), "начало и ещё\n\nконец|");
 }
 
 #[gpui_kit::test]

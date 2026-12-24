@@ -443,7 +443,10 @@ impl Editor {
         let listed = |n: usize| doc.as_ref().is_some_and(|d| d.list_at(n).is_some());
         let own_indent = |n: usize| {
             // Code in a list has an indent of its own.
-            doc.as_ref().is_some_and(|d| matches!(d.line(n).kind, LineKind::Code { part: Part::Body, .. }))
+            doc.as_ref().is_some_and(|d| match d.line(n).kind {
+                LineKind::Code { code, part: Part::Body } => d.codes[code as usize].fenced,
+                _ => false,
+            })
         };
         if listed(lines.start) && !own_indent(lines.start) && self.move_items(right, cx) {
             return;

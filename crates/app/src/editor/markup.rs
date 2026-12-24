@@ -230,7 +230,7 @@ impl Editor {
             LineKind::Text if written == "$$" && math => (format!("\n{lead}\n{lead}$$"), 1 + lead.len()),
             LineKind::Text if alone && written.len() > 2 && written.starts_with('|') && written.ends_with('|') => {
                 let columns = cells(text, line.prefix as usize).len();
-                let below = doc.line(number + 1).kind == LineKind::Text;
+                let below = !self.is_empty_line(number + 1) && doc.line(number + 1).kind == LineKind::Text;
                 if below
                     || columns == 0
                     || columns == 1 && !written[1..written.len() - 1].contains(char::is_alphanumeric)
@@ -373,7 +373,7 @@ impl Editor {
     }
 
     /// Where the text of a cell ends.
-    fn cell_end(&self, cell: &Range<usize>) -> usize {
+    pub(super) fn cell_end(&self, cell: &Range<usize>) -> usize {
         let text = self.rope().text(cell.clone());
         if text.trim().is_empty() { (cell.start + 1).min(cell.end) } else { cell.start + text.trim_end().len() }
     }
@@ -600,6 +600,10 @@ impl Editor {
         if number == 0 {
             return here > 0;
         }
+        if let Some(lines) = self.empty_formula(number) {
+            self.cut_to(self.start_of(lines.start) + prefix..self.end_of(lines.end - 1), cx);
+            return true;
+        }
         if leaf < number {
             self.cut_to(self.end_of(number - 1)..at, cx);
             return true;
@@ -634,6 +638,13 @@ impl Editor {
             _ => self.cut_to(self.end_of(above)..at, cx),
         }
         true
+    }
+
+    /// The lines of a formula nobody has written yet. For the parser that is no formula.
+    pub(super) fn empty_formula(&self, number: usize) -> Option<Range<usize>> {
+        let is_mark = |n: usize| self.rope().line_text(n).trim_matches(|c: char| c == '>' || c.is_whitespace()) == "$$";
+        let inside = number > 0 && number + 1 < self.rope().line_count() && self.is_empty_line(number);
+        (inside && is_mark(number - 1) && is_mark(number + 1)).then(|| number - 1..number + 2)
     }
 
     /// The last place in the block that ends with this line where one would go on writing.

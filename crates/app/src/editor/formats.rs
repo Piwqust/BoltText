@@ -609,7 +609,9 @@ impl Editor {
             self.delete_lines(whole, cx);
         } else {
             let range = self.end_of(lines.start - 1)..self.end_of(lines.end - 1);
-            let at = self.cells_of(&doc, lines.start - 1).first().map_or(range.start, |c| c.start + 1);
+            let is_rule = |n: usize| matches!(doc.line(n).kind, LineKind::Table { row: Row::Rule, .. });
+            let above = if is_rule(lines.start - 1) { lines.start - 2 } else { lines.start - 1 };
+            let at = self.cells_of(&doc, above).first().map_or(range.start, |cell| self.cell_end(cell));
             self.replace(range, "", Selection::caret(at), Doing::Other, cx);
         }
         true
