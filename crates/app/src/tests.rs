@@ -2,47 +2,40 @@
 
 use std::path::Path;
 
-use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size,
-    test::TestWindowExt as _,
-};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, test::TestWindowExt as _};
 
 use crate::{
+    desk::{self, Order},
     editor::{self, Editor},
     settings::{Session, Settings},
     theme,
     workspace::{self, Request, Workspace},
 };
 
-struct Desk<'a> {
-    window: AnyWindowHandle,
+pub(crate) struct Desk<'a> {
+    pub(crate) window: AnyWindowHandle,
     workspace: Entity<Workspace>,
-    cx: &'a mut TestAppContext,
+    pub(crate) cx: &'a mut TestAppContext,
 }
 
 /// A window with its settings and drafts in `data`, as it opens after the last time.
-async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
+pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
     // Files are read and written on other threads.
     cx.executor().allow_parking();
     let folder = data.to_path_buf();
-    let opening = cx.update(|cx| {
+    cx.update(|cx| {
         cx.set_global(Settings::load(&folder));
         theme::init(cx);
         theme::apply(cx);
         editor::keys::bind(cx);
         workspace::bind(cx);
         crate::commands::bind(crate::commands::Keys::default(), cx);
-        let bounds = Bounds::new(Default::default(), size(px(1000.0), px(700.0)));
-        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            let session = Session::load(&folder);
-            cx.new(|cx| Workspace::new(folder.clone(), session, window, cx))
-        })
+        cx.set_global(desk::Desk::new(folder));
     });
-    let (window, workspace) = opening.await.expect("a window");
+    let order = Order { files: files.iter().map(|f| Request::new(f.to_path_buf())).collect(), ..Order::default() };
+    let mut later = cx.to_async();
+    let (window, workspace, _) = desk::begin(order, &mut later).await.expect("a window");
     let mut desk = Desk { window, workspace, cx };
-    let requests = files.iter().map(|f| Request::new(f.to_path_buf())).collect();
-    desk.with(|workspace, window, cx| workspace.restore(requests, window, cx));
     desk.settle();
     desk
 }
@@ -58,13 +51,13 @@ impl Desk<'_> {
             .expect("the window")
     }
 
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         self.cx.run_until_parked();
         self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).expect("the window");
         self.cx.run_until_parked();
     }
 
-    fn new_page(&mut self, text: &str) -> &mut Self {
+    pub(crate) fn new_page(&mut self, text: &str) -> &mut Self {
         self.with(|workspace, window, cx| workspace.new_page(window, cx));
         self.settle();
         self.edit(|editor, cx| editor.take_draft(text, cx));
@@ -72,7 +65,7 @@ impl Desk<'_> {
     }
 
     /// Keys one after another.
-    fn press(&mut self, keys: &str) -> &mut Self {
+    pub(crate) fn press(&mut self, keys: &str) -> &mut Self {
         for key in keys.split(' ') {
             self.cx.update_window(self.window, |_, window, cx| window.press(key, cx)).expect("the window");
             self.cx.run_until_parked();
@@ -80,17 +73,23 @@ impl Desk<'_> {
         self
     }
 
-    fn write(&mut self, text: &str) -> &mut Self {
+    fn dispatch(&mut self, action: impl gpui_kit::Action) {
+        let action = Box::new(action);
+        self.cx.update_window(self.window, |_, window, cx| window.dispatch_action(action, cx)).expect("the window");
+        self.cx.run_until_parked();
+    }
+
+    pub(crate) fn write(&mut self, text: &str) -> &mut Self {
         self.cx.update_window(self.window, |_, window, cx| window.input(text, cx)).expect("the window");
         self.cx.run_until_parked();
         self
     }
 
-    fn editor(&mut self) -> Entity<Editor> {
+    pub(crate) fn editor(&mut self) -> Entity<Editor> {
         self.with(|workspace, _, _| workspace.editor().cloned()).expect("a text")
     }
 
-    fn edit<R>(&mut self, act: impl FnOnce(&mut Editor, &mut gpui_kit::Context<Editor>) -> R) -> R {
+    pub(crate) fn edit<R>(&mut self, act: impl FnOnce(&mut Editor, &mut gpui_kit::Context<Editor>) -> R) -> R {
         let editor = self.editor();
         let done = self.cx.update(|cx| editor.update(cx, act));
         self.settle();
@@ -98,7 +97,7 @@ impl Desk<'_> {
     }
 
     /// The text with "|" where the caret is.
-    fn text(&mut self) -> String {
+    pub(crate) fn text(&mut self) -> String {
         self.edit(|editor, _| {
             let mut text = editor.rope().to_string();
             text.insert(editor.caret(), '|');
@@ -230,7 +229,7 @@ async fn drafts_are_written_while_one_types(cx: &mut TestAppContext) {
     assert_eq!(drafts(&mut desk), ["раз"]);
     desk.write(" два");
     assert_eq!(drafts(&mut desk), ["раз два"], "only the last one stays");
-    assert_eq!(Session::load(dir.path()).files.len(), 1);
+    assert_eq!(Session::load(dir.path()).windows[0].files.len(), 1);
     desk.press("ctrl-a").press("backspace");
     assert!(drafts(&mut desk).is_empty(), "nothing is written, nothing is kept");
 }
@@ -246,14 +245,14 @@ async fn a_window_closed_at_once_forgets_nothing(cx: &mut TestAppContext) {
     let before = std::fs::read_dir(data.join("drafts")).unwrap().count();
     // Before anything has been read again.
     let mut session = Session::load(&data);
-    assert_eq!((before, session.files.len()), (2, 2));
+    assert_eq!((before, session.windows[0].files.len()), (2, 2));
     desk.with(|workspace, window, cx| {
-        workspace.forget_everything(std::mem::take(&mut session), cx);
+        workspace.let_go(session.windows.remove(0), cx);
         workspace.restore(Vec::new(), window, cx);
         workspace.finish(cx);
     });
     assert_eq!(std::fs::read_dir(data.join("drafts")).unwrap().count(), 2);
-    assert_eq!(Session::load(&data).files.len(), 2);
+    assert_eq!(Session::load(&data).windows[0].files.len(), 2);
 }
 
 #[gpui_kit::test]
@@ -295,6 +294,16 @@ async fn a_file_changed_by_others_is_read_again(cx: &mut TestAppContext) {
     desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
     desk.settle();
     assert_eq!(desk.text(), "ноль\nраз\nдва\nмоё|");
+    assert!(desk.with(|workspace, _, _| workspace.has_strip()), "but it is said");
+    // One that is gone is kept here as if it had never been saved.
+    std::fs::remove_file(&file).unwrap();
+    desk.with(|workspace, window, cx| workspace.look_at_disk(window, cx));
+    desk.settle();
+    assert!(desk.edit(|editor, _| editor.is_changed()));
+    desk.press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "ноль\nраз\nдва\nмоё");
 }
 
 #[gpui_kit::test]
@@ -316,6 +325,123 @@ async fn all_places_are_replaced(cx: &mut TestAppContext) {
         desk.press("ctrl-z ctrl-z");
         assert_eq!(desk.text().replace('|', ""), "кот и кот, ".repeat(count));
     }
+}
+
+/// What another program has put on the clipboard: plain text and the same as HTML.
+fn on_clipboard(desk: &mut Desk, text: &str, html: Option<&str>) {
+    editor::clipboard::fake::HTML.set(html.map(String::from));
+    desk.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
+}
+
+#[gpui_kit::test]
+async fn html_is_pasted_as_markdown(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let page = "<h2>Глава</h2><p>Текст с <b>жирным</b>.</p>";
+    on_clipboard(&mut desk, "Глава\nТекст с жирным.", Some(page));
+    check!(desk, "", "ctrl-v", "## Глава\n\nТекст с **жирным**.|");
+    // A heading does not grow into the line it is pasted into.
+    check!(desk, "до", "ctrl-v", "до\n\n## Глава\n\nТекст с **жирным**.|");
+    check!(desk, "", "ctrl-shift-v", "Глава\nТекст с жирным.|");
+    // Code takes it as it is, and so does a table.
+    check!(desk, "```\n\n```", "up ctrl-v", "```\nГлава\nТекст с жирным.|\n```");
+    // Colours out of a code editor are no formatting.
+    let code = "<div style=\"font-family: Consolas, monospace; white-space: pre;\"><span>**x**</span></div>";
+    on_clipboard(&mut desk, "**x**", Some(code));
+    check!(desk, "", "ctrl-v", "**x**|");
+    // Words join the line.
+    on_clipboard(&mut desk, "b", Some("<i>b</i>"));
+    check!(desk, "a ", "ctrl-v", "a *b*|");
+}
+
+#[gpui_kit::test]
+async fn a_text_is_copied_with_its_looks(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let clipboard = |desk: &mut Desk| desk.cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    on_clipboard(&mut desk, "", None);
+    desk.new_page("- [x] **раз**\n- два").press("ctrl-a ctrl-a ctrl-shift-c");
+    assert_eq!(clipboard(&mut desk), "- [x] **раз**\n- два");
+    let html = editor::clipboard::fake::taken().unwrap();
+    assert!(html.contains("<li>☑ <strong>раз</strong></li>"), "{html}");
+    // Our own comes back as it was, not by way of HTML.
+    desk.press("backspace ctrl-v");
+    assert_eq!(desk.text(), "- [x] **раз**\n- два|");
+    desk.press("ctrl-a ctrl-a");
+    desk.dispatch(editor::keys::CopyHtml);
+    assert!(clipboard(&mut desk).starts_with("<ul>\n<li><input"), "{}", clipboard(&mut desk));
+    // Without a selection it is the block.
+    desk.new_page("раз\n\n**два**");
+    desk.dispatch(editor::keys::CopyHtml);
+    assert_eq!(clipboard(&mut desk), "<p><strong>два</strong></p>\n");
+    desk.dispatch(editor::keys::CopyMarkdown);
+    assert_eq!(clipboard(&mut desk), "**два**");
+}
+
+#[gpui_kit::test]
+async fn a_text_is_exported_out_of_the_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("отчёт.md");
+    std::fs::write(&file, "# Отчёт\n\n==важно==").unwrap();
+    let data = dir.path().join("data");
+    let mut desk = open(&data, &[&file], cx).await;
+    desk.dispatch(workspace::ExportHtml);
+    desk.settle();
+    assert!(!dir.path().join("отчёт.html").exists(), "first the dialog asks");
+    desk.press("enter");
+    desk.settle();
+    let page = std::fs::read_to_string(dir.path().join("отчёт.html")).unwrap();
+    assert!(page.contains("<title>отчёт</title>") && page.contains("<mark>важно</mark>"), "{page}");
+    assert!(data.join("export.json").exists(), "the choices are remembered");
+    // The keys go into the text again.
+    desk.press("ctrl-end").write("!");
+    assert_eq!(desk.text(), "# Отчёт\n\n==важно==!|");
+}
+
+#[gpui_kit::test]
+async fn a_page_is_imported_into_a_new_tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.html");
+    std::fs::write(&file, "<h1>Привет</h1><ul><li>раз</li></ul>").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    desk.with(|workspace, window, cx| workspace.import_file(file.clone(), window, cx));
+    desk.settle();
+    assert_eq!(desk.text().replace('|', ""), "# Привет\n\n- раз");
+    assert!(desk.edit(|editor, _| editor.file.path.is_none()), "the page itself is left alone");
+}
+
+#[gpui_kit::test]
+async fn the_settings_work_at_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("a");
+    let main = desk.window;
+    desk.dispatch(workspace::Preferences);
+    desk.settle();
+    let windows = desk.cx.update(|cx| cx.windows());
+    let other = *windows.iter().find(|w| **w != main).expect("a window of its own");
+    // Once more brings up the same one, at the page that is asked for.
+    desk.dispatch(workspace::ShowKeys);
+    desk.settle();
+    assert_eq!(desk.cx.update(|cx| cx.windows()).len(), 2);
+    // Looking for something and drawing all that is found.
+    for text in ["шрифт", "ctrl+s", "а", "нет такого"] {
+        desk.cx
+            .update_window(other, |_, window, cx| {
+                window.press("ctrl-f", cx);
+                window.press("ctrl-a", cx);
+                window.input(text, cx);
+            })
+            .unwrap();
+        desk.cx.run_until_parked();
+        desk.cx.update_window(other, |_, window, cx| window.render_frame(cx)).unwrap();
+    }
+    // Escape empties the field, and once more closes the window. The other one stays.
+    for _ in 0..2 {
+        desk.cx.update_window(other, |_, window, cx| window.press("escape", cx)).unwrap();
+        desk.cx.run_until_parked();
+    }
+    assert_eq!(desk.cx.update(|cx| cx.windows()), [main]);
 }
 
 /// Tells what was pressed if the window falls.
@@ -362,6 +488,18 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "\t",
         "- [ ] ",
         "日本",
+        "==",
+        "^",
+        "<br>",
+        "</b>",
+        "<p align=\"center\">",
+        "<img src=\"a.png\">",
+        "$x^2$",
+        "[TOC]",
+        "+++",
+        "[^1]: ",
+        " ##",
+        "mermaid",
     ];
     const KEYS: &[&str] = &[
         "enter",
@@ -435,7 +573,7 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "ctrl-delete",
         "ctrl-e",
     ];
-    let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n";
+    let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n\n$$\nx\n$$\n\n<p align=\"center\">\n<b>Ж</b>\n</p>\n\n[TOC]\n\nслово[^1]\n\n[^1]: сноска\n";
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
     for seed in 1..=std::env::var("SEEDS").map_or(6, |s| s.parse::<u64>().expect("a number")) {
@@ -474,7 +612,8 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
             assert!(whole, "the caret stands inside a letter");
         }
         // A window that asks for a picture may be open: the keys are in it.
-        desk.press("escape escape");
+        desk.settle();
+        desk.press("escape escape").settle();
         for _ in 0..400 {
             desk.press("ctrl-z");
         }
@@ -484,4 +623,107 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
     editor::PARSED_AT_ONCE.store(300 * 1024, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[gpui_kit::test]
+async fn the_folder_is_a_tree_of_files(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("папка");
+    std::fs::create_dir_all(root.join("внутри")).unwrap();
+    std::fs::write(root.join("а.md"), "# А").unwrap();
+    std::fs::write(root.join("внутри/б.txt"), "б").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&root], cx).await;
+    // An open file goes with it when its folder gets another name.
+    desk.with(|workspace, window, cx| {
+        workspace.open(vec![Request::new(root.join("внутри/б.txt"))], window, cx);
+    });
+    desk.settle();
+    desk.write("аб");
+    let (from, to) = (root.join("внутри"), root.join("глубже"));
+    desk.with(|workspace, window, cx| workspace.move_on_disk(&from, &to, window, cx));
+    desk.settle();
+    desk.press("ctrl-s");
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(to.join("б.txt")).unwrap(), "абб");
+    assert!(!from.exists());
+}
+
+#[gpui_kit::test]
+async fn files_only_looked_at_take_one_tab(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<_> = ["1.txt", "2.txt", "3.txt"].iter().map(|n| dir.path().join(n)).collect();
+    files.iter().for_each(|f| std::fs::write(f, "текст").unwrap());
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    let look = |desk: &mut Desk, at: usize| {
+        let request = Request { preview: true, ..Request::new(files[at].clone()) };
+        desk.with(|workspace, window, cx| workspace.open(vec![request], window, cx));
+        desk.settle();
+        desk.with(|workspace, _, _| workspace.tab_count())
+    };
+    assert_eq!((look(&mut desk, 0), look(&mut desk, 1)), (1, 1));
+    // One that was written in stays.
+    desk.write("мой ");
+    assert_eq!((look(&mut desk, 2), look(&mut desk, 0)), (2, 2));
+}
+
+#[gpui_kit::test]
+async fn a_text_saves_itself_when_told_to(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "было").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.auto_save = true));
+    desk.write("ста");
+    desk.cx.executor().advance_clock(std::time::Duration::from_secs(6));
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "стабыло");
+}
+
+#[gpui_kit::test]
+async fn a_file_that_is_not_there_is_a_new_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("новый.md");
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    let request = Request { create: true, ..Request::new(file.clone()) };
+    desk.with(|workspace, window, cx| workspace.open(vec![request], window, cx));
+    desk.settle();
+    assert!(!file.exists());
+    desk.write("# Да").press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Да");
+}
+
+#[gpui_kit::test]
+async fn what_a_closed_window_had_unsaved_moves_to_another(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(&dir.path().join("data"), &[], cx).await;
+    desk.new_page("").write("первое окно");
+    let mut later = desk.cx.to_async();
+    let second = desk::open_window(Default::default(), Vec::new(), true, &mut later).await.expect("a second window");
+    let first = std::mem::replace(&mut desk.window, second.0);
+    let workspace = std::mem::replace(&mut desk.workspace, second.1);
+    desk.new_page("").write("второе окно");
+    desk.cx
+        .update_window(second.0, |_, window, cx| assert!(desk::closing(window.window_handle(), window, cx)))
+        .unwrap();
+    (desk.window, desk.workspace) = (first, workspace);
+    desk.settle();
+    assert_eq!(desk.with(|workspace, _, _| workspace.tab_count()), 2);
+    assert_eq!(desk.text(), "второе окно|");
+}
+
+#[gpui_kit::test]
+async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    use crate::settings::LastLine::{Keep, None, One};
+    for (before, rule, after) in
+        [("а\n\n\n", One, "а\n"), ("а", One, "а\n"), ("а\n\n", None, "а"), ("а\n\n", Keep, "а\n\n"), ("", One, "")]
+    {
+        desk.new_page(before);
+        desk.edit(|editor, cx| editor.end_with(rule, cx));
+        assert_eq!(desk.text().replace('|', ""), after, "{before:?} {rule:?}");
+    }
+}
 mod markdown;
+mod tools;

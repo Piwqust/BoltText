@@ -7,3 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Exactly this version: the tree it reads Mermaid into is built by hand here for PlantUML and flowchart.js.
+mermaid-svg = "=0.8.0"
+serde_json = "1"
+
+[dev-dependencies]
+resvg = "0.49"

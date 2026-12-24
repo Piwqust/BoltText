@@ -1,6 +1,10 @@
 //! Things that are moved with the mouse: blocks, rows and columns, selected text, the edge of a picture.
 
-use folio_core::{Selection, buffer::Lines as _, markdown::Row};
+use folio_core::{
+    Selection,
+    buffer::Lines as _,
+    markdown::{Align, Row},
+};
 
 use super::{float::Shape, float::Shapes, *};
 use crate::editor::{Drag, tables::Change};
@@ -15,7 +19,7 @@ pub enum What {
     Column(usize, usize),
     /// The selected text.
     Text,
-    /// A picture by its left or its right edge: its line, whether it is the left one.
+    /// A picture by its left or its right edge: where it begins in the text, whether it is the left one.
     Picture(usize, bool),
 }
 
@@ -113,7 +117,7 @@ impl Editor {
                 }
             }
             (What::Text, Some(Goal::Text(to))) => self.move_text(to, copy, cx),
-            (What::Picture(line, _), Some(Goal::Width(width, _))) => self.widen_picture(line, width, cx),
+            (What::Picture(start, _), Some(Goal::Width(width, _))) => self.widen_picture(start, width, cx),
             _ => {}
         }
         self.tools.block = None;
@@ -168,14 +172,21 @@ impl Editor {
                 let (top, bottom) = (*shape.rows.first()?, *shape.rows.last()?);
                 Some(Goal::Between(number, Bounds::new(point(x - px(1.0), top), size(px(2.0), bottom - top))))
             }
-            What::Picture(line, left) => {
-                let picture = self.picture_box(line)?;
-                let carry = self.tools.carry.as_ref()?;
+            What::Picture(start, left) => {
+                let picture = self.picture_of(start + 1)?;
+                let centred = picture.align == Some(Align::Center);
+                let (picture, carry) = (picture.bounds, self.tools.carry.as_ref()?);
+                // One in the middle grows on both sides.
                 let by = f32::from(at.x - carry.from.x) * if left { -1.0 } else { 1.0 };
+                let by = if centred { by * 2.0 } else { by };
                 let (_, room) = self.column();
                 let width = (f32::from(picture.size.width) + by).clamp(50.0_f32.min(room), room).round();
                 let height = f32::from(picture.size.height) * width / f32::from(picture.size.width).max(1.0);
-                let x = if left { picture.right() - px(width) } else { picture.left() };
+                let x = match left {
+                    _ if centred => picture.center().x - px(width / 2.0),
+                    true => picture.right() - px(width),
+                    false => picture.left(),
+                };
                 Some(Goal::Width(width, Bounds::new(point(x, picture.top()), size(px(width), px(height)))))
             }
         }
@@ -193,12 +204,14 @@ impl Editor {
                 line += 1;
                 continue;
             };
-            let next = block.lines.end.max(line + 1);
-            if let Some(place) = self.box_of(&block.lines).filter(|_| block.lines.start >= meta) {
+            let lines = self.with_section(block.lines.clone());
+            let next = lines.end.max(line + 1);
+            if let Some(place) = self.box_of(&lines).filter(|_| block.lines.start >= meta) {
                 let seen = |n: usize| self.frame.lines.iter().any(|p| p.number == n);
                 let ends = [
                     seen(block.lines.start).then_some((block.lines.start, place.top() - px(5.0))),
-                    seen(next - 1).then_some((next, place.bottom() + px(5.0))),
+                    // The last lines of a drawing are not on the screen by themselves.
+                    (seen(next - 1) || last >= next).then_some((next, place.bottom() + px(5.0))),
                 ];
                 for (at, edge) in ends.into_iter().flatten() {
                     let far = f32::from(edge - y).abs();
@@ -239,7 +252,7 @@ impl Editor {
             if let Some(place) = cells.as_ref().and_then(|part| e.part_box(part, window, cx)) {
                 shapes.push(plain(place, accent.opacity(0.1), 0.0));
             }
-            if let Some(place) = e.tools.picture.and_then(|line| e.picture_box(line)) {
+            if let Some(place) = e.tools.picture.and_then(|at| e.picture_of(at + 1)).map(|p| p.bounds) {
                 let border = Some((2.0, accent));
                 shapes.push(Shape { bounds: place.dilate(px(3.0)), fill: none, radius: 10.0, border });
             }

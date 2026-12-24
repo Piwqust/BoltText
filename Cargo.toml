@@ -18,6 +18,8 @@ ropey = { version = "=2.0.0-beta.1", default-features = false, features = ["simd
 [patch.crates-io]
 # A window on which nothing moves lets the computer rest. Made for BoltTorrent, see its Cargo.toml.
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+# Folio: the first frames are drawn without waiting for the graphics driver, see its Cargo.toml.
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [profile.dev]
 opt-level = 1

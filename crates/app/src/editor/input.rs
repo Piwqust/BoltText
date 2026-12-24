@@ -155,6 +155,11 @@ impl Editor {
         {
             return self.toggle_task(line, cx);
         }
+        if event.button == MouseButton::Left
+            && let Some(press) = self.press_at(event.position)
+        {
+            return self.press(press, cx);
+        }
         let at = self.at_point(event.position, window, cx);
         self.glide = 0.0;
         self.tools_pressed();
@@ -239,6 +244,7 @@ impl Editor {
             _ => at..at,
         };
         let from = self.drag_from.clone();
+        let here = self.past_drawing(here, from.start);
         let selection = if here.start < from.start {
             Selection { anchor: from.end, head: here.start }
         } else {
@@ -250,6 +256,23 @@ impl Editor {
             cx.emit(EditorEvent::Moved);
         }
         cx.notify();
+    }
+
+    /// A block that is shown finished is selected as a whole.
+    fn past_drawing(&self, here: std::ops::Range<usize>, from: usize) -> std::ops::Range<usize> {
+        let line = self.rope().line_of(here.start);
+        let drawing = self.frame.lines.iter().filter_map(|p| p.layout.drawn.as_ref().map(|d| (p.number, d)));
+        let mut drawing = drawing.filter(|(_, d)| d.lines.contains(&line));
+        let Some((first, drawing)) = drawing.next() else { return here };
+        let start = self.rope().line_range(first).start;
+        let whole = start..(start + drawing.len).min(self.rope().len());
+        if whole.contains(&from) || self.frame.lines.iter().any(|p| p.number == first && !p.layout.blocks.is_empty()) {
+            here
+        } else if from < whole.start {
+            whole.end..whole.end
+        } else {
+            whole.start..whole.start
+        }
     }
 
     pub(super) fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -273,7 +296,10 @@ impl Editor {
         let delta = event.delta.pixel_delta(px(step));
         let (x, y) = (f32::from(delta.x), f32::from(delta.y) as f64);
         let sideways = if event.modifiers.shift && x == 0.0 { y as f32 } else { x };
-        if sideways != 0.0 && self.setting.as_ref().is_some_and(|s| !s.wrap && !s.live) {
+        self.hold(window, cx);
+        let under = if sideways != 0.0 { self.line_under(event.position) } else { None };
+        if under.is_some_and(|line| self.push_code(line, -sideways)) {
+        } else if sideways != 0.0 && self.setting.as_ref().is_some_and(|s| !s.wrap && !s.live) {
             let widest = self.frame.lines.iter().flat_map(|p| &p.layout.blocks).map(|b| b.width()).fold(0.0, f32::max);
             let room = self.setting.as_ref().map_or(0.0, |s| s.room);
             self.scroll.x = (self.scroll.x - sideways).clamp(0.0, (widest - room + 60.0).max(0.0));
@@ -285,10 +311,16 @@ impl Editor {
             match event.delta {
                 // A finger on a touchpad moves the text itself; a wheel turns in steps that are smoothed.
                 ScrollDelta::Pixels(_) => self.scroll_by(-y, window, cx),
-                ScrollDelta::Lines(_) => self.glide -= y,
+                ScrollDelta::Lines(_) if self.smooth => self.glide -= y,
+                ScrollDelta::Lines(_) => self.scroll_by(-y, window, cx),
             }
         }
         cx.notify();
+    }
+
+    fn line_under(&self, position: Point<Pixels>) -> Option<usize> {
+        let y = f32::from(position.y - self.frame.bounds.origin.y) as f64;
+        self.frame.lines.iter().find(|p| p.y <= y && y < p.y + p.layout.height as f64).map(|p| p.number)
     }
 
     /// The box of a task under the pointer.
@@ -341,7 +373,7 @@ impl Editor {
     pub(super) fn thumb(&self) -> Option<(f32, f32)> {
         let height = f32::from(self.frame.bounds.size.height);
         let (total, above) = self.extent();
-        if height <= 0.0 || total <= height as f64 * 1.02 {
+        if self.no_scrollbar || height <= 0.0 || total <= height as f64 * 1.02 {
             return None;
         }
         let length = ((height as f64 * height as f64 / total) as f32).max(36.0);

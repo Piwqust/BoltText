@@ -1,0 +1,21 @@
+stateDiagram-v2
+    [*] --> Still
+    Still --> [*]
+    Still --> Движение: толчок
+    Движение --> Still
+    Движение --> Crash
+    Crash --> [*]
+    state Работа {
+        [*] --> Чтение
+        Чтение --> Запись : готово
+        Запись --> [*]
+    }
+    Crash --> Работа
+    state if_state <<choice>>
+    Работа --> if_state
+    if_state --> Still: ok
+    if_state --> Crash : bad
+    note right of Crash
+        Важная заметка
+        в две строки
+    end note

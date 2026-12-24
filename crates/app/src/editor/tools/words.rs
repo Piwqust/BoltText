@@ -50,6 +50,10 @@ impl Form {
         Self { editor, line, input, found: languages(""), selected: 0, list, _input }
     }
 
+    pub(super) fn fields(&self, cx: &App) -> Vec<FocusHandle> {
+        vec![self.input.focus_handle(cx)]
+    }
+
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {
         let count = self.found.len();
         if count > 0 {
@@ -226,8 +230,12 @@ impl Editor {
             .on_click(cx.listener(move |this, _, window, cx| this.ask_for_language(line, window, cx)));
         all.push(
             Float::new(&cx.entity(), name, move |e, own, _, _| {
-                let place = e.box_of(&(line..line + 1)).filter(|_| e.frame.lines.iter().any(|p| p.number == line))?;
-                Some(point(place.right() - own.width - px(8.0), place.top() + px(5.0)))
+                // It leaves room for the button that copies the code.
+                let button = e.copy_button(line)?;
+                let place = e.box_of(&(line..line + 1))?;
+                let (left, _) = e.column();
+                let y = e.frame.bounds.top() + px(button.y + button.h / 2.0) - own.height / 2.0;
+                (y < place.bottom() + px(20.0)).then(|| point(left + px(button.x - 2.0) - own.width, y))
             })
             .into_any_element(),
         );

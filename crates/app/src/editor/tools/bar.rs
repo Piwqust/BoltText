@@ -146,13 +146,7 @@ impl Editor {
     }
 
     /// The colours of the letters in the first row, those of the ground below.
-    fn palette(
-        &self,
-        ink: Option<&str>,
-        ground: Option<&str>,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn palette(&self, ink: Option<&str>, ground: Option<&str>, look: &Look, cx: &mut Context<Self>) -> Div {
         let cell = |id: usize, paint: Paint, value: Option<String>, on: bool, title: &str, cx: &mut Context<Self>| {
             let colour = value.as_deref().map(colour_of);
             let (paper, accent) = (look.paper, look.accent);

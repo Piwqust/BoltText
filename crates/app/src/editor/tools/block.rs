@@ -2,7 +2,7 @@
 
 use folio_core::{
     Selection,
-    markdown::{Alert, BlockKind, Doc, ListKind},
+    markdown::{Alert, BlockKind, Doc, LineKind, ListKind},
 };
 use gpui_kit::{MouseButton, MouseDownEvent};
 
@@ -91,7 +91,7 @@ impl Editor {
         let block = match line {
             // Between two blocks the last one is meant.
             Some(line) if self.is_empty_line(line) && doc.outer(line).is_none() => return,
-            Some(line) => doc.outer(line).map(|b| b.lines),
+            Some(line) => doc.outer(line).map(|b| self.with_section(b.lines)),
             None => None,
         };
         if block != self.tools.block {
@@ -100,26 +100,42 @@ impl Editor {
         }
     }
 
-    /// Where the first row of a block stands: its middle, and how far to the left something is written.
-    fn handle_place(&self, line: usize) -> Option<(Pixels, Pixels)> {
-        let placed = self.frame.lines.iter().find(|p| p.number == line)?;
-        let (left, _) = self.column();
-        // The text comes last: signs that hang in the margin stand before it.
-        let text = placed.layout.blocks.last()?;
-        let row = text.rows.first()?;
-        let margin = placed.layout.blocks.iter().map(|b| b.x).fold(0.0_f32, f32::min);
-        let middle = placed.y as f32 + text.y + row.y + row.height.max(1.0) / 2.0;
-        Some((self.frame.bounds.top() + px(middle), left + px(margin)))
+    /// With a folded heading goes what is folded under it.
+    pub(super) fn with_section(&self, lines: Range<usize>) -> Range<usize> {
+        if !self.is_folded(lines.start) {
+            return lines;
+        }
+        let mut end = self.seen_from(lines.end).max(lines.end);
+        while end > lines.end && self.is_empty_line(end - 1) {
+            end -= 1;
+        }
+        lines.start..end
     }
 
+    /// Where the handle of the block that begins in this line stands, if there is room for it.
     fn handle_box(&self, line: usize) -> Option<Bounds<Pixels>> {
-        let (middle, left) = self.handle_place(line)?;
-        let bounds = self.frame.bounds;
-        let y = middle - px(HANDLE / 2.0);
-        // In a narrow window it comes nearer to the text, and where there is no room at all it stays away.
-        let x = (left - px(HANDLE + 6.0)).max(bounds.left() + px(1.0));
-        let fits = x + px(HANDLE) <= left + px(1.0) && y >= bounds.top() - px(4.0) && y < bounds.bottom() - px(8.0);
-        fits.then(|| Bounds::new(point(x.round(), y.round()), size(px(HANDLE), px(HANDLE))))
+        let doc = self.doc.as_ref()?;
+        let placed = self.frame.lines.iter().find(|p| p.number == line)?;
+        let (left, room) = self.column();
+        let mirrored = self.setting.as_ref().is_some_and(|s| s.ways.right_to_left);
+        let (zoom, bounds) = (self.zoom(), self.frame.bounds);
+        let side = (HANDLE * zoom).round();
+        // Beside the first row of the text; what is tall has it at its top.
+        let row = placed.layout.blocks.last().and_then(|b| b.rows.first().map(|r| (b.y + r.y, r.height)));
+        let (y, height) = row.filter(|r| r.1 < 80.0 * zoom).unwrap_or((0.0, 40.0 * zoom));
+        let y = bounds.top() + px((placed.y as f32 + y + (height - side) / 2.0).round());
+        // What else hangs in the margin: the signs of a heading, the arrow that folds.
+        let edge = if matches!(doc.line(line).kind, LineKind::Heading(_)) {
+            let arrow = self.arrow(placed);
+            if mirrored { arrow.x + arrow.w } else { arrow.x }
+        } else {
+            let gap = 5.0 * zoom;
+            if mirrored { room + gap } else { -gap }
+        };
+        let x = left + px(if mirrored { edge + 1.0 } else { edge - side - 1.0 });
+        let fits = x >= bounds.left() && x + px(side) <= bounds.right();
+        let seen = y >= bounds.top() - px(4.0) && y < bounds.bottom() - px(8.0);
+        (fits && seen).then(|| Bounds::new(point(x.round(), y), size(px(side), px(side))))
     }
 
     pub(super) fn draw_handle(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
@@ -135,7 +151,7 @@ impl Editor {
             .id("handle")
             .group("handle")
             .occlude()
-            .size(px(HANDLE))
+            .size(px((HANDLE * self.zoom()).round()))
             .flex()
             .items_center()
             .justify_center()

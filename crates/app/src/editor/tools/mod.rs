@@ -21,9 +21,9 @@ use std::{ops::Range, path::PathBuf, time::Duration};
 use folio_core::buffer::Lines as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity,
-    ExternalPaths, InteractiveElement as _, IntoElement, KeyBinding, MouseMoveEvent, ParentElement as _, Pixels, Point,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, actions, assets::IconName,
-    component::tooltip::Tooltip, div, ease_out_quint, point, prelude::FluentBuilder as _, px, size,
+    ExternalPaths, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, MouseMoveEvent, ParentElement as _,
+    Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, actions,
+    assets::IconName, component::tooltip::Tooltip, div, ease_out_quint, point, prelude::FluentBuilder as _, px, size,
 };
 
 use self::{carry::Carry, pick::Pick, size::Size};
@@ -67,6 +67,8 @@ enum Open {
 #[derive(Default)]
 pub(super) struct Tools {
     open: Option<Open>,
+    /// The fields of the window that is open: the keys go there.
+    fields: Vec<FocusHandle>,
     /// Grows with everything that is opened, so that each comes in anew.
     number: usize,
     /// The lines of the block under the mouse.
@@ -81,7 +83,7 @@ pub(super) struct Tools {
     /// The selection is being made with the keys: the bar waits until it is finished.
     by_keys: bool,
     waiting: Option<Task<()>>,
-    /// The line of the picture that was clicked.
+    /// Where the picture that was clicked begins in the text.
     picture: Option<usize>,
     carry: Option<Carry>,
     /// The height at which pictures from another program hang over the text.
@@ -109,10 +111,15 @@ impl Tools {
 impl Editor {
     /// Tools belong to Markdown that is being written.
     fn has_tools(&self) -> bool {
-        self.is_live() && !self.file.readonly
+        self.is_live() && !self.file.readonly && !self.reading
     }
 
     fn open_tool(&mut self, open: Open, cx: &mut Context<Self>) {
+        self.tools.fields = match &open {
+            Open::Picture(form) => form.read(cx).fields(cx),
+            Open::Words(form) => form.read(cx).fields(cx),
+            _ => std::mem::take(&mut self.tools.fields),
+        };
         self.tools.open = Some(open);
         self.tools.number += 1;
         self.tools.link = None;
@@ -136,9 +143,25 @@ impl Editor {
         true
     }
 
+    /// A window with fields may go because the text has changed, or is shown in another way: the keys come back then too.
+    fn take_keys_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = matches!(self.tools.open, Some(Open::Picture(_) | Open::Words(_)));
+        if self.tools.fields.is_empty() || form && self.has_tools() {
+            return;
+        }
+        if form {
+            self.tools.open = None;
+        }
+        let fields = std::mem::take(&mut self.tools.fields);
+        if fields.iter().any(|field| field.is_focused(window)) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// Closes a window with fields in it and gives the keys back to the text.
     fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tools.open = None;
+        self.tools.fields.clear();
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -187,10 +210,9 @@ impl Editor {
         if !matches!(self.tools.open, Some(Open::Pick(_))) {
             self.tools.open = None;
         }
-        if let Some(line) = self.tools.picture.take() {
+        if let Some((range, _)) = self.tools.picture.take().and_then(|at| self.picture_source(at)) {
             // One goes on writing after a picture that was clicked.
-            let end = self.picture_source(line).map_or(self.end_of(line), |(range, _)| range.end);
-            self.selection = folio_core::Selection::caret(end);
+            self.selection = folio_core::Selection::caret(range.end);
         }
         false
     }
@@ -229,17 +251,18 @@ impl Editor {
         }
         let carry = self.tools.carry.take();
         let (number, version, picture) = (self.tools.number, self.tools.version, self.tools.picture);
+        let fields = std::mem::take(&mut self.tools.fields);
         let refused = match &self.tools.open {
             Some(Open::Pick(pick)) => Some(pick.from),
             _ => self.tools.refused,
         };
         // A window with fields stays: what was written in it would be lost.
         let open = self.tools.open.take().filter(|o| matches!(o, Open::Picture(_)));
-        self.tools = Tools { carry, open, number, version, refused, picture, ..Tools::default() };
+        self.tools = Tools { carry, open, fields, number, version, refused, picture, ..Tools::default() };
     }
 
     /// The mouse goes over the text with no button down.
-    pub(super) fn hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tools_hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button.is_some() || self.drag.is_some() {
             return;
         }
@@ -266,7 +289,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn hovered(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tools_left(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
         // The tools themselves lie over the text: going to one of them is no leaving.
         if !over && !self.frame.bounds.contains(&window.mouse_position()) {
             self.leave(cx);
@@ -293,14 +316,14 @@ impl Editor {
         if !self.has_tools() {
             return false;
         }
-        if let Some(line) = self.picture_at(point).filter(|line| self.picture_source(*line).is_some()) {
-            self.choose_picture(line, cx);
-            return true;
-        }
-        if let Some(range) = self.lost_picture_at(point) {
-            self.ask_for_picture(Some(range), window, cx);
-            // The keys go to the window that has opened, not to the text that was pressed.
-            window.prevent_default();
+        if let Some(picture) = self.picture_at(point).filter(|p| self.picture_source(p.range.start).is_some()) {
+            if picture.is_frame {
+                self.ask_for_picture(Some(picture.range), window, cx);
+                // The keys go to the window that has opened, not to the text that was pressed.
+                window.prevent_default();
+            } else {
+                self.choose_picture(picture.range.start, cx);
+            }
             return true;
         }
         if let Some(line) = self.code_name_at(point) {
@@ -373,7 +396,8 @@ impl Editor {
     /// Everything that floats now.
     pub(super) fn tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut all = Vec::new();
-        self.insert_hint(&mut all, window, cx);
+        self.take_keys_back(window, cx);
+        self.pick_hint(&mut all, window, cx);
         if self.tools.is_quiet() || !self.has_tools() {
             return all;
         }

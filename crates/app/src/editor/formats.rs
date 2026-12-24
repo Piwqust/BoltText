@@ -858,11 +858,6 @@ impl Editor {
         (state.ink, state.ground) = self.colours(&pieces);
         state
     }
-
-    /// Selects a part of the text and shows it.
-    pub(super) fn select_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        self.select(Selection { anchor: range.start, head: range.end }, Bring::Near, cx);
-    }
 }
 
 #[cfg(test)]

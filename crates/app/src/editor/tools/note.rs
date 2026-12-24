@@ -34,21 +34,17 @@ impl Editor {
         let line = self.rope().line_of(at);
         let inlines = doc.inlines(line).iter();
         let Some(mention) = inlines
-            .filter(|i| i.kind == InlineKind::Footnote)
+            .filter(|i| matches!(i.kind, InlineKind::Footnote(_)))
             .find(|i| i.full.start <= at && at <= i.full.end && i.full.end <= self.rope().len())
         else {
             return false;
         };
         let name = self.rope().text(mention.full.clone()).into_owned();
-        if name.ends_with(':') || !name.starts_with("[^") {
-            return false;
-        }
-        let head = format!("{name}:");
-        let place = doc.inlines.iter().find(|i| {
-            let fits = i.kind == InlineKind::Footnote && i.full.len() == head.len() && i.full.end <= self.rope().len();
-            fits && self.rope().text(i.full.clone()) == head
-        });
-        let found = place.map(|i| {
+        let InlineKind::Footnote(number) = mention.kind else { return false };
+        // The note itself, if there is one.
+        let line = doc.notes.get(number as usize).and_then(|note| note.line);
+        let place = line.and_then(|line| doc.inlines(line).iter().find(|i| matches!(i.kind, InlineKind::Note(_))));
+        let found = place.filter(|i| i.full.end <= self.rope().len()).map(|i| {
             let line = self.rope().line_range(self.rope().line_of(i.full.start));
             let text = self.rope().text(i.full.end..line.end.max(i.full.end)).into_owned();
             let start = i.full.end + text.len() - text.trim_start().len();

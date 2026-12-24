@@ -1,0 +1,22 @@
+classDiagram
+    direction LR
+    namespace Модель {
+        class Документ~T~ {
+            <<abstract>>
+            +List~String~ строки
+            +открыть(путь: Path)* bool
+            -int счёт$
+        }
+        class Буфер
+    }
+    namespace Вид {
+        class Окно
+        class Строка
+    }
+    Документ <|-- Буфер
+    Окно o-- "1..*" Строка : рисует
+    Окно ..> Документ : читает
+    Буфер ()-- Окно
+    note for Окно "Одно на программу"
+    note "Свободная заметка"
+    style Буфер fill:#123456

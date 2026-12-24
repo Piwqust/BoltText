@@ -1,0 +1,19 @@
+---
+title: Параллельные состояния
+---
+stateDiagram-v2
+    direction LR
+    [*] --> Active
+    state Active {
+        [*] --> NumLockOff
+        NumLockOff --> NumLockOn : EvNumLockPressed
+        --
+        [*] --> CapsLockOff
+        CapsLockOff --> CapsLockOn : нажатие
+    }
+    state fork_state <<fork>>
+    Active --> fork_state
+    fork_state --> A
+    fork_state --> B
+    classDef bad fill:#f00
+    class B bad

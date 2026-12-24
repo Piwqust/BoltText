@@ -36,27 +36,38 @@ pub(super) struct Shown {
     pub address: String,
     pub alt: String,
     pub title: String,
-    pub width: Option<u32>,
+    /// As it is written: in points, or a share such as `50%`.
+    pub width: Option<String>,
     /// "left", "center" or "right".
     pub align: Option<String>,
+    /// Whatever else the tag says.
+    pub others: Vec<(String, String)>,
 }
 
-/// An attribute of a tag.
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let mut from = 0;
-    while let Some(at) = tag[from..].find(name).map(|at| from + at) {
-        from = at + name.len();
-        let own = tag[..at].ends_with(char::is_whitespace);
-        let Some(rest) = tag[from..].trim_start().strip_prefix('=').filter(|_| own) else { continue };
-        let rest = rest.trim_start();
-        let value = match rest.chars().next() {
-            Some(quote @ ('"' | '\'')) => rest[1..].split(quote).next()?,
-            _ => rest.split(|c: char| c.is_whitespace() || c == '>').next()?,
-        };
+/// What a tag says, name by name.
+fn attributes(tag: &str) -> Vec<(String, String)> {
+    let mut rest = tag.trim_start_matches("<img").trim_end_matches('>').trim_end_matches('/').trim();
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let end = rest.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(rest.len());
+        let name = rest[..end].to_ascii_lowercase();
+        rest = rest[end..].trim_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            rest = after.trim_start();
+            let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+            let from = quote.is_some() as usize;
+            let close = |c: char| quote.map_or(c.is_whitespace(), |q| c == q);
+            let to = rest[from..].find(close).map_or(rest.len(), |at| from + at);
+            value = &rest[from..to];
+            rest = rest[(to + from).min(rest.len())..].trim_start();
+        }
         let plain = value.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
-        return Some(plain);
+        if !name.is_empty() {
+            out.push((name, plain));
+        }
     }
-    None
+    out
 }
 
 impl Shown {
@@ -64,13 +75,15 @@ impl Shown {
     pub fn read(text: &str) -> Option<Self> {
         let text = text.trim();
         if text.starts_with("<img") {
-            let width = attribute(text, "width").and_then(|w| w.trim_end_matches("px").parse().ok());
+            let mut others = attributes(text);
+            let mut take = |name: &str| others.iter().position(|o| o.0 == name).map(|at| others.remove(at).1);
             return Some(Self {
-                address: attribute(text, "src")?,
-                alt: attribute(text, "alt").unwrap_or_default(),
-                title: attribute(text, "title").unwrap_or_default(),
-                width,
-                align: attribute(text, "data-align").or_else(|| attribute(text, "align")),
+                address: take("src")?,
+                alt: take("alt").unwrap_or_default(),
+                title: take("title").unwrap_or_default(),
+                width: take("width"),
+                align: take("data-align").or_else(|| take("align")),
+                others,
             });
         }
         let (alt, rest) = text.strip_prefix("![")?.split_once("](")?;
@@ -82,9 +95,15 @@ impl Shown {
         Some(Self { address: address.into(), alt: alt.into(), title: title.into(), ..Self::default() })
     }
 
+    /// The height goes with the width, or the picture would be out of shape.
+    pub fn set_width(&mut self, width: Option<String>) {
+        self.width = width;
+        self.others.retain(|(name, _)| name != "height");
+    }
+
     /// In Markdown as long as that can say it all.
     pub fn write(&self) -> String {
-        if self.width.is_none() && self.align.is_none() {
+        if self.width.is_none() && self.align.is_none() && self.others.is_empty() {
             let title = if self.title.is_empty() { String::new() } else { format!(" \"{}\"", self.title) };
             return format!("![{}]({}{title})", self.alt, encoded(&self.address));
         }
@@ -98,11 +117,14 @@ impl Shown {
         if !self.title.is_empty() {
             put("title", &self.title);
         }
-        if let Some(width) = self.width {
-            put("width", &width.to_string());
+        if let Some(width) = &self.width {
+            put("width", width);
         }
         if let Some(align) = &self.align {
             put("data-align", align);
+        }
+        for (name, text) in &self.others {
+            put(name, text);
         }
         out + ">"
     }
@@ -330,11 +352,13 @@ mod tests {
         let plain = of("![a b](x/y.png \"t\")");
         assert_eq!((plain.address.as_str(), plain.alt.as_str(), plain.title.as_str()), ("x/y.png", "a b", "t"));
         assert_eq!(plain.write(), "![a b](x/y.png \"t\")");
-        let wide = Shown { width: Some(300), align: Some("center".into()), alt: "\"q\"".into(), ..plain };
+        let wide = Shown { width: Some("300".into()), align: Some("center".into()), alt: "\"q\"".into(), ..plain };
         let tag = wide.write();
         assert_eq!(tag, "<img src=\"x/y.png\" alt=\"&quot;q&quot;\" title=\"t\" width=\"300\" data-align=\"center\">");
         assert_eq!(of(&tag), wide);
-        assert_eq!(of("<img width=40 src='a.png'/>").width, Some(40));
+        let other = of("<img width=50% src='a.png' class = x loading/>");
+        assert_eq!((other.width.as_deref(), other.others.len()), (Some("50%"), 2));
+        assert_eq!(other.write(), "<img src=\"a.png\" width=\"50%\" class=\"x\" loading=\"\">");
         assert_eq!(of("![](<a b.png>)").address, "a b.png");
         assert_eq!(Shown::read("text"), None);
     }

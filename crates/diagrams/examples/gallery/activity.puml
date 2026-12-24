@@ -1,0 +1,45 @@
+@startuml
+title Проверка заказа
+start
+:Получить заказ;
+if (Товар есть на складе?) then (да)
+  :Собрать;
+  -> по готовности;
+  if (Доставка?) then (курьер)
+    :Передать курьеру;
+  else (самовывоз)
+    :Положить на полку;
+  endif
+else (нет)
+  :Заказать у поставщика
+  и подождать несколько дней;
+  note right: Обычно не дольше недели
+endif
+while (Есть вопросы?) is (да)
+  :Ответить клиенту;
+endwhile (нет)
+repeat
+  :Напомнить об оплате;
+backward :Подождать день;
+repeat while (Оплачено?) is (ещё нет) not (оплачено)
+fork
+  :Записать в журнал;
+fork again
+  :Send a letter;
+  :Update the stock;
+fork again
+  :Обновить отчёт;
+end fork
+partition "Конец дня" {
+  :Закрыть смену;
+}
+switch (Что дальше?)
+case (спать)
+  :Лечь;
+case (work)
+  :Go on;
+case (else)
+  stop
+endswitch
+stop
+@enduml

@@ -1,0 +1,12 @@
+gantt
+    title План выпуска Folio
+    dateFormat YYYY-MM-DD
+    axisFormat %d.%m
+    section Разработка
+    Готово           :done,    des1, 2026-01-06,2026-01-08
+    В работе         :active,  des2, 2026-01-09, 3d
+    Очень длинная задача, которая не влезает :  des3, after des2, 5d
+    section Critical tasks
+    Completed task   :crit, done, 2026-01-06,24h
+    Implement parser :crit, active, 3d
+    Веха :milestone, m1, 2026-01-17, 0d

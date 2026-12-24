@@ -92,14 +92,14 @@ settings! {
     folders_in_new_window: bool = false;
     /// Files are opened for reading only.
     open_for_reading: bool = false;
-    sidebar: bool = true;
+    sidebar: bool = false;
     sidebar_width: f32 = 248.0;
     tab_bar: bool = true;
     /// A file chosen in the side panel takes the place of the one before, until something is written in it.
     preview_tabs: bool = true;
     opened_files: bool = true;
     reveal_active: bool = true;
-    toc: bool = false;
+    toc: bool = true;
     toc_right: bool = true;
     toc_width: f32 = 220.0;
     toc_wrap: bool = false;
@@ -110,8 +110,8 @@ settings! {
 
     // ---- the look
     appearance: Appearance = Appearance::System;
-    light_theme: String = "Paper".into();
-    dark_theme: String = "Ink".into();
+    light_theme: String = "Mint".into();
+    dark_theme: String = "Fir".into();
     interface_zoom: f32 = 1.0;
     hide_scrollbar: bool = false;
     smooth_scrolling: bool = true;
@@ -266,13 +266,27 @@ pub fn keep(cx: &mut App) {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
-    pub folder: Option<PathBuf>,
+    /// Files and folders, the latest first.
+    pub recent: Vec<PathBuf>,
+    /// The one used last stands last.
+    pub windows: Vec<WindowState>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowState {
+    pub folders: Vec<PathBuf>,
     pub files: Vec<OpenFile>,
     pub active: usize,
-    /// The latest first.
-    pub recent: Vec<PathBuf>,
     /// Left, top, width, height in points; maximized.
-    pub window: Option<([f32; 4], bool)>,
+    pub place: Option<([f32; 4], bool)>,
+}
+
+impl WindowState {
+    /// A window without anything in it need not come again.
+    pub fn is_worth_it(&self) -> bool {
+        !self.files.is_empty() || !self.folders.is_empty()
+    }
 }
 
 /// A tab. What was not saved lies in a file of its own among the drafts.
@@ -288,23 +302,38 @@ pub struct OpenFile {
     pub language: Option<String>,
     pub caret: usize,
     pub line: usize,
+    pub reading: bool,
+    pub preview: bool,
 }
-
-const MOST_RECENT: usize = 24;
 
 impl Session {
     pub fn load(folder: &Path) -> Self {
-        read(&folder.join("session.json")).unwrap_or_default()
+        let Some(value) = read::<serde_json::Value>(&folder.join("session.json")) else { return Self::default() };
+        if value.get("windows").is_some() {
+            return serde_json::from_value(value).unwrap_or_default();
+        }
+        // Folio 0.1 had one window.
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct First {
+            folder: Option<PathBuf>,
+            files: Vec<OpenFile>,
+            active: usize,
+            recent: Vec<PathBuf>,
+            window: Option<([f32; 4], bool)>,
+        }
+        let first: First = serde_json::from_value(value).unwrap_or_default();
+        let window = WindowState {
+            folders: first.folder.into_iter().collect(),
+            files: first.files,
+            active: first.active,
+            place: first.window,
+        };
+        Self { recent: first.recent, windows: vec![window] }
     }
 
     pub fn save(&self, folder: &Path) {
         write(&folder.join("session.json"), self);
-    }
-
-    pub fn remember(&mut self, path: &Path) {
-        self.recent.retain(|p| p != path);
-        self.recent.insert(0, path.to_path_buf());
-        self.recent.truncate(MOST_RECENT);
     }
 }
 
@@ -337,11 +366,15 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_file_stands_first_and_once() {
-        let mut session = Session::default();
-        for name in ["a", "b", "a"] {
-            session.remember(Path::new(name));
-        }
-        assert_eq!(session.recent, [PathBuf::from("a"), PathBuf::from("b")]);
+    fn the_session_of_the_first_folio_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = r#"{ "folder": "C:/a", "files": [{ "path": "C:/a/b.md", "caret": 5 }], "active": 0, "recent": ["C:/x.txt"],
+            "window": [[1.0, 2.0, 900.0, 700.0], false] }"#;
+        std::fs::write(dir.path().join("session.json"), old).unwrap();
+        let session = Session::load(dir.path());
+        assert_eq!((session.recent.len(), session.windows.len(), session.windows[0].files[0].caret), (1, 1, 5));
+        assert_eq!(session.windows[0].folders, [PathBuf::from("C:/a")]);
+        session.save(dir.path());
+        assert_eq!(Session::load(dir.path()).windows[0].place, session.windows[0].place);
     }
 }

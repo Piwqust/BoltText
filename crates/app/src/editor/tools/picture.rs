@@ -24,7 +24,6 @@ use super::{
 use crate::{
     editor::{
         Bring, EditorEvent,
-        layout::Mark,
         pictures::{Shown, Source, is_picture},
     },
     i18n::t,
@@ -114,6 +113,10 @@ impl Form {
             }
         });
         Self { editor, address, alt, old, at, beside, offers: Vec::new(), selected: None, looking: None, _address }
+    }
+
+    pub(super) fn fields(&self, cx: &App) -> Vec<FocusHandle> {
+        vec![self.address.focus_handle(cx), self.alt.focus_handle(cx)]
     }
 
     /// Looks into the folder on another thread: it may be a slow one.
@@ -322,12 +325,20 @@ impl Editor {
         if self.doc.is_none() || !self.may_write(cx) {
             return;
         }
+        if !self.has_tools() {
+            // Among the signs of the source there is nothing to click on: the signs themselves will do.
+            let (range, alt) = (self.selection.range(), self.selected_text());
+            let text = format!("![{alt}]()");
+            let after = Selection::caret(range.start + text.len() - 1);
+            return self.replace(range, &text, after, Doing::Other, cx);
+        }
         let here = self.selection.head;
         // With the caret in a picture that one is meant.
         let around = || {
-            let line = self.rope().line_of(here);
-            let (range, _) = self.picture_source(line)?;
-            (range.start <= here && here <= range.end).then_some(range)
+            let inlines = self.doc.as_ref()?.inlines(self.rope().line_of(here)).iter();
+            let is_picture = |kind| matches!(kind, InlineKind::Image(_) | InlineKind::Picture(_));
+            let mut pictures = inlines.filter(|i| is_picture(i.kind) && i.range.start <= here && here <= i.range.end);
+            pictures.next().map(|i| i.full.clone())
         };
         let range = range.or_else(around);
         let old = range.and_then(|range| Some((range.clone(), Shown::read(&self.rope().text(range))?)));
@@ -362,8 +373,8 @@ impl Editor {
         all.push(
             Float::new(&cx.entity(), fade(self.tools.number, whole), move |e, own, window, cx| {
                 let at = at.min(e.rope().len());
-                let line = e.rope().line_of(at);
-                let target = match e.picture_box(line) {
+                let picture = e.picture_of(at + 1).filter(|p| p.range.start == at).map(|p| p.bounds);
+                let target = match picture {
                     Some(place) => Some(place),
                     None => e.window_spot(at, window, cx),
                 };
@@ -378,64 +389,23 @@ impl Editor {
 
     // ---- a picture in the text -----------------------------------------------------------------
 
-    /// The picture at a point: the line it stands in.
-    pub(in crate::editor) fn picture_at(&self, at: Point<Pixels>) -> Option<usize> {
-        let line = self.line_at(at.y)?;
-        self.picture_box(line).filter(|place| place.contains(&at)).map(|_| line)
-    }
-
-    /// Where the picture of a line is in the window.
-    pub(super) fn picture_box(&self, line: usize) -> Option<Bounds<Pixels>> {
-        let placed = self.frame.lines.iter().find(|p| p.number == line)?;
-        let (left, _) = self.column();
-        placed.layout.marks.iter().find_map(|mark| match mark {
-            Mark::Picture { rect, .. } => {
-                let corner = point(left + px(rect.x), self.frame.bounds.top() + px(placed.y as f32 + rect.y));
-                Some(Bounds::new(corner, size(px(rect.w), px(rect.h))))
-            }
-            _ => None,
-        })
-    }
-
-    /// A picture that is not there: the line at this point, if that is all there is in it.
-    pub(in crate::editor) fn lost_picture_at(&self, at: Point<Pixels>) -> Option<Range<usize>> {
-        let line = self.line_at(at.y).filter(|_| self.has_tools())?;
-        let placed = self.frame.lines.iter().find(|p| p.number == line)?;
-        let (range, _) = self.picture_source(line)?;
-        let (left, _) = self.column();
-        let (x, y) = (f32::from(at.x - left), f32::from(at.y - self.frame.bounds.top()) - placed.y as f32);
-        let mut plates = placed.layout.marks.iter().map(|mark| match mark {
-            Mark::Plate { rect, .. } => {
-                rect.h > 20.0 && (rect.x..rect.x + rect.w).contains(&x) && (rect.y..rect.y + rect.h).contains(&y)
-            }
-            _ => false,
-        });
-        let alone = self.rope().line_text(line).trim().len() == range.len();
-        (alone && plates.any(|hit| hit)).then_some(range)
-    }
-
-    /// Where the first picture of a line is written, and what is written about it.
-    pub(super) fn picture_source(&self, line: usize) -> Option<(Range<usize>, Shown)> {
+    /// What is written about the picture that begins here in the text, and where.
+    pub(super) fn picture_source(&self, at: usize) -> Option<(Range<usize>, Shown)> {
         let doc = self.doc.as_ref()?;
-        if line >= self.rope().line_count() {
+        let line = self.rope().line_of(at.min(self.rope().len()));
+        let is_picture = |kind| matches!(kind, InlineKind::Image(_) | InlineKind::Picture(_));
+        let inline = doc.inlines(line).iter().find(|i| is_picture(i.kind) && i.range.start == at)?;
+        let range = inline.full.clone();
+        if range.end > self.rope().len() {
             return None;
         }
-        let text = self.text_at(line);
-        let start = self.start_of(line);
-        let marked = doc.inlines(line).iter().find(|i| matches!(i.kind, InlineKind::Image(_))).map(|i| i.full.clone());
-        let tag = || {
-            let from = text.find("<img")?;
-            let to = from + text[from..].find('>')? + 1;
-            Some(start + from..start + to)
-        };
-        let range = marked.filter(|r| r.end <= self.rope().len()).or_else(tag)?;
         let shown = Shown::read(&self.rope().text(range.clone()))?;
         Some((range, shown))
     }
 
     /// The picture was clicked.
-    pub(in crate::editor) fn choose_picture(&mut self, line: usize, cx: &mut Context<Self>) {
-        self.tools.picture = Some(line);
+    pub(in crate::editor) fn choose_picture(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.tools.picture = Some(at);
         self.tools.bar = false;
         self.tools.number += 1;
         cx.notify();
@@ -443,9 +413,9 @@ impl Editor {
 
     /// The keys a chosen picture has.
     pub(super) fn picture_key(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let Some(line) = self.tools.picture.take() else { return false };
+        let Some(at) = self.tools.picture.take() else { return false };
         cx.notify();
-        let Some((range, _)) = self.picture_source(line) else { return false };
+        let Some((range, _)) = self.picture_source(at) else { return false };
         match name {
             "Backspace" | "Delete" | "NewLine" => {
                 self.replace(range.clone(), "", Selection::caret(range.start), Doing::Other, cx)
@@ -458,7 +428,7 @@ impl Editor {
                 if name == "Cut" {
                     self.replace(range.clone(), "", Selection::caret(range.start), Doing::Other, cx);
                 } else {
-                    self.tools.picture = Some(line);
+                    self.tools.picture = Some(at);
                 }
             }
             _ => return false,
@@ -467,28 +437,30 @@ impl Editor {
     }
 
     /// Changes what is written about a picture; it stays chosen.
-    fn alter_picture(&mut self, line: usize, change: impl FnOnce(&mut Shown), cx: &mut Context<Self>) {
-        let Some((range, mut shown)) = self.picture_source(line) else { return };
+    fn alter_picture(&mut self, at: usize, change: impl FnOnce(&mut Shown), cx: &mut Context<Self>) {
+        let Some((range, mut shown)) = self.picture_source(at) else { return };
         change(&mut shown);
         let text = shown.write();
         let after = Selection::caret(self.selection.head.min(range.start));
         self.replace(range, &text, after, Doing::Other, cx);
         self.bring = None;
-        self.tools.picture = Some(line);
+        self.tools.picture = Some(at);
     }
 
-    pub(super) fn widen_picture(&mut self, line: usize, width: f32, cx: &mut Context<Self>) {
-        self.alter_picture(line, |shown| shown.width = Some(width.round() as u32), cx);
+    /// Writes how wide it is to be: `width` is that on the screen.
+    pub(super) fn widen_picture(&mut self, at: usize, width: f32, cx: &mut Context<Self>) {
+        let width = (width / self.zoom()).round().to_string();
+        self.alter_picture(at, |shown| shown.set_width(Some(width)), cx);
     }
 
     pub(super) fn draw_picture(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
-        let Some(line) = self.tools.picture.filter(|_| self.tools.open.is_none()) else { return };
-        let Some((range, shown)) = self.picture_source(line) else { return };
+        let Some(at) = self.tools.picture.filter(|_| self.tools.open.is_none()) else { return };
+        let Some((range, shown)) = self.picture_source(at) else { return };
         let align = |id: &'static str, name: IconName, value: &'static str, text: &'static str| {
             let on = shown.align.as_deref() == Some(value);
             button(id, name, on, look).tooltip(tip(text)).on_click(cx.listener(move |this, _, _, cx| {
                 // The same again takes it back.
-                this.alter_picture(line, |shown| shown.align = (!on).then(|| value.to_string()), cx);
+                this.alter_picture(at, |shown| shown.align = (!on).then(|| value.to_string()), cx);
             }))
         };
         let red = look.red;
@@ -515,7 +487,7 @@ impl Editor {
                     .when(shown.width.is_none(), |b| b.opacity(0.4))
                     .tooltip(tip(t("Its own size", "Исходный размер")))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.alter_picture(line, |shown| shown.width = None, cx);
+                        this.alter_picture(at, |shown| shown.set_width(None), cx);
                     })),
             )
             .child(
@@ -526,7 +498,7 @@ impl Editor {
             );
         all.push(
             Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, _, _| {
-                let place = e.picture_box(line)?.dilate(px(3.0));
+                let place = e.picture_of(at + 1)?.bounds.dilate(px(3.0));
                 let bounds = e.frame.bounds;
                 if place.bottom() < bounds.top() + px(20.0) || place.top() > bounds.bottom() - px(20.0) {
                     return None;
@@ -551,12 +523,12 @@ impl Editor {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        this.take_up(What::Picture(line, left), event.position, cx);
+                        this.take_up(What::Picture(at, left), event.position, cx);
                     }),
                 );
             all.push(
                 Float::new(&cx.entity(), edge, move |e, own, _, _| {
-                    let place = e.picture_box(line)?;
+                    let place = e.picture_of(at + 1)?.bounds;
                     let x = if left { place.left() - px(2.0) } else { place.right() + px(2.0) };
                     Some(point(x - own.width / 2.0, place.center().y - own.height / 2.0))
                 })

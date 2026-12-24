@@ -12,7 +12,6 @@ use super::{
 use crate::{
     editor::{
         layout::Mark,
-        live::CELL,
         tables::{Change, Stand},
     },
     i18n::t,
@@ -41,6 +40,7 @@ pub struct Part {
 
 /// Where the lines between the rows and columns of a table are in the window.
 pub struct Shape {
+    /// From the first column on: from right to left if the text runs so.
     pub columns: Vec<Pixels>,
     /// Those on the screen; `first_row` is the number of the first of them.
     pub rows: Vec<Pixels>,
@@ -49,11 +49,11 @@ pub struct Shape {
 
 impl Shape {
     pub fn left(&self) -> Pixels {
-        self.columns[0]
+        self.columns[0].min(self.columns[self.columns.len() - 1])
     }
 
     pub fn width(&self) -> Pixels {
-        self.columns[self.columns.len() - 1] - self.columns[0]
+        (self.columns[self.columns.len() - 1] - self.columns[0]).abs()
     }
 
     fn row(&self, row: usize) -> Option<(Pixels, Pixels)> {
@@ -62,7 +62,16 @@ impl Shape {
     }
 
     fn column(&self, column: usize) -> Option<(Pixels, Pixels)> {
-        Some((*self.columns.get(column)?, *self.columns.get(column + 1)?))
+        let (one, other) = (*self.columns.get(column)?, *self.columns.get(column + 1)?);
+        Some((one.min(other), one.max(other)))
+    }
+
+    /// The column at this place, or the nearest one.
+    fn column_at(&self, x: Pixels) -> usize {
+        let far = |c: &usize| self.column(*c).map_or(px(1e6), |(from, to)| (from - x).max(x - to).max(px(0.0)));
+        (0..self.columns.len() - 1)
+            .min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal))
+            .unwrap_or(0)
     }
 }
 
@@ -77,9 +86,12 @@ impl Editor {
             Mark::Plate { rect, .. } if rect.h > 2.0 => Some((rect.x, rect.w)),
             _ => None,
         })?;
-        let starts = head.blocks.iter().skip(1).map(|b| b.x - CELL.0);
-        let edges = std::iter::once(whole.0).chain(starts).chain(Some(whole.0 + whole.1));
-        let columns: Vec<Pixels> = edges.map(|x| left + px(x)).collect();
+        let mirrored = self.setting.as_ref().filter(|s| s.ways.right_to_left).map(|s| s.room);
+        let from = mirrored.map_or(whole.0, |room| room - whole.0 - whole.1);
+        // Before the words of a cell there is as much room as before those of the first one.
+        let air = head.blocks.first()?.x - from;
+        let edges = head.blocks.iter().map(|b| b.x - air).chain(Some(from + whole.1));
+        let columns: Vec<Pixels> = edges.map(|x| left + px(mirrored.map_or(x, |room| room - x))).collect();
         let top = self.frame.bounds.top();
         let mut rows = Vec::new();
         let mut first_row = None;
@@ -137,7 +149,7 @@ impl Editor {
         if !across || at.y < top - px(REACH) || at.y > bottom + px(REACH) {
             return None;
         }
-        let column = shape.columns.iter().skip(1).position(|x| at.x < *x).unwrap_or(shape.columns.len() - 2);
+        let column = shape.column_at(at.x);
         let row = shape.rows.iter().skip(1).position(|y| at.y < *y).unwrap_or(shape.rows.len().saturating_sub(2));
         let bar = shape.first_row == 0 && at.y < *shape.rows.get(1)?;
         Some(Hover { line: first, row: row + shape.first_row, column, bar })

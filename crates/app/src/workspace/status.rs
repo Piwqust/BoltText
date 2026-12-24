@@ -1,4 +1,5 @@
-//! The line at the bottom: where the caret is, how much is written, how the file is written.
+//! The quiet line under the text: where the caret is and how the file is written. MarkText has none; here one opens any
+//! file, so its encoding and its language are worth a glance.
 
 use gpui_kit::component::Sizable as _;
 
@@ -8,13 +9,13 @@ impl Workspace {
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let bar = div()
-            .h(u(30.0))
+            .h(u(27.0))
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
-            .px(u(10.0))
-            .text_size(u(12.0))
+            .px(u(8.0))
+            .text_size(u(11.5))
             .text_color(look.soft);
         let word = |text: String| div().px(u(8.0)).flex_none().child(text);
         if let Some(name) = &self.opening {
@@ -24,24 +25,15 @@ impl Workspace {
             Some(Page::Text(editor)) => {
                 let editor = editor.read(cx);
                 let (line, column) = editor.position();
-                let stats = editor.stats();
                 let mut left =
                     vec![format!("{} {}, {} {column}", t("Ln", "Стр"), i18n::grouped(line), t("Col", "кол"))];
-                let words = i18n::count(stats.words, ["word", "words"], ["слово", "слова", "слов"]);
                 if editor.has_selection() {
-                    let letters = i18n::count(stats.letters, ["character", "characters"], ["знак", "знака", "знаков"]);
-                    left.push(format!("{}: {words}, {letters}", t("Selected", "Выделено")));
-                } else {
-                    left.push(words);
-                    if editor.is_markdown() && stats.words > 200 {
-                        left.push(format!("{} {}", stats.minutes(), t("min to read", "мин чтения")));
-                    } else if !editor.is_markdown() {
-                        left.push(i18n::count(
-                            editor.rope().len_lines(ropey::LineType::LF),
-                            ["line", "lines"],
-                            ["строка", "строки", "строк"],
-                        ));
-                    }
+                    let letters = editor.stats().letters;
+                    let letters = i18n::count(letters, ["character", "characters"], ["знак", "знака", "знаков"]);
+                    left.push(format!("{} {letters}", t("Selected", "Выделено")));
+                }
+                if editor.reading {
+                    left.push(t("Reading mode", "Режим чтения").into());
                 }
                 if editor.file.readonly {
                     left.push(t("read-only", "только чтение").into());
@@ -118,6 +110,10 @@ impl Workspace {
                         .label(t("Open as text anyway", "Всё равно открыть как текст"))
                         .on_click(cx.listener(|this, _, window, cx| this.open_as_text(window, cx))),
                 )
+            }
+            Some(Page::Picture(view)) => {
+                let size = view.read(cx).size().map(|(w, h)| format!("{w:.0} × {h:.0}"));
+                bar.child(word(size.unwrap_or_default()))
             }
             _ => bar,
         }

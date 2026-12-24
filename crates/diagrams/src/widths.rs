@@ -3,7 +3,7 @@
 
 /// The letters in the tables: the ranges one after another, then the odd ones.
 pub const RANGES: [(u32, u32); 3] = [(0x20, 0x7E), (0xA0, 0xFF), (0x400, 0x45F)];
-pub const EXTRA: &str = "\\u{490}\\u{491}\\u{2013}\\u{2014}\\u{2018}\\u{2019}\\u{201C}\\u{201D}\\u{201E}\\u{2022}\\u{2026}\\u{2116}\\u{20BD}\\u{20AC}\\u{2190}\\u{2192}\\u{2264}\\u{2265}\\u{2212}\\u{2260}";
+pub const EXTRA: &str = "\u{490}\u{491}\u{2013}\u{2014}\u{2018}\u{2019}\u{201C}\u{201D}\u{201E}\u{2022}\u{2026}\u{2116}\u{20BD}\u{20AC}\u{2190}\u{2192}\u{2264}\u{2265}\u{2212}\u{2260}";
 
 pub type Widths = [u16; 307];
 

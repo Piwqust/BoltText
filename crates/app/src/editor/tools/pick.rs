@@ -4,7 +4,7 @@ use folio_core::{
     Selection,
     buffer::{Doing, Lines as _},
     emoji,
-    markdown::{Alert, BlockKind, LineKind, ListKind, Part},
+    markdown::{Alert, LineKind, ListKind, Part},
     search::fuzzy,
     syntax::Language,
 };
@@ -325,7 +325,8 @@ impl Editor {
                     key: commands::shown_key(command, cx),
                     act: Act::Command(id),
                 };
-                rows.push((entry, format!("{} {words}", command.words())));
+                let (english, russian) = command.titles();
+                rows.push((entry, format!("{english} {russian} {words}")));
             }
         }
         if settings.diagrams {
@@ -519,45 +520,24 @@ impl Editor {
         );
     }
 
-    /// The faint words in an empty paragraph.
-    pub(super) fn insert_hint(&mut self, all: &mut Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) {
-        let line = self.caret_line();
-        let wanted = cx.global::<Settings>().insert_hint
-            && self.has_tools()
-            && self.selection.is_empty()
-            && !self.is_blank()
-            && self.marked.is_none()
-            && self.focus.is_focused(window);
-        let Some(doc) = self.doc.as_ref().filter(|_| wanted) else { return };
-        let info = doc.line(line);
-        let text = self.rope().line_text(line);
-        let after_slash = info.kind == LineKind::Text && &text[info.prefix as usize..] == "/";
-        // The line that only parts two paragraphs is no empty paragraph.
-        let apart = (line == 0 || self.is_empty_line(line - 1)) && self.is_empty_line(line + 1);
-        let empty =
-            info.kind == LineKind::Blank && info.item.is_none() && apart && self.selection.head == self.end_of(line);
-        let inside = doc.blocks_at(line).iter().any(|b| matches!(b.kind, BlockKind::Code(_) | BlockKind::Html));
-        if !(empty && !inside && self.empty_formula(line).is_none()) && !after_slash {
+    /// Beside a lone `/`: that one may go on typing.
+    pub(super) fn pick_hint(&mut self, all: &mut Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.selection.head;
+        let alone = matches!(&self.tools.open, Some(Open::Pick(pick)) if pick.from + 1 == at);
+        let Some(ty) = self.setting.as_ref().map(|s| s.ty.clone()).filter(|_| alone) else { return };
+        if self.rope().line_text(self.caret_line()).trim() != "/" || !self.focus.is_focused(window) {
             return;
         }
-        let words = if after_slash {
-            t("What to insert?", "Что вставить?")
-        } else {
-            t("Type / to insert a block", "Нажмите /, чтобы вставить блок")
-        };
-        let Some(ty) = self.setting.as_ref().map(|s| s.ty.clone()) else { return };
-        let at = self.selection.head;
         let hint = div()
             .font_family(ty.text)
             .text_size(px(ty.text_size))
             .text_color(look(cx).faint)
             .whitespace_nowrap()
-            .child(words);
+            .child(t("What to insert?", "Что вставить?"));
         all.push(
             Float::new(&cx.entity(), hint, move |e, own, window, cx| {
                 let spot = e.window_spot(at, window, cx)?;
-                let y = spot.center().y - own.height / 2.0;
-                Some(point(spot.left() + px(if after_slash { 6.0 } else { 3.0 }), y.round()))
+                Some(point(spot.left() + px(6.0), (spot.center().y - own.height / 2.0).round()))
             })
             .into_any_element(),
         );

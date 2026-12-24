@@ -25,7 +25,7 @@ impl Workspace {
                 .child(div().flex_1().child(title))
                 .child(div().text_size(u(12.0)).text_color(look.soft).child(key))
         };
-        let recent: Vec<PathBuf> = self.session.recent.iter().take(6).cloned().collect();
+        let recent: Vec<PathBuf> = cx.global::<desk::Desk>().recent.iter().take(6).cloned().collect();
         div().size_full().flex().items_center().justify_center().child(
             div()
                 .w(u(440.0))
@@ -52,7 +52,7 @@ impl Workspace {
                 )
                 .child(
                     line("open-file", IconName::FileText, t("Open file…", "Открыть файл…"), Box::new(Open), cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.choose_files(false, window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
                 )
                 .child(
                     line(
@@ -62,7 +62,7 @@ impl Workspace {
                         Box::new(OpenFolder),
                         cx,
                     )
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(true, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_folder(false, window, cx))),
                 )
                 .child(
                     line(

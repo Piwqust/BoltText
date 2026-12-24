@@ -1,0 +1,17 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Продажи по месяцам",
+  "data": {"values": [
+    {"m": "Январь", "v": 28}, {"m": "Февраль", "v": 55}, {"m": "Март", "v": 43},
+    {"m": "Апрель", "v": 91}, {"m": "Май", "v": 81}, {"m": "Июнь", "v": 53}
+  ]},
+  "layer": [
+    {"mark": "bar"},
+    {"mark": {"type": "text", "dy": -8}, "encoding": {"text": {"field": "v"}}},
+    {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": null, "y": {"aggregate": "mean", "field": "v"}}}
+  ],
+  "encoding": {
+    "x": {"field": "m", "type": "nominal", "sort": null, "title": null},
+    "y": {"field": "v", "type": "quantitative", "title": "Выручка, тыс. ₽"}
+  }
+}

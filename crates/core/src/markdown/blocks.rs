@@ -157,6 +157,10 @@ impl Doc {
     /// Everything a line stands in, the outermost first. The last one is what the line itself is a part of, unless the
     /// line is empty and stands between blocks.
     pub fn blocks_at(&self, line: usize) -> Vec<Block> {
+        // The properties of the text are read apart from the rest of it.
+        if let Some(meta) = self.meta.as_ref().filter(|meta| meta.lines.contains(&line)) {
+            return vec![Block { kind: BlockKind::Meta, lines: meta.lines.clone(), up: 0 }];
+        }
         let chain = self.chain(line);
         let mut blocks: Vec<Block> =
             chain.iter().map(|n| Block { lines: self.span(&self.blocks[*n]), ..self.blocks[*n].clone() }).collect();

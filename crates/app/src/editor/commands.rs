@@ -155,12 +155,11 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         ParagraphBefore => |e, w, cx| e.paragraph_beside(true, cx),
         ParagraphAfter => |e, w, cx| e.paragraph_beside(false, cx),
         CopyMarkdown => |e, w, cx| {
-            let text = if e.has_selection() { e.selected_text() } else { e.block_text() };
             WHOLE_LINE.set(None);
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            e.copy_markdown(cx);
         },
-        CopyRich => |e, w, cx| e.not_yet(cx),
-        CopyHtml => |e, w, cx| e.not_yet(cx),
+        CopyRich => |e, w, cx| e.copy_rich(cx),
+        CopyHtml => |e, w, cx| e.copy_html(cx),
         Cancel => |e, w, cx| if !e.close_tools(cx) { cx.propagate() },
     )
 }
@@ -188,10 +187,6 @@ fn comment_marks(language: &str) -> Option<(&'static str, &'static str)> {
 }
 
 impl Editor {
-    fn not_yet(&mut self, cx: &mut Context<Self>) {
-        cx.emit(EditorEvent::Say(crate::i18n::t("Not there yet", "Этого пока нет").into()));
-    }
-
     fn page(&self) -> usize {
         let line = self.setting.as_ref().map_or(22.0, |s| if s.live { s.ty.text_line() } else { s.ty.code_line() });
         ((f32::from(self.frame.bounds.size.height) / line) as usize).saturating_sub(3).max(1)
@@ -202,7 +197,7 @@ impl Editor {
         let (mut to, mut forward) = (to, forward);
         while let Some(line) = Some(self.rope().line_of(to)).filter(|line| self.is_hidden(*line)) {
             let range = self.rope().line_range(line);
-            // At the end of the text there is nothing behind it.
+            // Behind the last line there is nothing to go on to.
             forward &= range.end < self.rope().len();
             to = if forward { range.end + 1 } else { range.start.saturating_sub(1) };
         }
@@ -212,7 +207,11 @@ impl Editor {
 
     fn is_hidden(&self, line: usize) -> bool {
         self.is_live()
-            && self.doc.as_ref().is_some_and(|d| matches!(d.line(line).kind, LineKind::Table { row: Row::Rule, .. }))
+            && (self.is_out_of_sight(line)
+                || self
+                    .doc
+                    .as_ref()
+                    .is_some_and(|d| matches!(d.line(line).kind, LineKind::Table { row: Row::Rule, .. })))
     }
 
     fn sideways(&mut self, right: bool, extend: bool, cx: &mut Context<Self>) {
@@ -268,6 +267,7 @@ impl Editor {
                     self.locate(next, x, if down { 0.0 } else { layout.height as f64 - 1.0 }, window, cx)
                 }
                 Some(layout) => self.rope().line_range(next).start + layout.edge(x, !down),
+                None if down && self.is_out_of_sight(lines - 1) => head,
                 None if down => self.rope().len(),
                 None => 0,
             };
@@ -603,6 +603,9 @@ impl Editor {
 
     fn paste_from_clipboard(&mut self, plain: bool, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
+        if !plain && let Some(text) = self.dressed_clipboard() {
+            return self.write(&text, Doing::Other, cx);
+        }
         self.paste_item(item, plain, cx);
     }
 
