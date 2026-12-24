@@ -3,14 +3,19 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
+mod blocks;
 mod commands;
 mod element;
+mod fold;
 mod heights;
+mod hover;
 mod input;
 pub mod keys;
 mod layout;
 mod live;
 mod markup;
+mod math;
+mod sketch;
 
 use std::{
     collections::HashMap,
@@ -29,7 +34,7 @@ use folio_core::{
     Buffer, Change, Charset, LineEnding, Selection,
     buffer::{Doing, Lines as _},
     file::{OpenedText, Stamp},
-    markdown::{self, Doc, InlineKind, LineKind, Part},
+    markdown::{self, Doc, InlineKind, LineKind, MetaForm, Part, Syntax},
     search::{MOST_FOUND, Query},
     stats::Stats,
     syntax::{self, Highlighter, Language, LineSpans},
@@ -37,15 +42,21 @@ use folio_core::{
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, EventEmitter, FocusHandle, Focusable, ImgResourceLoader,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, Resource, Styled as _, Task,
-    Window, div, px,
+    WeakEntity, Window, div, px,
 };
 use ropey::Rope;
 
+pub use self::hover::PictureAt;
 use self::{
+    blocks::{Closed, Shown},
     element::EditorElement,
+    fold::Folds,
     heights::Heights,
+    hover::{Hover, Press},
     layout::{Block, Env, Grid, LineLayout, Spot, Type},
-    live::Picture,
+    live::{Picture, Ways},
+    math::Maths,
+    sketch::{Sketches, SvgFile, SvgFiles},
 };
 use crate::{
     settings::Settings,
@@ -122,6 +133,7 @@ struct Setting {
     wrap: bool,
     live: bool,
     look: u64,
+    ways: Ways,
 }
 
 struct CaretMove {
@@ -152,6 +164,7 @@ enum Drag {
 }
 
 pub struct Editor {
+    me: WeakEntity<Self>,
     pub focus: FocusHandle,
     pub file: FileInfo,
     buffer: Buffer,
@@ -173,6 +186,12 @@ pub struct Editor {
     columns: HashMap<u64, Rc<Vec<f32>>>,
     /// Shows Markdown as finished text rather than as it is written.
     live: bool,
+    /// What else than plain Markdown the text was read with.
+    syntax: Syntax,
+    sketches: Sketches,
+    folds: Folds,
+    /// How far the lines of code that are not broken are moved to the left, by the first line of the block.
+    pushed: HashMap<usize, f32>,
 
     setting: Option<Setting>,
     /// Layouts made before this number changed are of no use.
@@ -188,6 +207,14 @@ pub struct Editor {
     frame: Frame,
     /// Inside of a frame pictures may be asked for.
     drawing: bool,
+    /// Where the text was scrolled to in the last frame, and which text it was.
+    drawn_at: Option<(Scroll, u64)>,
+    hovered: Hover,
+    /// The block of code that was just copied.
+    copied: Option<(usize, Instant)>,
+    /// The wheel moves the text little by little.
+    smooth: bool,
+    no_scrollbar: bool,
 
     drag: Option<Drag>,
     drag_from: Range<usize>,
@@ -229,6 +256,7 @@ impl Editor {
         let indent = indent_of(&rope, settings.tab_size);
         let live = settings.live;
         let mut this = Self {
+            me: cx.weak_entity(),
             focus: cx.focus_handle(),
             file: FileInfo { path, charset, ending, stamp, readonly, damaged },
             highlighter: Highlighter::new(language, rope.line_count()),
@@ -245,6 +273,10 @@ impl Editor {
             blocks: HashMap::new(),
             columns: HashMap::new(),
             live,
+            syntax: syntax_of(settings),
+            sketches: Sketches::default(),
+            folds: Folds::default(),
+            pushed: HashMap::new(),
             setting: None,
             epoch: 0,
             layouts: HashMap::new(),
@@ -254,6 +286,11 @@ impl Editor {
             bring: None,
             frame: Frame::default(),
             drawing: false,
+            drawn_at: None,
+            hovered: Hover::default(),
+            copied: None,
+            smooth: true,
+            no_scrollbar: false,
             drag: None,
             drag_from: 0..0,
             drag_past: 0.0,
@@ -403,6 +440,8 @@ impl Editor {
         for change in changes {
             self.highlighter.edited(change);
             self.heights.edited(change, guess);
+            self.move_folds(change);
+            self.move_sketches(change);
             if change.line < self.scroll.line {
                 self.scroll.line =
                     (self.scroll.line + change.lines_inserted).saturating_sub(change.lines_removed).max(change.line);
@@ -412,6 +451,7 @@ impl Editor {
             && self.buffer.rope().len() > PARSED_AT_ONCE.load(Ordering::Relaxed)
         {
             Arc::make_mut(doc).shift(changes, self.buffer.rope());
+            self.refold();
         }
         // A caret outside of the text would be the end of the program.
         let place = |at: usize| self.rope().floor_char_boundary(at.min(self.rope().len()));
@@ -434,22 +474,24 @@ impl Editor {
         }
         let rope = self.rope().clone();
         if rope.len() <= PARSED_AT_ONCE.load(Ordering::Relaxed) {
-            self.doc = Some(Arc::new(markdown::parse(&rope.to_string())));
+            self.doc = Some(Arc::new(markdown::parse_with(&rope.to_string(), self.syntax)));
             self.parsing = None;
+            self.refold();
             return;
         }
         if self.parsing.is_some() {
             // It is at work; what it finds out will be old, and it begins anew then.
             return;
         }
-        let version = self.buffer.version();
-        let work = cx.background_spawn(async move { markdown::parse(&rope.to_string()) });
+        let (version, syntax) = (self.buffer.version(), self.syntax);
+        let work = cx.background_spawn(async move { markdown::parse_with(&rope.to_string(), syntax) });
         self.parsing = Some(cx.spawn(async move |this, cx| {
             let doc = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.parsing = None;
-                if this.buffer.version() == version {
+                if this.buffer.version() == version && this.syntax == syntax {
                     this.doc = Some(Arc::new(doc));
+                    this.refold();
                     this.guess_heights();
                     this.epoch += 1;
                     cx.emit(EditorEvent::Moved);
@@ -582,6 +624,7 @@ impl Editor {
     }
 
     fn moved(&mut self, bring: Bring, cx: &mut Context<Self>) {
+        self.reveal_caret();
         if self.drag.is_none() {
             self.touch_here();
         }
@@ -649,9 +692,21 @@ impl Editor {
 
     // ---- layout --------------------------------------------------------------------------------
 
-    fn settle(&mut self, setting: Setting) {
+    fn settle(&mut self, setting: Setting, syntax: Syntax, cx: &mut Context<Self>) {
+        if self.syntax != syntax {
+            self.syntax = syntax;
+            self.epoch += 1;
+            self.parse(cx);
+        }
         if self.setting.as_ref() == Some(&setting) {
             return;
+        }
+        if self
+            .setting
+            .as_ref()
+            .is_none_or(|old| old.ty != setting.ty || old.room != setting.room || old.live != setting.live)
+        {
+            self.drawn_at = None;
         }
         let guess = self.setting.as_ref().is_none_or(|old| {
             old.ty != setting.ty
@@ -714,6 +769,7 @@ impl Editor {
         }
         heights.push(guess(heights.len(), bytes));
         self.heights = Heights::new(heights);
+        self.flatten_hidden();
     }
 
     /// The same for all lines that are drawn the same way whether the caret is near or not.
@@ -726,24 +782,31 @@ impl Editor {
             self.touch.hash(&mut hash);
         }
         self.is_block_touched(line).hash(&mut hash);
+        self.is_folded(line).hash(&mut hash);
+        self.pushed_by(line).to_bits().hash(&mut hash);
         hash.finish()
+    }
+
+    /// How far the code in this line is moved to the left.
+    fn pushed_by(&self, line: usize) -> f32 {
+        if self.pushed.is_empty() {
+            return 0.0;
+        }
+        let block = self.doc.as_ref().and_then(|d| d.block_of(line));
+        block.and_then(|b| self.pushed.get(&b.start)).copied().unwrap_or(0.0)
     }
 
     fn is_block_touched(&self, line: usize) -> bool {
         let Some(doc) = &self.doc else { return false };
         let caret = self.rope().line_of(self.touch.start);
-        match doc.line(line).kind {
-            LineKind::Code { code, .. } => doc.codes[code as usize].lines.contains(&caret),
-            LineKind::Meta(_) => matches!(doc.line(caret).kind, LineKind::Meta(_)),
-            LineKind::Math(_) => {
-                let (first, last) = (line.min(caret), line.max(caret));
-                last - first < 200 && (first..=last).all(|n| matches!(doc.line(n).kind, LineKind::Math(_)))
-            }
-            _ => false,
-        }
+        !matches!(doc.line(line).kind, LineKind::Table { .. })
+            && doc.block_of(line).is_some_and(|lines| lines.contains(&caret))
     }
 
     fn layout(&mut self, line: usize, window: &mut Window, cx: &mut App) -> Rc<LineLayout> {
+        if self.is_out_of_sight(line) {
+            return Rc::default();
+        }
         let range = self.rope().line_range(line);
         let look = self.look_of(line, &range);
         if let Some((epoch, seen, layout)) = self.layouts.get(&line)
@@ -768,7 +831,8 @@ impl Editor {
         let Some(setting) = self.setting.clone() else { return (LineLayout::default(), false) };
         let system = window.text_system().clone();
         let looks: Look = look(cx).clone();
-        let env = Env { system: &system, look: &looks, ty: &setting.ty, width: setting.room };
+        let maths = cx.default_global::<Maths>().clone();
+        let env = Env { system: &system, maths: &maths, look: &looks, ty: &setting.ty, width: setting.room };
         if range.len() > LONG_LINE {
             let style = layout::Style::new(layout::Face::Code, setting.ty.code_size, looks.ink);
             let columns = ((setting.room / env.letter_width(&style)) as usize).max(16);
@@ -783,16 +847,36 @@ impl Editor {
             return (env.code(&text, self.highlighter.spans(line), width), true);
         };
         let info = doc.line(line);
-        let picture = live::only_picture(&text, range.start, &info, &doc, line).and_then(|inline| match inline.kind {
-            InlineKind::Image(url) => Some(self.picture(&doc.urls[url as usize], window, cx)),
-            _ => None,
-        });
-        let keep = !matches!(picture, Some(Picture::Loading));
+        let touched = self.touch.start <= range.end && range.start <= self.touch.end;
+        let part = self.part(line, &doc, &env, window, cx);
+        let (mut closed, mut under, mut note, mut whole) = (None, None, None, None);
+        match part {
+            BlockPart::Written => {}
+            BlockPart::Behind => return (LineLayout::default(), true),
+            BlockPart::Closed { shown, lines, start, enter } => {
+                let last = self.rope().line_range(lines.end - 1).end;
+                if matches!(shown, Shown::Page(_)) {
+                    whole = Some(self.rope().text(range.start..last).into_owned());
+                }
+                closed = Some(Closed { shown, lines, len: last - range.start, start, enter });
+            }
+            BlockPart::Last { shown, wrong } => (under, note) = (shown, wrong),
+        }
+        let text = whole.unwrap_or(text);
+        let lines = closed.as_ref().map_or(line..line + 1, |c| c.lines.clone());
+        let pictures = self.pictures(doc.inlines_of(lines), &doc, window, cx);
+        let keep = !pictures.iter().any(|p| matches!(p, Picture::Loading));
         let columns = match info.kind {
-            LineKind::Table { table, .. } => self.table_columns(table as usize, &doc, &env),
+            LineKind::Table { table, .. } => self.table_columns(table as usize, &doc, &env, window, cx),
             _ => Rc::default(),
         };
         let (block, inside) = self.block_colours(line, &doc);
+        let ways = Ways {
+            cut_code: setting.ways.cut_code.map(|_| self.pushed_by(line)),
+            hint: setting.ways.hint && touched && self.is_empty_paragraph(line, &doc),
+            folded: self.is_folded(line),
+            ..setting.ways
+        };
         let source = live::Source {
             text: &text,
             start: range.start,
@@ -800,17 +884,149 @@ impl Editor {
             line: info,
             doc: &doc,
             touch: self.touch.clone(),
-            touched: self.touch.start <= range.end && range.start <= self.touch.end,
+            touched,
             block_touched: self.is_block_touched(line),
             spans: block.as_ref().and_then(|b| b.get(inside)).map_or(&[], |s| s),
             columns: &columns,
-            picture,
+            pictures: &pictures,
+            ways,
+            closed,
+            under,
+            note,
         };
         (env.live(&source), keep)
     }
 
+    /// The caret is in an empty line that parts nothing: something is going to be written there.
+    fn is_empty_paragraph(&self, line: usize, doc: &Doc) -> bool {
+        let blank = |line: usize| doc.line(line).kind == LineKind::Blank;
+        self.selection.is_empty()
+            && !self.is_blank()
+            && blank(line)
+            && (line == 0 || blank(line - 1))
+            && (line + 1 >= self.rope().line_count() || blank(line + 1))
+    }
+
+    /// What of a block of several lines this line shows.
+    fn part(&mut self, line: usize, doc: &Doc, env: &Env<'_>, window: &mut Window, cx: &mut App) -> BlockPart {
+        let kind = doc.line(line).kind;
+        let Some(lines) = doc.block_of(line).filter(|l| l.end <= self.rope().line_count()) else {
+            return BlockPart::Written;
+        };
+        let touched = self.is_block_touched(line);
+        let room = env.room(&doc.line(lines.start));
+        // The lines with the text itself, and what is wrong in it or how it looks.
+        let (body, shown, note) = match kind {
+            LineKind::Html => match doc.page_of(line).filter(|p| doc.pages[*p].known && !touched) {
+                Some(page) => (lines.clone(), Some(Shown::Page(page)), None),
+                None => return BlockPart::Written,
+            },
+            LineKind::Math(_) => {
+                let source = self.formula_source(&lines, doc);
+                if source.is_empty() {
+                    return BlockPart::Written;
+                }
+                let inner = lines.start + 1..(lines.end - 1).max(lines.start + 1);
+                let body = if inner.is_empty() { lines.clone() } else { inner };
+                match env.formula_alone(&source, room) {
+                    Ok(formula) => (body, Some(Shown::Formula(formula)), None),
+                    Err(words) => (body, None, Some(wrong_formula(&words))),
+                }
+            }
+            LineKind::Code { code, .. } => {
+                const MOST: usize = 64 * 1024;
+                let code = &doc.codes[code as usize];
+                let body = code.body();
+                let is_formula = code.language == "math" && self.syntax.math;
+                let kind = folio_diagrams::Kind::of(&code.language).filter(|_| cx.global::<Settings>().diagrams);
+                if body.is_empty() || !code.fenced || !code.closed || kind.is_none() && !is_formula {
+                    return BlockPart::Written;
+                }
+                let length = self.rope().line_range(body.end - 1).end - self.rope().line_range(body.start).start;
+                let source = self.code_of(lines.start).filter(|c| length < MOST && !c.trim().is_empty());
+                let Some(source) = source else { return BlockPart::Written };
+                match kind {
+                    None => match env.formula_alone(&source, room) {
+                        Ok(formula) => (body, Some(Shown::Formula(formula)), None),
+                        Err(words) => (body, None, Some(wrong_formula(&words))),
+                    },
+                    Some(kind) => {
+                        let scale = window.scale_factor();
+                        let drawn = self.sketch(lines.start, kind, &source, (env.ty, env.look, room, scale), cx);
+                        let note = drawn.note.map(|n| wrong(crate::i18n::t("The diagram", "Схема"), &n));
+                        (body, drawn.sketch.map(Shown::Sketch), note)
+                    }
+                }
+            }
+            _ => return BlockPart::Written,
+        };
+        match shown {
+            Some(shown) if !touched && note.is_none() => {
+                if line != lines.start {
+                    return BlockPart::Behind;
+                }
+                let start = self.rope().line_range(lines.start).start;
+                let place = |line: usize, end: bool| {
+                    let range = self.rope().line_range(line);
+                    let at = if end { range.end } else { range.start + doc.line(line).prefix as usize };
+                    at.min(range.end) - start
+                };
+                let single = body.start == lines.start && matches!(kind, LineKind::Math(_));
+                let signs = if single { 2 } else { 0 };
+                let enter = place(body.end - 1, true) - signs;
+                BlockPart::Closed { shown, lines, start: place(body.start, false) + signs, enter }
+            }
+            shown if line + 1 == lines.end => BlockPart::Last { shown, wrong: note },
+            _ => BlockPart::Written,
+        }
+    }
+
+    /// What stands between the two `$$`.
+    fn formula_source(&self, lines: &Range<usize>, doc: &Doc) -> String {
+        let mut source = String::new();
+        for number in lines.clone() {
+            let text = self.rope().line_text(number);
+            source.push_str(text.get(doc.line(number).prefix as usize..).unwrap_or_default());
+            source.push('\n');
+        }
+        let inside = source.trim();
+        let inside = inside.strip_prefix("$$").unwrap_or(inside);
+        inside.strip_suffix("$$").unwrap_or(inside).trim().to_string()
+    }
+
+    /// The pictures among some marked pieces, in their order.
+    fn pictures(&mut self, inlines: &[markdown::Inline], doc: &Doc, window: &mut Window, cx: &mut App) -> Vec<Picture> {
+        let mut out = Vec::new();
+        for inline in inlines {
+            let url = match inline.kind {
+                InlineKind::Image(url) => url,
+                InlineKind::Picture(at) => doc.pictures[at as usize].url,
+                _ => continue,
+            };
+            out.push(self.picture(&doc.urls[url as usize], window, cx));
+        }
+        out
+    }
+
     fn picture(&mut self, address: &str, window: &mut Window, cx: &mut App) -> Picture {
-        let Some(path) = self.local(address) else { return Picture::Missing };
+        let Some(path) = self.local(address) else {
+            let far = address.contains("://") || address.starts_with("//");
+            return if far { Picture::Remote } else { Picture::Missing };
+        };
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+            let zoom = self.setting.as_ref().map_or(1.0, |s| s.ty.zoom);
+            let file = SvgFile::new(path, window.scale_factor() * zoom);
+            let opened = if self.drawing {
+                window.use_asset::<SvgFiles>(&file, cx)
+            } else {
+                window.get_asset::<SvgFiles>(&file, cx)
+            };
+            return match opened {
+                None => Picture::Loading,
+                Some(Some((image, size))) => Picture::Ready(image, size),
+                Some(None) => Picture::Missing,
+            };
+        }
         let resource = Resource::Path(path.into());
         let loaded = if self.drawing {
             window.use_asset::<ImgResourceLoader>(&resource, cx)
@@ -840,7 +1056,14 @@ impl Editor {
         Some(self.file.path.as_ref()?.parent()?.join(path))
     }
 
-    fn table_columns(&mut self, table: usize, doc: &Doc, env: &Env<'_>) -> Rc<Vec<f32>> {
+    fn table_columns(
+        &mut self,
+        table: usize,
+        doc: &Doc,
+        env: &Env<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Rc<Vec<f32>> {
         const MOST: usize = 300;
         let info = &doc.tables[table];
         let lines = info.lines.start..info.lines.end.min(info.lines.start + MOST).min(self.rope().line_count());
@@ -848,18 +1071,23 @@ impl Editor {
             lines.map(|n| (n, self.rope().line_range(n).start, self.rope().line_text(n).into_owned())).collect();
         let mut hash = DefaultHasher::new();
         texts.iter().for_each(|(_, _, text)| text.hash(&mut hash));
-        let room = env.width
-            - doc.line(info.lines.start).lists as f32 * env.ty.text_size * 1.6
-            - doc.line(info.lines.start).quote as f32 * env.ty.text_size * 1.15;
+        let room = env.room(&doc.line(info.lines.start));
         room.to_bits().hash(&mut hash);
+        let pictures: Vec<Vec<Picture>> =
+            texts.iter().map(|(number, ..)| self.pictures(doc.inlines(*number), doc, window, cx)).collect();
+        for picture in pictures.iter().flatten() {
+            let size = if let Picture::Ready(_, size) = picture { *size } else { (0.0, 0.0) };
+            (size.0.to_bits(), size.1.to_bits()).hash(&mut hash);
+        }
         let key = hash.finish();
         if let Some(columns) = self.columns.get(&key) {
             return columns.clone();
         }
         let rows = texts
             .iter()
-            .filter(|(n, ..)| !matches!(doc.line(*n).kind, LineKind::Table { row: markdown::Row::Rule, .. }))
-            .map(|(number, start, text)| live::Source {
+            .zip(&pictures)
+            .filter(|((n, ..), _)| !matches!(doc.line(*n).kind, LineKind::Table { row: markdown::Row::Rule, .. }))
+            .map(|((number, start, text), pictures)| live::Source {
                 text,
                 start: *start,
                 number: *number,
@@ -870,7 +1098,11 @@ impl Editor {
                 block_touched: false,
                 spans: &[],
                 columns: &[],
-                picture: None,
+                pictures,
+                ways: Ways::default(),
+                closed: None,
+                under: None,
+                note: None,
             });
         let columns = Rc::new(env.columns(info.aligns.len(), rows, room));
         if self.columns.len() > 200 {
@@ -888,12 +1120,34 @@ impl Editor {
                 let code = &doc.codes[code as usize];
                 (code.body(), Language::by_word(&code.language))
             }
-            LineKind::Meta(Part::Body) => {
-                let end =
-                    (line..doc.lines.len()).find(|n| doc.line(*n).kind != LineKind::Meta(Part::Body)).unwrap_or(line);
-                (1..end, Language::by_word("yaml"))
+            LineKind::Meta(part) => {
+                let Some(meta) = &doc.meta else { return (None, 0) };
+                // The brackets of an object belong to it.
+                let first = self.rope().line_text(meta.lines.start);
+                let whole = meta.form == MetaForm::Json && !first.starts_with(';');
+                if !whole && part != Part::Body {
+                    return (None, 0);
+                }
+                let language = match meta.form {
+                    MetaForm::Yaml => "yaml",
+                    MetaForm::Toml => "toml",
+                    MetaForm::Json => "json",
+                };
+                let edge = !whole as usize;
+                (meta.lines.start + edge..meta.lines.end - edge, Language::by_word(language))
             }
-            LineKind::Math(Part::Body) => return (None, 0),
+            LineKind::Math(part) => {
+                let Some(math) = doc.math_of(line) else { return (None, 0) };
+                let lines = doc.maths[math].clone();
+                if part != Part::Body && self.rope().line_text(line).trim_end().ends_with("$$") && lines.len() > 1 {
+                    return (None, 0);
+                }
+                (lines, Language::by_word("latex"))
+            }
+            LineKind::Html => match doc.page_of(line).map(|p| &doc.pages[p]).filter(|p| !p.comment) {
+                Some(page) => (page.lines.clone(), Language::by_word("html")),
+                None => return (None, 0),
+            },
             _ => return (None, 0),
         };
         if language.is_plain() || lines.end > self.rope().line_count() {
@@ -956,7 +1210,8 @@ impl Editor {
         let text = rope.text(from..to).into_owned();
         let setting = self.setting.as_ref().expect("a line is laid out after the size is known");
         let system = window.text_system().clone();
-        let env = Env { system: &system, look: look(cx), ty: &setting.ty, width: setting.room };
+        let maths = cx.default_global::<Maths>().clone();
+        let env = Env { system: &system, maths: &maths, look: look(cx), ty: &setting.ty, width: setting.room };
         env.grid_rows(&text, from - range.start, row as f32 * grid.row)
     }
 
@@ -1015,19 +1270,20 @@ impl Editor {
         let (above, below) = self.margins();
         let count = self.rope().line_count();
         let mut scroll = self.scroll;
-        scroll.line = scroll.line.min(count - 1);
+        scroll.line = self.seen_up_to(scroll.line.min(count - 1));
         scroll.offset = scroll.offset.max(if scroll.line == 0 { -above } else { 0.0 }) + distance;
         while scroll.offset < 0.0 && scroll.line > 0 {
-            scroll.line -= 1;
+            scroll.line = self.seen_up_to(scroll.line - 1);
             scroll.offset += self.layout(scroll.line, window, cx).height as f64;
         }
         loop {
             let height = self.layout(scroll.line, window, cx).height as f64;
-            if scroll.offset < height || scroll.line + 1 >= count {
+            let next = self.seen_from(scroll.line + 1);
+            if scroll.offset < height || next >= count {
                 break;
             }
             scroll.offset -= height;
-            scroll.line += 1;
+            scroll.line = next;
         }
         if scroll.line == 0 {
             scroll.offset = scroll.offset.max(-above);
@@ -1038,13 +1294,13 @@ impl Editor {
         let mut line = scroll.line;
         while line < count && bottom < window_height {
             bottom += self.layout(line, window, cx).height as f64;
-            line += 1;
+            line = self.seen_from(line + 1);
         }
         let over = (window_height - below) - bottom;
         if line >= count && over > 0.0 {
             scroll.offset -= over;
             while scroll.offset < 0.0 && scroll.line > 0 {
-                scroll.line -= 1;
+                scroll.line = self.seen_up_to(scroll.line - 1);
                 scroll.offset += self.layout(scroll.line, window, cx).height as f64;
             }
             if scroll.line == 0 {
@@ -1052,6 +1308,28 @@ impl Editor {
             }
         }
         self.scroll = scroll;
+    }
+
+    /// Pictures and drawings come when they are ready, blocks open and close. What is above the window may
+    /// change its height by that, and what is in the window stays where it was.
+    fn hold(&mut self, window: &mut Window, cx: &mut App) {
+        if self.drawn_at != Some((self.scroll, self.buffer.version())) {
+            return;
+        }
+        let Some(first) = self.frame.lines.first().filter(|p| p.y < 0.0) else { return };
+        let (first, top) = (first.number, first.y);
+        let block = self.doc.as_ref().filter(|_| self.is_live()).and_then(|d| d.block_of(first));
+        let after = block.map_or(first + 1, |lines| lines.end);
+        let still = self.frame.lines.iter().find(|p| p.number >= after && p.y >= 0.0).map(|p| (p.number, p.y));
+        let Some((line, y)) = still.filter(|(line, _)| line - first < 400 && !self.is_out_of_sight(*line)) else {
+            return;
+        };
+        let above: f64 = (first..line).map(|n| self.layout(n, window, cx).height as f64).sum();
+        if (above - (y - top)).abs() > 0.5 {
+            self.scroll = Scroll { line, offset: 0.0, x: self.scroll.x };
+            self.scroll_by(-y, window, cx);
+            self.drawn_at = Some((self.scroll, self.buffer.version()));
+        }
     }
 
     /// Scrolls so far that a place is in the window.
@@ -1076,19 +1354,20 @@ impl Editor {
         let seen = y.is_some_and(|y| y >= settings_margin && y + spot.height as f64 <= height - settings_margin);
         match y {
             _ if seen && !typewriter => {}
-            Some(y) if typewriter => self.glide = y - middle,
+            Some(y) if typewriter => self.glide_by(y - middle, window, cx),
             Some(y) if bring == Bring::Near => {
                 self.glide = 0.0;
                 let bottom = y + spot.height as f64 + settings_margin - height;
                 self.scroll_by(if y < settings_margin { y - settings_margin } else { bottom.max(0.0) }, window, cx);
             }
-            Some(y) if y.abs() < height * 2.0 => self.glide = y - middle,
+            Some(y) if y.abs() < height * 2.0 => self.glide_by(y - middle, window, cx),
             _ => {
                 self.glide = 0.0;
                 self.scroll = Scroll { line, offset: spot.y as f64, x: self.scroll.x };
                 self.scroll_by(-middle, window, cx);
             }
         }
+        self.show_in_code(line, src, window, cx);
         let room = self.setting.as_ref().map_or(0.0, |s| s.room);
         if self.setting.as_ref().is_some_and(|s| !s.wrap && !s.live) {
             let margin = 60.0_f32.min(room * 0.2);
@@ -1099,6 +1378,45 @@ impl Editor {
             }
         } else {
             self.scroll.x = 0.0;
+        }
+    }
+
+    /// Goes that far from where the text is now, as smoothly as the person likes it.
+    fn glide_by(&mut self, distance: f64, window: &mut Window, cx: &mut App) {
+        self.glide = if self.smooth { distance } else { 0.0 };
+        if !self.smooth {
+            self.scroll_by(distance, window, cx);
+        }
+    }
+
+    /// Moves the lines of a block of code that are not broken to the left or to the right.
+    fn push_code(&mut self, line: usize, by: f32) -> bool {
+        let Some(block) = self.doc.as_ref().and_then(|d| d.block_of(line)) else { return false };
+        let shown = self.frame.lines.iter().filter(|p| block.contains(&p.number));
+        let (mut widest, mut room) = (0.0_f32, 0.0_f32);
+        for layout in shown.map(|p| &p.layout) {
+            let Some((left, right)) = layout.clip else { continue };
+            widest = layout.blocks.iter().map(|b| b.width()).fold(widest, f32::max);
+            room = right - left;
+        }
+        let before = self.pushed.get(&block.start).copied().unwrap_or(0.0);
+        let now = (before + by).clamp(0.0, (widest - room + 30.0).max(0.0));
+        self.pushed.insert(block.start, now);
+        room > 0.0
+    }
+
+    /// Moves the code so far that a place in a long line can be seen.
+    fn show_in_code(&mut self, line: usize, src: usize, window: &mut Window, cx: &mut App) {
+        let layout = self.layout(line, window, cx);
+        let Some((left, right)) = layout.clip else { return };
+        let x = layout.spot(src).x;
+        let by = if x < left + 24.0 { x - left - 24.0 } else { (x - right + 24.0).max(0.0) };
+        if by == 0.0 {
+            return;
+        }
+        if let Some(block) = self.doc.as_ref().and_then(|d| d.block_of(line)) {
+            let pushed = self.pushed.entry(block.start).or_default();
+            *pushed = (*pushed + by).max(0.0);
         }
     }
 
@@ -1259,6 +1577,44 @@ impl Editor {
         self.bring = Some(Bring::Middle);
         cx.emit(EditorEvent::Moved);
         cx.notify();
+    }
+}
+
+/// What a line of a block shows.
+enum BlockPart {
+    /// Its source, like any other line.
+    Written,
+    /// Nothing: the first line shows the whole block.
+    Behind,
+    Closed {
+        shown: Shown,
+        lines: Range<usize>,
+        start: usize,
+        enter: usize,
+    },
+    /// Its source, and under it what the block looks like and what is wrong.
+    Last {
+        shown: Option<Shown>,
+        wrong: Option<gpui_kit::SharedString>,
+    },
+}
+
+fn wrong_formula(words: &str) -> gpui_kit::SharedString {
+    wrong(crate::i18n::t("The formula", "Формула"), words)
+}
+
+fn wrong(what: &str, words: &str) -> gpui_kit::SharedString {
+    if words.is_empty() { what.to_string().into() } else { format!("{what}: {words}").into() }
+}
+
+fn syntax_of(settings: &Settings) -> Syntax {
+    Syntax {
+        sub_sup: settings.sub_sup,
+        highlight: settings.highlight_marks,
+        footnotes: settings.footnotes,
+        math: settings.math,
+        alerts: settings.alerts,
+        html: settings.html,
     }
 }
 

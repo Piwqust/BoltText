@@ -193,7 +193,11 @@ impl Editor {
 
     fn is_hidden(&self, line: usize) -> bool {
         self.is_live()
-            && self.doc.as_ref().is_some_and(|d| matches!(d.line(line).kind, LineKind::Table { row: Row::Rule, .. }))
+            && (self.is_out_of_sight(line)
+                || self
+                    .doc
+                    .as_ref()
+                    .is_some_and(|d| matches!(d.line(line).kind, LineKind::Table { row: Row::Rule, .. })))
     }
 
     fn sideways(&mut self, right: bool, extend: bool, cx: &mut Context<Self>) {
