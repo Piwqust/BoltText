@@ -37,6 +37,7 @@ The first version for everybody: a fast, native editor for Markdown and any othe
 - Copied and exported HTML carries no scripts of the document along, and diagrams load nothing by address.
 - Texts and diagrams made to hang the program no longer do.
 - On a Windows without the font Inter everything was in a font of the system, and nothing was bold.
+- Lines put into a very large Markdown text could end the program, and the cursor could stay in a folded section.
 - Formulas and blocks of HTML no longer lose their places for a moment when many lines above them are deleted.
 
 ## [0.3.0] - 2026-12-24
