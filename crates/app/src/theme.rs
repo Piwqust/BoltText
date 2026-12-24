@@ -320,6 +320,17 @@ pub fn apply(cx: &mut App) {
 mod tests {
     use super::*;
 
+    /// Windows takes the name of a family from the table `STAT` if there is one, finds no "Inter" then, and shows everything
+    /// in a font of its own without bold. Nobody notices who has Inter installed.
+    #[test]
+    fn the_fonts_are_found_by_their_names() {
+        for font in FONTS {
+            let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+            let names: Vec<&[u8]> = (0..tables).map(|n| &font[12 + n * 16..16 + n * 16]).collect();
+            assert!(names.contains(&b"name".as_slice()) && !names.contains(&b"STAT".as_slice()));
+        }
+    }
+
     #[test]
     fn every_theme_can_be_read() {
         for source in SOURCES {

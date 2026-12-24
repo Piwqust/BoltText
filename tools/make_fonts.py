@@ -62,6 +62,9 @@ def cut(source, target, family, style, weight, italic, axes=None):
     cutter.populate(unicodes=CODES)
     cutter.subset(font)
     rename(font, family, style, weight, italic)
+    # With it Windows calls the family something else and does not find it.
+    if "STAT" in font:
+        del font["STAT"]
     font.save(out / target)
     print(target, (out / target).stat().st_size // 1024, "KB", len(font.getBestCmap()), "letters")
 
