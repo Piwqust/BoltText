@@ -33,7 +33,7 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -1170,8 +1170,8 @@ impl Editor {
     }
 
     fn picture(&mut self, address: &str, window: &mut Window, cx: &mut App) -> Picture {
-        let Some(path) = self.local(address) else {
-            let far = address.contains("://") || address.starts_with("//");
+        let Some(path) = self.picture_file(address) else {
+            let far = address.contains("://") || address.starts_with("//") || self.local(address).is_some();
             return if far { Picture::Remote } else { Picture::Missing };
         };
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
@@ -1205,9 +1205,22 @@ impl Editor {
         }
     }
 
-    /// The file an address in the text means. Pictures from the internet are not fetched.
+    /// The file of a picture. One on another computer is not asked for, unless the text itself lies there: whoever sent
+    /// the text would learn who opens it, and Windows would show that computer its password in cipher.
+    fn picture_file(&self, address: &str) -> Option<PathBuf> {
+        let path = self.local(address)?;
+        let there = computer_of(&path);
+        let own = self.file.path.as_deref().and_then(computer_of);
+        (there.is_none() || there == own).then_some(path)
+    }
+
+    /// The file an address in the text means.
     pub fn local(&self, address: &str) -> Option<PathBuf> {
-        let address = address.strip_prefix("file:///").unwrap_or(address);
+        let address = match address.strip_prefix("file://") {
+            // `file:///C:/a.png` on Windows, `file:///home/a.png` elsewhere.
+            Some(path) if path.starts_with('/') => &path[cfg!(windows) as usize..],
+            _ => address,
+        };
         if address.contains("://") || address.starts_with("data:") || address.is_empty() {
             return None;
         }
@@ -1833,6 +1846,21 @@ fn indent_of(rope: &Rope, tab: usize) -> String {
     }
 }
 
+/// The other computer a path leads to, as `\\computer\folder` does, or a device. Nothing for a path on this one.
+fn computer_of(path: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let rest = match text.strip_prefix(r"\\?\") {
+        // Only a long way to write a path with a letter of a disk.
+        Some(long) if long.as_bytes().get(1) == Some(&b':') => return None,
+        Some(long) => long.strip_prefix(r"unc\").unwrap_or("?"),
+        None => text.strip_prefix(r"\\")?,
+    };
+    Some(rest.split('\\').next().unwrap_or_default().to_string())
+}
+
 fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -1903,6 +1931,19 @@ mod tests {
         assert_eq!(of("a\n\tb\n\t\tc\n"), "\t");
         assert_eq!(of("a\n    b\n        c\n"), "    ");
         assert_eq!(of("plain"), "    ");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn other_computers_are_told_by_the_path() {
+        let of = |path: &str| computer_of(Path::new(path));
+        assert_eq!(of(r"\\Nas\docs\a.png").as_deref(), Some("nas"));
+        assert_eq!(of("//nas/docs/a.png").as_deref(), Some("nas"));
+        assert_eq!(of(r"/\nas/docs").as_deref(), Some("nas"));
+        assert_eq!(of(r"\\?\UNC\nas\docs").as_deref(), Some("nas"));
+        assert_eq!(of(r"\\?\GLOBALROOT\Device\Mup\nas\docs").as_deref(), Some("?"));
+        assert_eq!(of(r"\\.\pipe\a").as_deref(), Some("."));
+        assert_eq!((of(r"C:\a.png"), of(r"\\?\C:\a.png"), of("a.png"), of("/a.png")), (None, None, None, None));
     }
 
     #[test]

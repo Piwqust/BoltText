@@ -129,6 +129,27 @@ async fn marks_and_tags_stand_for_what_they_mean(cx: &mut TestAppContext) {
     assert_eq!(desk.heights(14)[0], before);
 }
 
+#[cfg(windows)]
+#[gpui_kit::test]
+async fn pictures_on_other_computers_are_not_asked_for(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("слово");
+    let file = |desk: &mut Desk, address: &str| desk.look(|editor, _, _| editor.picture_file(address));
+    for far in ["//nas/a/b.png", r"\\nas\a\b.png", "%5C%5Cnas%5Ca%5Cb.png", "%2f%2fnas/a/b.png", r"\\?\UNC\nas\a\b.png"] {
+        assert_eq!(file(&mut desk, far), None, "{far}");
+    }
+    assert!(file(&mut desk, "C:/a/b.png").is_some() && file(&mut desk, "file:///C:/a/b.png").is_some());
+    // The text lies there too: then it is no news to that computer.
+    let there = desk.look(|editor, _, _| {
+        editor.file.path = Some(r"\\NAS\docs\a.md".into());
+        let found = ["//nas/a/b.png", "b.png", "//other/a/b.png"].map(|a| editor.picture_file(a).is_some());
+        editor.file.path = None;
+        found
+    });
+    assert_eq!(there, [true, true, false]);
+}
+
 #[gpui_kit::test]
 async fn a_page_of_html_is_drawn_whole(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

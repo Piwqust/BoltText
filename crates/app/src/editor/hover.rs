@@ -201,7 +201,7 @@ impl Editor {
     /// The picture or the diagram under a point of the window, to be looked at alone.
     pub(super) fn drawing_at(&self, position: Point<Pixels>, scale: f32) -> Option<Source> {
         if let Some(picture) = self.picture_at(position) {
-            return self.local(&picture.address).filter(|path| path.is_file()).map(Source::File);
+            return self.picture_file(&picture.address).filter(|path| path.is_file()).map(Source::File);
         }
         self.sketch_at(position).map(|sketch| super::sketch::large(&sketch, scale * 2.0))
     }
@@ -219,7 +219,7 @@ impl Editor {
     /// Whether a click with Ctrl, or any click while one reads, opens something here.
     pub(super) fn is_drawing_at(&self, position: Point<Pixels>) -> bool {
         self.sketch_at(position).is_some()
-            || self.picture_at(position).is_some_and(|p| self.local(&p.address).is_some_and(|path| path.is_file()))
+            || self.picture_at(position).is_some_and(|p| self.picture_file(&p.address).is_some_and(|path| path.is_file()))
     }
 
     /// The picture whose source holds this place, if it is on the screen.

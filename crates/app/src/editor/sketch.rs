@@ -282,6 +282,9 @@ fn options() -> &'static usvg::Options<'static> {
             fontdb: Arc::new(fonts),
             font_family: theme::UI.into(),
             font_resolver: resolver,
+            // A picture inside of the picture may be written into it, but no other file is read for it: the address
+            // could lead to another computer.
+            image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
             ..Default::default()
         }
     })
@@ -290,6 +293,15 @@ fn options() -> &'static usvg::Options<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_reads_no_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("a.svg");
+        std::fs::write(&other, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>").unwrap();
+        let resolver = &options().image_href_resolver;
+        assert!((resolver.resolve_string)(other.to_str().unwrap(), options()).is_none());
+    }
 
     #[test]
     fn a_drawing_becomes_a_picture_that_fits() {
