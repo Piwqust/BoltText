@@ -55,7 +55,7 @@ fn read(source: &str) -> Result<Chart, Mistake> {
                         names.add(&mut chart, name.trim(), shown);
                     }
                 }
-                _ if who.trim().is_empty() => return Err(Mistake::at(at, "participant who?")),
+                _ if who.trim().is_empty() => return Err(Mistake::at(at, "participant who?", "participant — кто?")),
                 _ => _ = names.find(&mut chart, who),
             }
         } else if let Some(place) = after(order, "note") {
@@ -69,7 +69,7 @@ fn read(source: &str) -> Result<Chart, Mistake> {
                 let last = one(last, &mut names, &mut chart, at)?;
                 Side::Over(first.min(last), first.max(last))
             } else {
-                return Err(Mistake::at(at, "a note is left of, right of or over somebody"));
+                return Err(nowhere(at));
             };
             chart.steps.push(Step::Note { side, text: text.to_string() });
         } else if let Some((from, dashed, head, to)) = arrow(order) {
@@ -78,15 +78,28 @@ fn read(source: &str) -> Result<Chart, Mistake> {
             let (from, to, text) = (End::Of(from), End::Of(to), text.to_string());
             chart.steps.push(Step::Message(Message { from, to, text, dashed, head, tail: Head::None, colour: None }));
         } else {
-            return Err(Mistake::at(at, "expected something like A->B: text"));
+            return Err(Mistake::at(
+                at,
+                "expected something like A->B: text",
+                "здесь должно быть что-то вроде A->B: текст",
+            ));
         }
     }
     Ok(chart)
 }
 
+/// A note that does not say whose it is.
+pub fn nowhere(line: usize) -> Mistake {
+    Mistake::at(
+        line,
+        "a note is left of, right of or over somebody",
+        "заметка стоит left of, right of или over: слева, справа или над кем-то",
+    )
+}
+
 fn one(name: &str, names: &mut Names, chart: &mut Chart, line: usize) -> Result<usize, Mistake> {
     if name.trim().is_empty() {
-        return Err(Mistake::at(line, "a name is missing"));
+        return Err(Mistake::at(line, "a name is missing", "не хватает имени"));
     }
     Ok(names.find(chart, name))
 }

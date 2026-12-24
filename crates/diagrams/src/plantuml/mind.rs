@@ -15,7 +15,7 @@ pub fn draw(page: &Page, style: &Style) -> Result<Drawing, Mistake> {
             if matches!(text, "left side" | "right side") {
                 continue;
             }
-            return Err(Mistake::at(line.at, "expected a line that begins with *"));
+            return Err(Mistake::at(line.at, "expected a line that begins with *", "строка должна начинаться со *"));
         };
         let deep = text.chars().take_while(|letter| *letter == mark).count();
         let rest = text[deep..].trim_start();

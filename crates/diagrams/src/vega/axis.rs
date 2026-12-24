@@ -3,7 +3,7 @@
 use super::{
     field::{Agg, Curve, Field, Kind, OFFSET, Val, X, X2, Y, Y2, number},
     read::{Form, Layer, Room, Spec},
-    scale::{Scale, nice, ticks},
+    scale::{Scale, nice, places, ticks},
     stack, time,
 };
 use crate::{
@@ -359,7 +359,7 @@ impl Domain {
     fn scale(&self, long: f32, turned: bool) -> Scale {
         let (from, to) = if turned { (long, 0.0) } else { (0.0, long) };
         match self {
-            Self::Names(names) => Scale::Names { names: names.clone(), from, to },
+            Self::Names(names) => Scale::Names { places: places(names), count: names.len(), from, to },
             Self::Line { low, high, curve, .. } => Scale::Line { low: *low, high: *high, from, to, curve: *curve },
         }
     }

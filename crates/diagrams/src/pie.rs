@@ -22,7 +22,7 @@ pub fn draw(title: &str, parts: &[Part], hole: f32, tools: &Tools) -> Result<Dra
     let paint = &tools.paint;
     let sum: f64 = parts.iter().map(|part| part.value).filter(|value| value.is_finite() && *value > 0.0).sum();
     if sum <= 0.0 {
-        return Err(Mistake::new("a pie needs numbers above zero"));
+        return Err(Mistake::new("a pie needs numbers above zero", "кругу нужны числа больше нуля"));
     }
     let share = |part: &Part| if part.value > 0.0 { (part.value / sum) as f32 } else { 0.0 };
     let names: Vec<Vec<String>> = parts.iter().map(|part| tools.face.wrap(&part.name, 13.0, false, 260.0)).collect();

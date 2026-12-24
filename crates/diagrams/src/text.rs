@@ -63,28 +63,40 @@ impl Face {
 
     /// The lines of a label, none wider than `most` as long as its words allow it. A word that is wider alone is cut.
     pub fn wrap(&self, text: &str, size: f32, bold: bool, most: f32) -> Vec<String> {
+        let space = self.width(" ", size, bold);
         let mut out = Vec::new();
         for line in lines(text) {
             if self.width(&line, size, bold) <= most {
                 out.push(line);
                 continue;
             }
-            let mut now = String::new();
+            // The width grows along with the line, a hair less than it may: sums of so many parts are not exact.
+            let most = most - 0.01;
+            let (mut now, mut wide) = (String::new(), 0.0);
             for word in line.split_whitespace() {
-                let longer = if now.is_empty() { word.to_string() } else { format!("{now} {word}") };
-                if self.width(&longer, size, bold) <= most {
-                    now = longer;
+                let gap = if now.is_empty() { 0.0 } else { space };
+                let own = self.width(word, size, bold);
+                if wide + gap + own <= most {
+                    if !now.is_empty() {
+                        now.push(' ');
+                    }
+                    now.push_str(word);
+                    wide += gap + own;
                     continue;
                 }
                 if !now.is_empty() {
                     out.push(std::mem::take(&mut now));
+                    wide = 0.0;
                 }
                 for letter in word.chars() {
-                    now.push(letter);
-                    if self.width(&now, size, bold) > most && now.chars().count() > 1 {
-                        now.pop();
-                        out.push(std::mem::replace(&mut now, letter.to_string()));
+                    let own = self.letter(letter, bold) * size * self.share;
+                    // An accent stays with its letter.
+                    if own > 0.0 && wide + own > most && !now.is_empty() {
+                        out.push(std::mem::take(&mut now));
+                        wide = 0.0;
                     }
+                    now.push(letter);
+                    wide += own;
                 }
             }
             if !now.is_empty() {
@@ -236,5 +248,14 @@ mod tests {
         assert!(lines.len() > 3);
         assert!(lines.iter().all(|line| face.width(line, 14.0, false) <= 100.0), "{lines:?}");
         assert_eq!(lines.concat().replace(' ', ""), "однословоиещёодноневообразимодлинноеслово");
+        assert_eq!(face.wrap("ШШШ\u{301}", 14.0, false, 5.0), ["Ш", "Ш", "Ш\u{301}"]);
+    }
+
+    #[test]
+    fn letters_without_a_width_cost_no_time() {
+        let start = std::time::Instant::now();
+        let text = "Ш".repeat(40) + &"\u{301}".repeat(90_000);
+        assert!(Face::of("Inter").wrap(&text, 14.0, false, 100.0).len() > 3);
+        assert!(start.elapsed().as_secs_f32() < 1.0, "{:?}", start.elapsed());
     }
 }

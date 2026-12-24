@@ -55,14 +55,22 @@ impl Cells {
             whole && face.wrap(&text, *size, set.bold, most).len() <= count(*size)
         };
         let size = [set.size, 13.0, 11.0, 9.5].into_iter().filter(|size| *size <= set.size).find(good).unwrap_or(9.5);
-        let mut broken = face.wrap(&text, size, set.bold, most.max(6.0));
+        let most = most.max(6.0);
+        let shorten = |line: &str| {
+            let mut line = line.to_string();
+            while !line.is_empty() && face.width(&format!("{line}…"), size, set.bold) > most {
+                line.pop();
+            }
+            line + "…"
+        };
+        // A word that does not fit even so loses its end: broken in the middle nobody can read it.
+        let whole = |word: &str| face.width(word, size, set.bold) <= most;
+        let words = text.split_whitespace().map(|word| if whole(word) { word.to_string() } else { shorten(word) });
+        let mut broken = face.wrap(&words.collect::<Vec<_>>().join(" "), size, set.bold, most);
         if broken.len() > count(size) {
             broken.truncate(count(size));
             let last = broken.last_mut()?;
-            while !last.is_empty() && face.width(&format!("{last}…"), size, set.bold) > most {
-                last.pop();
-            }
-            last.push('…');
+            *last = shorten(last.trim_end_matches('…'));
         }
         let mut canvas = Canvas::default();
         let first = set.y - (broken.len() - 1) as f32 * step(size) * up;
@@ -91,6 +99,8 @@ mod tests {
         let two = fit("Проверка орфографии", 110.0).unwrap();
         assert!(two.contains(">Проверка<") && two.contains(">орфографии<"), "{two}");
         assert!(fit("Непроизносимоедлинноеслово и ещё одно и ещё", 30.0).unwrap().contains("…<"));
+        let cut = fit("Руководство пользователя", 40.0).unwrap();
+        assert_eq!(cut.matches("<text").count(), 2, "one line for each word: {cut}");
         fit("Ж", 0.0);
         let title = Set { y: -20.0, ..set };
         assert_eq!(Cells::Treemap.fit(&title, "Длинный заголовок над всеми", (0.0, 0.0, 30.0, 100.0), &tools), None);

@@ -196,10 +196,18 @@ pub struct Bin {
     stop: f64,
 }
 
+/// A word of the language that is not drawn here.
+fn unknown(what: &str, word: &str) -> Mistake {
+    Mistake::new(&format!("{what} {word} is not supported"), &format!("{word} не поддерживается"))
+}
+
 impl Field {
     pub fn read(from: &Value, channel: usize) -> Result<Self, Mistake> {
         let Some(from) = from.as_object() else {
-            return Err(Mistake::new("a channel has to be an object with a field"));
+            return Err(Mistake::new(
+                "a channel has to be an object with a field",
+                "канал — это объект в скобках с полем field",
+            ));
         };
         let word = |key: &str| from.get(key).and_then(Value::as_str);
         let inside = |key: &str, name: &str| from.get(key).and_then(|part| part.get(name));
@@ -207,9 +215,12 @@ impl Field {
         let agg = match from.get("aggregate") {
             None | Some(Value::Null) => None,
             Some(Value::String(word)) => {
-                Some(Agg::of(word).ok_or_else(|| Mistake::new(&format!("the aggregate {word} is not supported")))?)
+                Some(Agg::of(word).ok_or_else(|| unknown("the aggregate", word))?)
             }
-            Some(_) => return Err(Mistake::new("only aggregates with a simple name are supported")),
+            Some(_) => return Err(Mistake::new(
+                    "only aggregates with a simple name are supported",
+                    "aggregate умеет только простые имена: count, sum, mean и другие",
+                )),
         };
         let bin = match from.get("bin") {
             Some(Value::Bool(true)) => Some((None, None)),
@@ -227,7 +238,7 @@ impl Field {
         let unit = match word("timeUnit").or_else(|| inside("timeUnit", "unit").and_then(Value::as_str)) {
             None => None,
             Some(word) => {
-                Some(Unit::of(word).ok_or_else(|| Mistake::new(&format!("the time unit {word} is not supported")))?)
+                Some(Unit::of(word).ok_or_else(|| unknown("the time unit", word))?)
             }
         };
         let kind = match word("type") {
@@ -235,7 +246,7 @@ impl Field {
             Some("temporal" | "T") => Kind::Time,
             Some("ordinal" | "O") => Kind::Rank,
             Some("nominal" | "N") => Kind::Name,
-            Some(word) => return Err(Mistake::new(&format!("the type {word} is not supported"))),
+            Some(word) => return Err(unknown("the type", word)),
             None if agg.is_some() || bin.is_some() => Kind::Quantity,
             None if unit.is_some() => Kind::Time,
             None if from.get("datum").is_some_and(Value::is_number) => Kind::Quantity,
@@ -411,7 +422,8 @@ impl Bin {
         let span = if most > least { most - least } else { least.abs().max(1.0) };
         let step = self.step.unwrap_or_else(|| {
             let level = self.most.log10().ceil();
-            let mut step = 10f64.powf(span.log10().round() - level);
+            // Never nothing: nothing times ten stays nothing.
+            let mut step = 10f64.powf(span.log10().round() - level).max(f64::MIN_POSITIVE);
             while (span / step).ceil() > self.most {
                 step *= 10.0;
             }
@@ -520,6 +532,10 @@ mod tests {
         bin.step = None;
         bin.prepare(5.0, 5.0);
         assert!(bin.of(5.0).0 <= 5.0 && bin.of(5.0).1 >= 5.0);
+        // The smallest number there is.
+        bin.step = None;
+        bin.prepare(0.0, 5e-324);
+        assert!(bin.of(0.0).1 > 0.0);
     }
 
     #[test]

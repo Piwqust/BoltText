@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use mermaid_svg::ast::{Diagram, EdgeHead, EdgeLine, FlowchartDiagram, NodeShape};
 
-use super::{Page, flow::link, named, plain, trim_marks};
+use super::{Page, find, flow::link, named, plain, trim_marks};
 use crate::{
     Drawing, Mistake, Style,
     graph::{edge, group, node},
@@ -109,7 +109,7 @@ fn read(page: &Page, style: &Style) -> Result<FlowchartDiagram, Mistake> {
             if let Some(name) = head.strip_prefix("as ") {
                 reader.names.insert(name.trim().to_string(), id);
             } else {
-                let target = match head.to_lowercase().find(" of ") {
+                let target = match find(&head, " of ") {
                     Some(at) => Some(reader.thing(&head[at + 4..])),
                     None => reader.last.clone(),
                 };
@@ -140,7 +140,7 @@ fn read(page: &Page, style: &Style) -> Result<FlowchartDiagram, Mistake> {
             }
         } else if let Some(link) = link(text) {
             if link.from.is_empty() || link.to.is_empty() {
-                return Err(Mistake::at(line.at, "a line needs something at both ends"));
+                return Err(Mistake::at(line.at, "a line needs something at both ends", "у линии должно быть два конца"));
             }
             let (mut from, mut to) = (reader.thing(link.from), reader.thing(link.to));
             let end = |signs: &str| match signs {
@@ -171,7 +171,11 @@ fn read(page: &Page, style: &Style) -> Result<FlowchartDiagram, Mistake> {
         } else if text.starts_with(['(', '[', ':']) {
             reader.declare(text, Form::Shape(NodeShape::Rect));
         } else {
-            return Err(Mistake::at(line.at, "expected a thing or a line between two things"));
+            return Err(Mistake::at(
+                line.at,
+                "expected a thing or a line between two things",
+                "здесь должен быть предмет или линия между двумя предметами",
+            ));
         }
     }
     // A group with nothing in it is a thing like others.
