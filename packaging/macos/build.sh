@@ -73,7 +73,9 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 mkdir "$app/Contents/Resources/en.lproj" "$app/Contents/Resources/ru.lproj"
 cp "$here/ru.strings" "$app/Contents/Resources/ru.lproj/InfoPlist.strings"
 cp "$work/icons/bolttext.icns" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/"
-oldest=$(vtool -show-build "$app/Contents/MacOS/bolttext" | awk '$1 == "minos" || $1 == "version" { print $2 }' | sort -uV | tail -1)
+# Newer programs say it as "minos", older ones as the "version" of another part; the linker has a "version" too.
+oldest=$(vtool -show-build "$app/Contents/MacOS/bolttext" |
+    awk '$1 == "cmd" { old = $2 ~ /VERSION_MIN/ } $1 == "minos" || old && $1 == "version" { print $2 }' | sort -uV | tail -1)
 [ "$oldest" = 11.0 ] || stop "the program wants macOS $oldest, and 11.0 was promised"
 
 # ---- the signature -------------------------------------------------------------------------------
