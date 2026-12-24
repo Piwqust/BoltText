@@ -30,6 +30,13 @@ pub struct Hover {
     waiting: Option<Task<()>>,
 }
 
+#[cfg(test)]
+impl Hover {
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+}
+
 impl Editor {
     pub(super) fn hover_link(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         if !cx.global::<Settings>().link_popup {

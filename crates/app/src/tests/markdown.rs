@@ -568,3 +568,31 @@ async fn tasks_hang_together(cx: &mut TestAppContext) {
         "- [x] a\n  - [x] b|\n  - [x] c", "ctrl-space" => "- [ ] a\n  - [ ] b|\n  - [x] c";
     );
 }
+
+#[gpui_kit::test]
+async fn lists_under_what_is_typed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "|", "'/ 'спис enter" => "- |";
+        "а\n\n|\n\nб", "'/ 'h2 enter" => "а\n\n## |\n\nб";
+        "|", "'/ 'заг down enter" => "## |";
+        "|", "'/ 'спис down up enter" => "- |";
+        "|", "'/ 'цит backspace backspace backspace 'цит enter" => "> |";
+        "|", "'/ 'задач enter 'a" => "- [ ] a|";
+        "|", "'/ 'spsk enter" => "/spsk\n\n|";
+        // Esc closes the list, and it stays closed.
+        "|", "'/ escape 'x enter" => "/x\n\n|";
+        // Only in an empty paragraph.
+        "a |", "'/ enter" => "a /\n\n|";
+        "a |", "':tac enter" => "a :taco:|";
+        "|", "'/ 'спис tab enter" => "1. |";
+        "a|", "':tac enter" => "a:tac\n\n|";
+        "в 12|", "':3 enter" => "в 12:3\n\n|";
+        "|", "'``` 'rus enter 'a" => "```rust\na|\n```";
+        "|", "'~~~ 'pyth enter 'a" => "~~~python\na|\n~~~";
+        "a|", "ctrl-shift-t '2x2 enter 'b" => "a\n\n| b¦    |     |\n| --- | --- |\n|     |     |";
+        "|", "ctrl-shift-t down left tab right enter" => "| ¦    |     |     |\n| --- | --- | --- |\n|     |     |     |\n|     |     |     |\n|     |     |     |\n|     |     |     |";
+        "a|", "ctrl-shift-t escape 'b" => "ab|";
+    );
+}

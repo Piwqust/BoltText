@@ -113,7 +113,7 @@ impl Editor {
     }
 
     /// Where the handle of the block that begins in this line stands, if there is room for it.
-    fn handle_box(&self, line: usize) -> Option<Bounds<Pixels>> {
+    pub(super) fn handle_box(&self, line: usize) -> Option<Bounds<Pixels>> {
         let doc = self.doc.as_ref()?;
         let placed = self.frame.lines.iter().find(|p| p.number == line)?;
         let (left, room) = self.column();

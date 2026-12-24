@@ -726,4 +726,3 @@ async fn a_text_ends_as_the_settings_say(cx: &mut TestAppContext) {
     }
 }
 mod markdown;
-mod tools;
