@@ -1915,7 +1915,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "folio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "folio-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chardetng",
@@ -1968,7 +1968,7 @@ dependencies = [
 
 [[package]]
 name = "folio-diagrams"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mermaid-svg",
  "resvg",
@@ -1977,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "folio-spell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows 0.62.2",
 ]

@@ -1,10 +1,16 @@
 //! The finished SVG of the crate, gone through element by element: colours it has of its own become the page's, lines
 //! get thinner, arrows smaller, links and invisible letters go, and what is only drawn here takes its place.
 
-use super::{figure, fit::ROOM, uml::Uml};
+use super::{
+    cell::{Cells, Set},
+    figure,
+    fit::{NOTE, ROOM},
+    uml::Uml,
+};
 use crate::{
     paint::{Paint, Rgb, hex, mix, on, read},
-    svg::{Canvas, Tools, num},
+    svg::{Canvas, Shape, Tools, Type, num},
+    text::lines,
 };
 
 /// Colours somebody chose himself, and those already right, are handed to the crate with this at their end: that way they
@@ -65,9 +71,20 @@ impl<'a> Tag<'a> {
     }
 }
 
-/// With `rim`, text that lies on lines gets a rim in the colour of the page.
-pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> String {
+/// What a kind of diagram needs besides its colours.
+#[derive(Default)]
+pub struct Care {
+    pub uml: Option<Uml>,
+    /// Text lies on lines and gets a rim in the colour of the page.
+    pub rim: bool,
+    pub cells: Option<Cells>,
+    /// Notes of several lines. In the drawing one letter stands for each.
+    pub notes: Vec<Vec<String>>,
+}
+
+pub fn recolour(body: &str, care: &Care, tools: &Tools) -> String {
     let paint = &tools.paint;
+    let rim = care.rim;
     let mut out = String::with_capacity(body.len() + body.len() / 8);
     let mut rest = body;
     let mut ground = paint.paper;
@@ -130,7 +147,7 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
         let is_text = matches!(tag.name, "text" | "tspan");
         for (key, value) in &mut tag.parts {
             match *key {
-                "fill" | "stroke" | "flood-color" => {
+                "fill" | "stroke" | "flood-color" | "stop-color" => {
                     let line = *key == "stroke";
                     if let Some(own) = value.strip_suffix(SURE).filter(|own| own.len() == 7) {
                         *value = own.to_string();
@@ -160,7 +177,7 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
         {
             ground = fill;
         }
-        if let Some(uml) = uml {
+        if let Some(uml) = &care.uml {
             if tag.name == "path"
                 && let (Some(d), Some(colour)) = (tag.get("d"), tag.get("stroke"))
                 && let Some(drawn) = uml.wire(colour, d, &mut late, tools)
@@ -177,6 +194,47 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
                 out.push_str(&drawn);
                 rest = &rest[end + "</text>".len()..];
                 continue;
+            }
+        }
+        if tag.name == "text"
+            && let Some(end) = rest.find("</text>")
+            && let Some((start, place)) = rect
+        {
+            let inside = &rest[..end];
+            if let Some(drawn) = care.note(inside, place, tools) {
+                out.truncate(start);
+                out.push_str(&drawn);
+                rest = &rest[end + "</text>".len()..];
+                continue;
+            }
+            // The ground of a label is one line high, or as wide as the invisible letters make it.
+            if out[start..].starts_with("<rect") && !out[start + 1..].contains('<') && ground == paint.paper {
+                let parts = spans(inside);
+                if parts.len() > 1 {
+                    let wide = tools.face.widest(&parts, 12.0, false) + 10.0;
+                    let high = parts.len() as f32 * 18.0;
+                    let (x, y) = (place.0 + place.2 / 2.0, tag.number("y").unwrap_or(0.0) - 5.0);
+                    let mut canvas = Canvas::default();
+                    canvas.rect(x - wide / 2.0, y - high / 2.0, wide, high, 0.0, Shape::fill(paint.paper));
+                    out.truncate(start);
+                    out.push_str(&canvas.body);
+                }
+            }
+            if let Some(cells) = care.cells {
+                let number = |key: &str| tag.number(key).unwrap_or(0.0);
+                let set = Set {
+                    x: number("x"),
+                    y: number("y"),
+                    size: tag.number("font-size").unwrap_or(14.0),
+                    bold: tag.get("font-weight") == Some("bold"),
+                    anchor: tag.get("text-anchor").unwrap_or_default().into(),
+                    ink: tag.get("fill").and_then(read).unwrap_or(paint.ink),
+                };
+                if let Some(drawn) = cells.fit(&set, inside, place, tools) {
+                    out.push_str(&drawn);
+                    rest = &rest[end + "</text>".len()..];
+                    continue;
+                }
             }
         }
         if tag.name == "rect" {
@@ -201,6 +259,36 @@ pub fn recolour(body: &str, uml: Option<&Uml>, rim: bool, tools: &Tools) -> Stri
     out.push_str(&late.body);
     out.retain(|letter| letter != ROOM);
     out
+}
+
+/// The lines of a text that consists of parts; a part with a place of its own begins a line.
+fn spans(inside: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in inside.split("</tspan>") {
+        let Some((tag, text)) = part.rsplit_once('>') else { continue };
+        let text = lines(&text.replace(ROOM, "")).join(" ");
+        match out.last_mut() {
+            Some(last) if !tag.contains(" x=") => last.push_str(&text),
+            _ => out.push(text),
+        }
+    }
+    out
+}
+
+impl Care {
+    /// A note in the middle of the box that was kept for it.
+    fn note(&self, text: &str, (x, y, wide, high): (f32, f32, f32, f32), tools: &Tools) -> Option<String> {
+        let at = u32::from(text.chars().next()?).checked_sub(NOTE)?;
+        let lines = self.notes.get(at as usize)?;
+        let set = Type::new(12.0, tools.paint.ink).middle();
+        let (w, h) = (tools.face.widest(lines, 12.0, false) + 20.0, lines.len() as f32 * set.step() + 12.0);
+        let (x, y) = (x + wide / 2.0, y + high / 2.0);
+        let mut canvas = Canvas::default();
+        let shape = Shape::fill(tools.paint.note).stroke(tools.paint.note_edge);
+        canvas.rect(x - w / 2.0, y - h / 2.0, w, h, 0.0, shape);
+        canvas.block(x, y, lines, set);
+        Some(canvas.body)
+    }
 }
 
 /// What stands for one of the crate's own colours.
@@ -266,16 +354,23 @@ mod tests {
         let svg = "<a href=\"http://x\"><rect x=\"1\" fill=\"#FFF5AD\" onclick=\"boo()\"/></a><text fill=\"#112233ff\">a</text>";
         let note = hex(tools.paint.note);
         assert_eq!(
-            recolour(svg, None, false, &tools),
+            recolour(svg, &Care::default(), &tools),
             format!("<rect x=\"1\" fill=\"{note}\"/><text fill=\"#112233\">a</text>")
         );
+    }
+
+    #[test]
+    fn parts_make_lines() {
+        let text = "<tspan x=\"1\" dy=\"-9\">\u{200B}один <tspan font-weight=\"bold\">два</tspan></tspan><tspan x=\"1\" dy=\"18\">три</tspan>";
+        assert_eq!(spans(text).len(), 2);
+        assert_eq!(spans("text"), [""; 0]);
     }
 
     #[test]
     fn half_an_element_does_no_harm() {
         let tools = Tools::new(&light());
         for svg in ["<", "<a", "<filter id=\"x\">", "<text font-size=\"11\"", "<path d=\"M", "</", ">"] {
-            recolour(svg, None, false, &tools);
+            recolour(svg, &Care::default(), &tools);
         }
     }
 }

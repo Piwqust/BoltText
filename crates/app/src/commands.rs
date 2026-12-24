@@ -370,7 +370,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("paragraph.quote"),
             More(
                 "Alerts",
-                "Заметки на полях",
+                "Врезки",
                 &[
                     Do("paragraph.note"),
                     Do("paragraph.tip"),

@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use mermaid_svg::ast::{BlockItem, ClickAction, Diagram, GanttDiagram, MindmapNode, Style, TaskEnd, TaskStart};
+use mermaid_svg::ast::{
+    BlockItem, ClickAction, Diagram, GanttDiagram, MindmapNode, SankeyDiagram, Style, TaskEnd, TaskStart,
+};
 
 use super::{recolour::sure, uml};
 use crate::{
@@ -15,6 +17,9 @@ use crate::{
 
 /// A letter without width.
 pub const ROOM: char = '\u{200B}';
+
+/// The first of the letters that stand for notes.
+pub const NOTE: u32 = 0xE400;
 
 /// What the crate takes a letter for, at the base size: in boxes and on lines.
 const BOX: f32 = 7.5;
@@ -78,8 +83,10 @@ impl Fit<'_> {
     }
 }
 
-pub fn fit(diagram: &mut Diagram, tools: &Tools) {
+/// Gives back the notes that are drawn here.
+pub fn fit(diagram: &mut Diagram, tools: &Tools) -> Vec<Vec<String>> {
     let fit = Fit { face: &tools.face };
+    let mut notes = Vec::new();
     match diagram {
         Diagram::Flowchart(chart) => {
             for node in &mut chart.nodes {
@@ -112,8 +119,15 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
                     fit.label(label, LINE, 200.0);
                 }
             }
-            for note in &mut chart.notes {
-                fit.line(&mut note.text, LINE, false);
+            for note in chart.notes.iter_mut().take(5000) {
+                // The box is one line high and stands beside a state: a long text gets wider before it gets high.
+                let broken = |most: f32| fit.face.wrap(&note.text, 12.0, false, most);
+                let lines = (0..8).map(|more| broken(220.0 + more as f32 * 60.0)).find(|lines| lines.len() < 5);
+                let lines = lines.unwrap_or_else(|| broken(700.0));
+                let room = (fit.face.widest(&lines, 12.0, false) / LINE).ceil() as usize;
+                note.text = char::from_u32(NOTE + notes.len() as u32).into_iter().collect();
+                note.text.extend(std::iter::repeat_n(ROOM, room.saturating_sub(1)));
+                notes.push(lines);
             }
             styles(&mut chart.class_defs);
         }
@@ -174,8 +188,43 @@ pub fn fit(diagram: &mut Diagram, tools: &Tools) {
             }
         }
         Diagram::Treemap(chart) => styles(&mut chart.class_defs),
+        Diagram::Sankey(chart) => columns(chart, fit.face),
         _ => {}
     }
+    notes
+}
+
+/// Names stand between the columns, those of the last one before it.
+fn columns(chart: &mut SankeyDiagram, face: &Face) {
+    let mut deep: HashMap<&str, usize> = HashMap::new();
+    let mut sums: HashMap<&str, (f64, f64)> = HashMap::new();
+    for link in &chart.links {
+        sums.entry(&link.source).or_default().0 += link.value;
+        sums.entry(&link.target).or_default().1 += link.value;
+    }
+    for _ in 0..sums.len().min(200) {
+        let mut same = true;
+        for link in &chart.links {
+            let after = deep.get(link.source.as_str()).map_or(1, |at| at + 1).min(sums.len());
+            let at = deep.entry(&link.target).or_default();
+            same &= *at >= after;
+            *at = after.max(*at);
+        }
+        if same {
+            break;
+        }
+    }
+    let steps = deep.values().max().copied().unwrap_or(0).max(1) as f64;
+    let signs = [&chart.prefix, &chart.suffix].into_iter().flatten().map(String::as_str).collect::<String>();
+    let (mut from, mut to) = (0f32, 0f32);
+    for (name, (gone, come)) in &sums {
+        let wide = face.width(&format!("{name} {signs}{}", crate::svg::num(gone.max(*come) as f32)), 14.0, false);
+        let side = if *gone > 0.0 { &mut from } else { &mut to };
+        *side = side.max(wide);
+    }
+    let gap = f64::from((from + to + 40.0).clamp(180.0, 900.0));
+    let bar = chart.node_width.unwrap_or(10.0);
+    chart.width = Some(chart.width.unwrap_or(0.0).max(gap * steps + bar));
 }
 
 /// The crate goes through a plan day by day, and a year half typed makes that thousands of years; a week without a working
