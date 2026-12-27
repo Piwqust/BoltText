@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use super::{
     CaretMove, Editor, Frame, Maths, Placed, Setting, Ways,
+    ends::End,
     layout::{Block, Env, Face, LineLayout, Mark, Object, Plate, Rect, Style as TextLook, Thing, Type, display_of},
     syntax_of,
 };
@@ -48,6 +49,8 @@ pub(super) struct Picture {
     guides: Vec<Rect>,
     found: Vec<(Rect, bool)>,
     selected: Vec<Rect>,
+    /// The handles of what is selected.
+    ends: Vec<End>,
     brackets: Vec<Rect>,
     unfinished: Vec<Rect>,
     misspelled: Vec<Rect>,
@@ -134,11 +137,14 @@ impl EditorElement {
     fn point_at(&self, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
         let position = window.mouse_position();
         let modifiers = window.modifiers();
+        let zoom = cx.global::<Settings>().interface_zoom;
         let style = self.editor.update(cx, |editor, cx| {
             if editor.on_scrollbar(position) || editor.tick_at(position).is_some() {
                 CursorStyle::Arrow
             } else if hitbox.is_hovered(window)
-                && (editor.press_at(position).is_some() || editor.is_link_at(position, modifiers, window, cx))
+                && (editor.end_at(position, zoom).is_some()
+                    || editor.press_at(position).is_some()
+                    || editor.is_link_at(position, modifiers, window, cx))
             {
                 CursorStyle::PointingHand
             } else {
@@ -164,7 +170,9 @@ impl EditorElement {
                 if editor.drag.is_some() {
                     return editor.mouse_move(event, window, cx);
                 }
-                let changed = editor.hover(if over.is_hovered(window) { event.position } else { outside() });
+                let position = if over.is_hovered(window) { event.position } else { outside() };
+                let zoom = cx.global::<Settings>().interface_zoom;
+                let changed = editor.hover(position) | editor.hover_end(position, zoom);
                 if changed
                     || over.is_hovered(window) && (editor.on_scrollbar(event.position) || event.modifiers.secondary(cx))
                 {
@@ -432,6 +440,7 @@ impl Editor {
         if !selection.is_empty() && !found_here {
             picture.selected = self.strips(&selection, true, height, window, cx);
         }
+        picture.ends = self.place_ends(&picture.selected, picture.left, window, cx);
         let (carets, selected) = self.place_others(height, window, cx);
         picture.selected.extend(selected);
         if self.caret_on || self.drag.is_some() {
@@ -702,6 +711,11 @@ impl Picture {
             }
             for (veil, dim) in &self.veils {
                 window.paint_quad(fill(at(veil), look.paper.opacity(*dim)));
+            }
+            for end in &self.ends {
+                window.paint_quad(fill(within(&end.bar), look.accent));
+                let ball = fill(within(&end.ball), look.accent);
+                window.paint_quad(ball.corner_radii(Corners::all(px(end.ball.w / 2.0))));
             }
             for caret in self.caret.iter().chain(self.caret.iter().flat_map(|_| &self.carets)) {
                 window.paint_quad(fill(at(caret), look.accent).corner_radii(Corners::all(px(1.0))));

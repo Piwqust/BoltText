@@ -22,7 +22,7 @@ BoltText stays in memory after its window is closed, so that the next file opens
 Marks are only visible where the cursor is. Everything else is formatted.
 
 - `/` in an empty paragraph lists the blocks: headings, lists, tables, formulas, diagrams.
-- Select some text and a formatting bar appears over it.
+- Select some text and a formatting bar appears over it. The handles at its ends can be pulled to select more or less.
 - The icon at the left of a paragraph drags the block and opens its menu.
 - Point at the head of a table to align or sort a column. Cells copied in Excel or Google Sheets can be pasted into a table or an empty paragraph.
 - Beside a heading you can see how many of the tasks under it are done: 3/7.

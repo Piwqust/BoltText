@@ -9,6 +9,7 @@ pub mod clipboard;
 mod commands;
 mod drawn;
 mod element;
+mod ends;
 mod fold;
 pub mod formats;
 mod heights;
@@ -257,6 +258,8 @@ pub struct Editor {
     selection: Selection,
     /// The carets besides that one.
     others: carets::Others,
+    /// The handles of what is selected.
+    ends: ends::Ends,
     /// Letters an input method has not finished yet.
     marked: Option<Range<usize>>,
     /// How many steps could be taken back before the input method began.
@@ -399,6 +402,7 @@ impl Editor {
             buffer: Buffer::new(rope),
             selection: Selection::default(),
             others: carets::Others::default(),
+            ends: ends::Ends::default(),
             marked: None,
             composed: 0,
             alike: None,

@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use super::{Bring, Drag, Editor, EditorEvent, layout::Mark};
+use crate::settings::Settings;
 
 impl Editor {
     fn in_bytes(&self, range: &Range<usize>) -> Range<usize> {
@@ -195,8 +196,16 @@ impl EntityInputHandler for Editor {
 impl Editor {
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.ends.grip = Point::default();
         if event.button == MouseButton::Left && self.on_scrollbar(event.position) {
             return self.hold_scrollbar(event.position, window, cx);
+        }
+        let zoom = cx.global::<Settings>().interface_zoom;
+        if event.button == MouseButton::Left
+            && !event.modifiers.modified()
+            && let Some(end) = self.end_at(event.position, zoom)
+        {
+            return self.take_end(end, event.position, cx);
         }
         if event.button == MouseButton::Left
             && let Some(line) = self.tick_at(event.position)
@@ -322,6 +331,8 @@ impl Editor {
         if self.carry_to(position, window, cx) {
             return;
         }
+        // A handle is held at its ball, and what it holds is the place beside it.
+        let position = position - self.ends.grip;
         let bounds = self.frame.bounds;
         let inside = point(position.x, position.y.clamp(bounds.top() + px(1.0), bounds.bottom() - px(1.0)));
         if self.drag == Some(Drag::Block) {

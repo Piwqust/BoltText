@@ -193,3 +193,49 @@ async fn the_mouse_puts_carets_and_selects_a_rectangle(cx: &mut TestAppContext) 
     desk.write("-");
     assert_eq!(seen(&mut desk), "a-|ef\na-|\na-¦ef\n", "a short line gives what it has");
 }
+
+#[gpui_kit::test]
+async fn what_is_selected_is_pulled_by_its_ends(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("один два три четыре\n\nпять шесть");
+    let balls = |desk: &mut Desk<'_>| desk.edit(|editor, _| editor.balls());
+    assert_eq!(balls(&mut desk), [None, None], "nothing is selected");
+    desk.press("ctrl-home ctrl-right shift-ctrl-right shift-ctrl-right");
+    desk.settle();
+    let text = |desk: &mut Desk<'_>| desk.edit(|editor, _| (editor.selected_text(), editor.caret()));
+    let before = text(&mut desk);
+    assert_eq!(before.0.trim_end(), "два три");
+    let none = Modifiers::default();
+    let [Some(start), Some(end)] = balls(&mut desk) else { panic!("two handles") };
+    assert!(start.x < end.x && start.y < end.y, "one stands above the line, the other one below it");
+
+    // To take one of them changes nothing yet.
+    desk.mouse_down(end, none);
+    assert_eq!(text(&mut desk), before);
+    desk.mouse_move(point(end.x + px(400.0), end.y), none);
+    assert_eq!(text(&mut desk).0, "два три четыре");
+    desk.mouse_up(point(end.x + px(400.0), end.y), none);
+
+    // The other end stays now, and the caret goes along with the hand.
+    let [Some(start), _] = balls(&mut desk) else { panic!("two handles") };
+    desk.mouse_down(start, none);
+    desk.mouse_move(point(start.x - px(400.0), start.y), none);
+    desk.mouse_up(point(start.x - px(400.0), start.y), none);
+    assert_eq!(text(&mut desk), ("один два три четыре".to_string(), 0));
+
+    // Past the other end it goes on from there.
+    let [Some(start), Some(end)] = balls(&mut desk) else { panic!("two handles") };
+    desk.mouse_down(start, none);
+    desk.mouse_move(point(end.x + px(200.0), end.y + px(60.0)), none);
+    desk.mouse_up(point(end.x + px(200.0), end.y + px(60.0)), none);
+    assert!(text(&mut desk).0.contains("пять"));
+
+    // A click beside them begins anew, as ever, and without the setting there are none.
+    desk.press("ctrl-a");
+    desk.settle();
+    assert!(balls(&mut desk).iter().all(Option::is_some));
+    desk.cx.update(|cx| crate::settings::change(cx, |s| s.selection_ends = false));
+    desk.settle();
+    assert_eq!(balls(&mut desk), [None, None]);
+}

@@ -158,6 +158,8 @@ settings! {
     smooth_scrolling: bool = true;
     /// The caret slides to its next place.
     caret_glide: bool = true;
+    /// What is selected has a handle at both ends.
+    selection_ends: bool = true;
     /// Panels, menus and cards come and go softly.
     animations: bool = true;
     /// Markdown.

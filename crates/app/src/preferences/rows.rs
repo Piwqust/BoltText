@@ -507,6 +507,14 @@ pub static ROWS: &[Row] = &[
         switch!(focus),
     )
     .says("dim concentrate сосредоточиться приглушить"),
+    row(
+        Page::Writing,
+        VIEW,
+        ("Handles on selected text", "Ручки у выделенного текста"),
+        ("Pull one to select more or less.", "Потяните за ручку, чтобы выделить больше или меньше."),
+        switch!(selection_ends),
+    )
+    .says("selection marker balls pins ends выделение шарики края"),
     row(Page::Writing, VIEW, ("Right-to-left text", "Текст справа налево"), NONE, switch!(right_to_left)),
     row(Page::Writing, TYPING, ("Auto-close brackets", "Закрывать скобки автоматически"), NONE, switch!(pair_brackets)),
     row(Page::Writing, TYPING, ("Auto-close quotes", "Закрывать кавычки автоматически"), NONE, switch!(pair_quotes)),
