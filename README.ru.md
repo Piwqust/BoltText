@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/media/icon.png" width="132" alt="">
+<img src="docs/media/icon.png" width="132" vspace="10" alt="">
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="330" alt="BoltText"></picture>
 
