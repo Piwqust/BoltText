@@ -11,7 +11,7 @@
 
 </div>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="Окно BoltText: текст Markdown в готовом виде, рядом оглавление."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="Окно BoltText: текст Markdown в готовом виде, рядом папка, и у каждого типа файлов свой значок."></picture>
 
 ## Видна страница, а не разметка
 

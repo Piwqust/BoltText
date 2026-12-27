@@ -11,7 +11,7 @@ A native editor for Windows, macOS and Linux, written in Rust.
 
 </div>
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="The window of BoltText: a Markdown text in its finished look, with the contents beside it."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/window-dark.png"><img src="docs/media/window-light.png" width="100%" alt="The window of BoltText: a Markdown text in its finished look, and beside it the folder with an icon for every kind of file."></picture>
 
 ## You see the page, not the marks
 

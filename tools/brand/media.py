@@ -2,7 +2,7 @@
 
     python tools/brand/media.py target/release/bolttext.exe [name ...]
 
-Writes docs/media/{window,themes,marks,diagrams,code}-{light,dark}.{png,webp}. Needs Pillow. Without names it makes all of them.
+Writes docs/media/{window,themes,marks}-{light,dark}.{png,webp}. Needs Pillow. Without names it makes all of them.
 """
 import json
 import shutil
@@ -18,6 +18,12 @@ OUT = ROOT / "docs/media"
 SAMPLES = ROOT / "samples"
 HIDDEN = 0x08000000 if sys.platform == "win32" else 0
 LIGHT, DARK = "BoltText Light", "BoltText Dark"
+# What lies beside Welcome.md in its folder, so that the icons of files are seen.
+BESIDE = {
+    "atlas.json": '{"lighthouses": 214}', "episode 4.srt": "1", "feed.xml": "<rss/>", "forecast.py": "print()", "letter to Ann.txt": "Dear Ann,",
+    "map.pdf": "%PDF-1.7", "page.html": "<p>", "poems.tex": "x", "server.log": "ready", "settings.toml": "x = 1", "style.css": "a {}",
+    "tides.csv": "a,b", "trip.yml": "a: 1", "walk.rs": "fn main() {}",
+}
 
 
 def run(exe, steps, **settings):
@@ -109,14 +115,20 @@ def main():
         # The title of the window shows the folders a file is in.
         notes = Path(folder) / "Documents/Writing/Notes"
         shutil.copytree(SAMPLES, notes)
-        take(exe, names, (notes / "Welcome.md").as_posix(), (notes / "Everything at once.md").as_posix())
+        take(exe, names, notes)
 
 
-def take(exe, names, welcome, everything):
+def take(exe, names, notes):
     wanted = lambda name: not names or name in names
     if wanted("window"):
-        still("window", ["size 1240 780", f"open {welcome}", "wait 900"], exe, toc=True)
+        for file in [file for file in notes.iterdir() if not file.name.isascii()] + [notes / "server.py"]:
+            shutil.rmtree(file) if file.is_dir() else file.unlink()
+        for file, text in BESIDE.items():
+            (notes / file).write_text(text, "utf8")
+        tabs = [f"open {(notes / file).as_posix()}" for file in ("atlas.json", "letter to Ann.txt", "forecast.py", "Welcome.md")]
+        still("window", ["size 1240 780", *tabs, "wait 900"], exe, toc=False, sidebar=True, sidebar_width=236)
     if wanted("themes"):
+        everything = (notes / "Everything at once.md").as_posix()
         still("themes", ["size 1240 700", f"open {everything}", "wait 900", "do bolttext::PickTheme", "wait 500", "key down", "wait 500"], exe, toc=False)
     if wanted("marks"):
         marks(exe)
