@@ -6,7 +6,8 @@ BoltText itself is under the MIT License (`LICENSE`). The programs built from th
 
 | What | Where | Licence |
 | --- | --- | --- |
-| Inter and Inter Display, © 2016 The Inter Project Authors (https://github.com/rsms/inter) | `crates/app/assets/fonts/`, cut to fewer letters; the letters of the logo in `docs/media/` as shapes | SIL Open Font License 1.1 (`crates/app/assets/fonts/OFL.txt`) |
+| Inter and Inter Display, © 2016 The Inter Project Authors (https://github.com/rsms/inter) | `crates/app/assets/fonts/`, cut to fewer letters | SIL Open Font License 1.1 (`crates/app/assets/fonts/OFL.txt`) |
+| Onest, © 2021 The Onest Project Authors (https://github.com/googlefonts/onest) | `tools/brand/`; its letters as shapes in the name, the icon and the icons of files | SIL Open Font License 1.1 (`tools/brand/OFL.txt`) |
 | JetBrains Mono, © 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | `crates/app/assets/fonts/`, cut to fewer letters | SIL Open Font License 1.1 |
 | Noto Serif, © 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) | `crates/app/assets/fonts/`, cut to fewer letters | SIL Open Font License 1.1 |
 | KaTeX and its fonts, © 2013-2020 Khan Academy and other contributors | inside the crate `katex-native` | MIT; the fonts SIL Open Font License 1.1 |

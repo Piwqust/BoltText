@@ -52,7 +52,7 @@ use gpui_kit::{
         menu::{ContextMenuExt as _, PopupMenu},
         notification::Notification,
     },
-    div, img,
+    div,
     prelude::FluentBuilder as _,
     px,
 };
@@ -71,7 +71,7 @@ use crate::{
     editor::{Editor, EditorEvent},
     hex::HexView,
     i18n::{self, quoted, t},
-    motion,
+    motion, page_icon,
     palette::{Choice, Mode, Palette, PaletteEvent, What},
     picture::{self, PictureView},
     settings::{self, Appearance, OpenFile, Rail, SectionLine, Settings, WindowState},

@@ -14,7 +14,7 @@ use super::*;
 use crate::{
     controls::{hint_of, tool},
     motion::{Line, Settle, Touch},
-    ui::{file_icon, icon},
+    ui::icon,
 };
 
 /// How narrow a tab may become before others go out of sight, and how wide the one in front is with a name of the usual
@@ -449,15 +449,18 @@ impl Workspace {
         let (id, active, changed, title) = (tab.id, at == self.active, tab.is_changed(cx), tab.title(cx));
         let view = cx.entity().downgrade();
         let path = tab.path(cx);
-        let kind =
-            match (&path, &tab.page) {
-                (Some(path), _) => FileKind::of(path),
-                // One without a file is what it is written in.
-                (None, Page::Text(editor)) if !editor.read(cx).is_markdown() => {
-                    if editor.read(cx).language().is_plain() { FileKind::Text } else { FileKind::Data }
-                }
-                _ => FileKind::Markdown,
-            };
+        let sign = match (&path, &tab.page) {
+            _ if tab.is_reading(cx) => icon(IconName::BookOpen, 13.0)
+                .text_color(if active { look.accent } else { look.faint })
+                .into_any_element(),
+            (Some(path), _) => page_icon::of_file(path, 16.0),
+            // One without a file is what it is written in.
+            (None, Page::Text(editor)) if !editor.read(cx).is_markdown() => {
+                let plain = editor.read(cx).language().is_plain();
+                page_icon::of_kind(if plain { FileKind::Text } else { FileKind::Code }, 16.0)
+            }
+            _ => page_icon::of_kind(FileKind::Markdown, 16.0),
+        };
         let hint: SharedString = path.map_or_else(|| title.clone(), |p| p.display().to_string().into());
         let group: SharedString = format!("tab-{id}").into();
         let held = self.held.is_some_and(|held| held.id == id);
@@ -466,7 +469,6 @@ impl Workspace {
         if there < 1.0 {
             window.request_animation_frame();
         }
-        let sign = if tab.is_reading(cx) { IconName::BookOpen } else { file_icon(kind) };
         div()
             .id(("tab", id))
             .group(group.clone())
@@ -515,7 +517,7 @@ impl Workspace {
                     .items_center()
                     .gap(u(6.0))
                     .rounded(u(6.0))
-                    .child(icon(sign, 13.0).text_color(if active { look.accent } else { look.faint }))
+                    .child(sign)
                     .child(div().min_w_0().truncate().child(title))
                     .child(
                         div()

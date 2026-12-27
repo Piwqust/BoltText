@@ -81,7 +81,8 @@ start on every distribution since 2018. The first time it is put together, which
 Beside each of these lies a check that installs or starts what was made, without touching a BoltText you already use:
 `packaging\windows\check.ps1`, `packaging/macos/check.sh`, `packaging/linux/check.sh`.
 
-The icons in the packages are drawn by the same code as the one in the program: `cargo run -p bolttext-icons -- <folder>`.
+The icons in the packages come from the same pictures as those in the program: `cargo run -p bolttext-icons -- <folder>`. How the
+pictures themselves are made: [tools/brand](../tools/brand/README.md).
 
 ## Where the systems differ
 

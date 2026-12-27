@@ -517,8 +517,21 @@ fn command_button(id: &'static str, on: bool, look: &Look, cx: &App) -> Stateful
 
 /// A line of a menu.
 fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: SharedString, look: &Look) -> Stateful<Div> {
-    let red = look.red;
     let away = name.as_ref().is_some_and(throws_away);
+    let sign = name.map(|name| icon(name, 14.0).text_color(look.soft).into_any_element());
+    signed_row(id, sign, away, title, key, look)
+}
+
+/// The same with anything for a sign. `away`: it throws something away.
+fn signed_row(
+    id: impl Into<ElementId>,
+    sign: Option<AnyElement>,
+    away: bool,
+    title: &str,
+    key: SharedString,
+    look: &Look,
+) -> Stateful<Div> {
+    let red = look.red;
     div()
         .id(id)
         .h(u(30.0))
@@ -529,7 +542,7 @@ fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: Share
         .rounded(u(6.0))
         .child(answer(away, look))
         .when(away, |r| r.hover(move |r| r.text_color(red)))
-        .when_some(name, |r, name| r.child(icon(name, 14.0).text_color(look.soft)))
+        .children(sign)
         .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
         .when(!key.is_empty(), |r| {
             r.child(div().flex_none().pl(u(14.0)).text_size(u(12.0)).text_color(look.soft).child(key))

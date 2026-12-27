@@ -1,9 +1,7 @@
 //! Our own words about BoltText: two pages of help, opened as texts to read, and the card with the version.
 
-use bolttext_core::file::OpenedText;
-use gpui_kit::FontWeight;
-
 use super::*;
+use bolttext_core::file::OpenedText;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Guide {
@@ -51,15 +49,8 @@ impl Workspace {
                     .items_center()
                     .gap(u(6.0))
                     .pb(u(6.0))
-                    .child(img(crate::ui::logo(look.dark)).size(u(72.0)).mb(u(6.0)))
-                    .child(
-                        div()
-                            .font_family(theme::DISPLAY)
-                            .text_size(u(24.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(look.strong)
-                            .child("BoltText"),
-                    )
+                    .child(div().mb(u(10.0)).child(page_icon::of_program(76.0)))
+                    .child(crate::ui::name(38.0, look.dark).mb(u(4.0)))
                     .child(div().text_size(u(13.0)).text_color(look.soft).child(format!(
                         "{} {}",
                         t("Version", "Версия"),

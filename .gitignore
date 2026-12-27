@@ -2,6 +2,7 @@
 /dist
 /backup
 *.log
+__pycache__/
 
 # For the owner only: drafts and reports.
 /docs/internal/

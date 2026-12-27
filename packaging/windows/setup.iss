@@ -166,23 +166,37 @@ begin
   Put(Classes + '\' + Ending, '', Kind);
 end;
 
-procedure PutKind(Line, Program_: String; Texts, Code: Boolean);
+{ What a kind of file is called, what it looks like and what opens it. The icon is the number of one in the program. }
+procedure PutKind(Kind, Title, Icon, Program_: String);
+begin
+  Put(Classes + '\' + Kind, '', Title);
+  Put(Classes + '\' + Kind + '\DefaultIcon', '', Program_ + ',-' + Icon);
+  Put(Classes + '\' + Kind + '\shell\open\command', '', '"' + Program_ + '" "%1"');
+end;
+
+{ A line of types.txt. Every ending is a kind of its own, for the sake of its icon. }
+procedure PutKinds(Line, Program_: String; Texts, Code: Boolean);
 var
-  Name, Title, Kind: String;
+  Whole, Title, Icon, Ending: String;
   Wanted: Boolean;
 begin
-  Name := Take(Line, '|');
+  Icon := Take(Line, '|');
+  Whole := Take(Icon, ':');
   Title := Take(Line, '|');
-  Kind := 'BoltText.' + Name;
-  Put(Classes + '\' + Kind, '', Title);
-  Put(Classes + '\' + Kind + '\DefaultIcon', '', Program_ + ',0');
-  Put(Classes + '\' + Kind + '\shell\open\command', '', '"' + Program_ + '" "%1"');
-  if (Name = 'Markdown') or (Name = 'Text') then
+  { Until 0.4 there was only the whole kind. Windows still asks for it where somebody has chosen BoltText by hand. }
+  PutKind('BoltText.' + Whole, Title, Icon, Program_);
+  if (Whole = 'Markdown') or (Whole = 'Text') then
     Wanted := Texts
   else
     Wanted := Code;
   while Line <> '' do
-    PutType(Kind, Take(Line, ' '), Wanted);
+  begin
+    Icon := Take(Line, ' ');
+    Ending := Take(Icon, ':');
+    RegDeleteValue(HKCU, Classes + '\' + Ending + '\OpenWithProgids', 'BoltText.' + Whole);
+    PutKind('BoltText' + Ending, Title, Icon, Program_);
+    PutType('BoltText' + Ending, Ending, Wanted);
+  end;
 end;
 
 { Every kind of file goes back to what opened it before, unless the person has chosen something else since. }
@@ -212,24 +226,29 @@ end;
 procedure ForgetTypes(Lines: TArrayOfString);
 var
   I: Integer;
-  Line, Kind, Ending: String;
+  Line, Whole, Word, Name, Ending: String;
 begin
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
     Line := Lines[I];
     if (Line = '') or (Line[1] = '#') then
       Continue;
-    Kind := 'BoltText.' + Take(Line, '|');
+    Word := Take(Line, '|');
+    Whole := 'BoltText.' + Take(Word, ':');
     Take(Line, '|');
     while Line <> '' do
     begin
-      Ending := Classes + '\' + Take(Line, ' ');
-      RegDeleteValue(HKCU, Ending + '\OpenWithProgids', Kind);
+      Word := Take(Line, ' ');
+      Name := Take(Word, ':');
+      Ending := Classes + '\' + Name;
+      RegDeleteValue(HKCU, Ending + '\OpenWithProgids', Whole);
+      RegDeleteValue(HKCU, Ending + '\OpenWithProgids', 'BoltText' + Name);
       { What was made for BoltText goes, unless somebody else has written into it since. }
       RegDeleteKeyIfEmpty(HKCU, Ending + '\OpenWithProgids');
       RegDeleteKeyIfEmpty(HKCU, Ending);
+      RegDeleteKeyIncludingSubkeys(HKCU, Classes + '\BoltText' + Name);
     end;
-    RegDeleteKeyIncludingSubkeys(HKCU, Classes + '\' + Kind);
+    RegDeleteKeyIncludingSubkeys(HKCU, Classes + '\' + Whole);
   end;
 end;
 
@@ -378,7 +397,7 @@ begin
   GiveBack;
   for I := 0 to GetArrayLength(Lines) - 1 do
     if (Lines[I] <> '') and (Lines[I][1] <> '#') then
-      PutKind(Lines[I], Program_, WizardIsTaskSelected('texts'), WizardIsTaskSelected('code'));
+      PutKinds(Lines[I], Program_, WizardIsTaskSelected('texts'), WizardIsTaskSelected('code'));
 
   Put(Classes + '\Applications\BoltText.exe', 'FriendlyAppName', 'BoltText');
   Put(Classes + '\Applications\BoltText.exe\shell\open\command', '', '"' + Program_ + '" "%1"');

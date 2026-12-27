@@ -1,8 +1,8 @@
 <div align="center">
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/icon-dark.png"><img src="docs/media/icon-light.png" width="132" alt=""></picture>
+<img src="docs/media/icon.png" width="132" alt="">
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="360" alt="BoltText"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="330" alt="BoltText"></picture>
 
 **Opens any text file at once, and shows Markdown the way it will look.**<br>
 A native editor for Windows, macOS and Linux, written in Rust.
@@ -48,6 +48,14 @@ encoding, the byte order mark, every line break. What turns out not to be text i
 After its window is closed the program waits in memory with next to nothing, 1.6 MB, so that the next file is on the screen in
 less than a tenth of a second. You can switch that off.
 
+## You see what a file is
+
+Every kind of file has an icon with its ending marked on it, and the colour says what it is: green for Markdown, yellow for texts,
+blue for data and settings, purple for code. They are in the window, and on Windows and macOS in your folders too, on the files that
+BoltText opens.
+
+<img src="docs/media/files.png" width="100%" alt="Icons of files: white pages with a strip of a marker over them, and on each strip an ending: md, txt, log, json, py and others.">
+
 ## Nothing gets lost
 
 Close the window whenever you like, without saving and without a question. Next time everything is back: tabs, unsaved changes, the
@@ -58,7 +66,7 @@ place where you stopped. If another program changes a file you are working on, B
 Around the text there are no buttons. The icons for files, finding, contents and themes come when the pointer goes to the left edge,
 and every command is one `F1` away.
 
-There are 23 themes, and you choose them beside your own text: point at one and the window tries it on.
+There are 25 themes, and you choose them beside your own text: point at one and the window tries it on.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/themes-dark.png"><img src="docs/media/themes-light.png" width="100%" alt="The themes stand at the right as small pages. The text beside them wears the one under the pointer."></picture>
 

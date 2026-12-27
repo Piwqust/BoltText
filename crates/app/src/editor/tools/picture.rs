@@ -28,7 +28,7 @@ use crate::{
         pictures::{Shown, Source, is_picture},
     },
     i18n::t,
-    ui::file_icon,
+    page_icon,
 };
 
 /// So many files are offered.
@@ -256,9 +256,11 @@ impl Render for Form {
         let label = |text: &'static str| div().w(u(66.0)).flex_none().text_color(look.soft).child(text);
         let offers = (!self.offers.is_empty()).then(|| {
             let rows = self.offers.iter().enumerate().map(|(at, offer)| {
-                let name =
-                    if offer.folder { IconName::Folder } else { file_icon(bolttext_core::kinds::FileKind::Image) };
-                row(("offer", at), Some(name), &offer.name, SharedString::default(), &look)
+                let sign = match offer.folder {
+                    true => icon(IconName::Folder, 16.0).text_color(look.soft).into_any_element(),
+                    false => page_icon::of_file(offer.name.as_ref(), 16.0),
+                };
+                signed_row(("offer", at), Some(sign), false, &offer.name, SharedString::default(), &look)
                     .when(self.selected == Some(at), |r| r.bg(look.pressed))
                     .on_click(cx.listener(move |this, _, window, cx| this.fill(at, window, cx)))
             });

@@ -1,8 +1,9 @@
-//! The icon as an `.ico` of Windows: several sizes in one file, as pictures of 32 bits.
+//! The icon as an `.ico` of Windows: several sizes in one file, small ones as pictures of 32 bits and large ones as PNG.
 
 use super::icon;
 
-pub const SIZES: &[u32] = &[16, 20, 24, 32, 40, 48, 64, 128, 256];
+/// Those Windows asks for on screens of 100 to 300 %: beside a name, in the taskbar, on the desktop.
+pub const SIZES: &[u32] = &[16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
 
 pub fn file(sizes: &[u32]) -> Vec<u8> {
     let pictures: Vec<Vec<u8>> = sizes.iter().map(|s| picture(*s)).collect();
@@ -22,7 +23,10 @@ pub fn file(sizes: &[u32]) -> Vec<u8> {
 }
 
 fn picture(side: u32) -> Vec<u8> {
-    let pixels = icon::render(side, false);
+    let pixels = icon::render(side);
+    if side > 64 {
+        return pixels.encode_png().expect("a picture can be written");
+    }
     let pixels = pixels.pixels();
     let mut out = Vec::new();
     out.extend_from_slice(&40u32.to_le_bytes());

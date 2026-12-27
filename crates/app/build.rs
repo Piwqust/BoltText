@@ -10,10 +10,6 @@ fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=icon");
     println!("cargo:rerun-if-changed=build.rs");
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    for (name, dark) in [("logo-light.png", false), ("logo-dark.png", true)] {
-        fs::write(out.join(name), icon::render(256, dark).encode_png().unwrap()).unwrap();
-    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -24,10 +20,18 @@ fn main() {
         }
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
-    let ico = out.join("bolttext.ico");
+    let ico = PathBuf::from(env::var("OUT_DIR").unwrap()).join("bolttext.ico");
     fs::write(&ico, ico::file(ico::SIZES)).unwrap();
     let mut resource = winresource::WindowsResource::new();
+    // Windows takes the icon with the lowest number for that of the program.
     resource.set_icon(ico.to_str().unwrap());
+    let here = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("icon");
+    for line in fs::read_to_string(here.join("files.txt")).unwrap().lines() {
+        let mut words = line.split(' ');
+        if let (Some(number), Some(name)) = (words.next().filter(|n| n.parse::<u16>().is_ok()), words.next()) {
+            resource.set_icon_with_id(here.join(format!("files/{name}.ico")).to_str().unwrap(), number);
+        }
+    }
     resource.set("ProductName", "BoltText");
     resource.set("FileDescription", "BoltText");
     resource.compile().unwrap();

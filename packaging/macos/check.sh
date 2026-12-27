@@ -23,6 +23,12 @@ exe=$app/Contents/MacOS/bolttext
 codesign --verify --strict --deep "$app" || stop "the signature does not fit"
 [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")" = 11.0 ] || stop "another macOS than 11 is asked for"
 [ -s "$app/Contents/Resources/bolttext.icns" ] || stop "it has no icon"
+kinds=0
+while icon=$(plutil -extract "CFBundleDocumentTypes.$kinds.CFBundleTypeIconFile" raw -o - "$app/Contents/Info.plist" 2>/dev/null); do
+    sips -g pixelWidth "$app/Contents/Resources/$icon.icns" >/dev/null || stop "files have no icon $icon"
+    kinds=$((kinds + 1))
+done
+[ $kinds -gt 20 ] || stop "only $kinds kinds of files have an icon"
 archs=" $(lipo -archs "$exe") "
 [[ $archs == *" arm64 "* && $archs == *" x86_64 "* ]] || stop "it is not for both processors:$archs"
 

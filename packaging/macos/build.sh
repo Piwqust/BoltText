@@ -56,7 +56,7 @@ if [ -n "$build" ]; then
         cargo build --locked --profile "$profile" --target "$t" -p bolttext
     done
 fi
-cargo run --locked --release -p bolttext-icons -- "$work/icons"
+cargo run --locked --release -p bolttext-icons -- "$work/icons" "$here/Info.plist"
 app=$work/image/BoltText.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 set --
@@ -72,7 +72,7 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 # macOS speaks its own part of the program in the languages it finds folders for.
 mkdir "$app/Contents/Resources/en.lproj" "$app/Contents/Resources/ru.lproj"
 cp "$here/ru.strings" "$app/Contents/Resources/ru.lproj/InfoPlist.strings"
-cp "$work/icons/bolttext.icns" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/"
+cp "$work/icons/bolttext.icns" "$work"/icons/files/*.icns "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/"
 # Newer programs say it as "minos", older ones as the "version" of another part; the linker has a "version" too.
 oldest=$(vtool -show-build "$app/Contents/MacOS/bolttext" |
     awk '$1 == "cmd" { old = $2 ~ /VERSION_MIN/ } $1 == "minos" || old && $1 == "version" { print $2 }' | sort -uV | tail -1)

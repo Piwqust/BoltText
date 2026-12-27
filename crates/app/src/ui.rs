@@ -1,13 +1,15 @@
 //! Small parts the views share.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::{Arc, OnceLock},
+};
 
-use bolttext_core::kinds::FileKind;
 use gpui_kit::{
-    AssetSource, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
+    AssetSource, Image, ImageFormat, Img, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
     assets::{Assets as Common, IconName, icon_assets},
     component::tooltip::Tooltip,
-    div, svg,
+    div, img, svg,
 };
 
 use crate::theme::u;
@@ -206,14 +208,23 @@ impl AssetSource for Assets {
     }
 }
 
-/// The icon of the program, on the paper that suits a light or a dark window.
-pub fn logo(dark: bool) -> std::sync::Arc<gpui_kit::Image> {
-    let png: &[u8] = if dark {
-        include_bytes!(concat!(env!("OUT_DIR"), "/logo-dark.png"))
-    } else {
-        include_bytes!(concat!(env!("OUT_DIR"), "/logo-light.png"))
-    };
-    std::sync::Arc::new(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.to_vec()))
+/// The name of the program with its second half selected, `high` points from the top of the ball to the other one.
+pub fn name(high: f32, dark: bool) -> Img {
+    static PICTURES: [OnceLock<Arc<Image>>; 2] = [const { OnceLock::new() }; 2];
+    const DRAWN: [&str; 2] =
+        [include_str!("../../../docs/media/logo-light.svg"), include_str!("../../../docs/media/logo-dark.svg")];
+    let svg = DRAWN[dark as usize];
+    let picture = || Arc::new(Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec()));
+    img(PICTURES[dark as usize].get_or_init(picture).clone()).h(u(high)).w(u(high * wide_to_high(svg)))
+}
+
+/// How wide a drawing is for its height.
+fn wide_to_high(svg: &str) -> f32 {
+    let view = svg.split_once("viewBox=\"").and_then(|(_, rest)| rest.split_once('"')).map_or("", |(view, _)| view);
+    match view.split(' ').filter_map(|part| part.parse::<f32>().ok()).collect::<Vec<_>>()[..] {
+        [_, _, width, height] if height > 0.0 => width / height,
+        _ => 1.0,
+    }
 }
 
 pub fn icon(name: IconName, size: f32) -> gpui_kit::Svg {
@@ -255,17 +266,6 @@ fn paths_to_read(text: &str, home: Option<&str>) -> String {
     let text = text.split('\n').map(short).collect::<Vec<_>>().join("\n");
     // Nobody sees this letter, but a line may end after it.
     text.replace('\\', "\\\u{200B}").replace('/', "/\u{200B}")
-}
-
-pub fn file_icon(kind: FileKind) -> IconName {
-    match kind {
-        FileKind::Markdown => IconName::FileType,
-        FileKind::Code => IconName::FileCode,
-        FileKind::Data => IconName::FileBraces,
-        FileKind::Text => IconName::FileText,
-        FileKind::Image => IconName::FileImage,
-        FileKind::Other => IconName::Binary,
-    }
 }
 
 /// The name of a language as the person reads it.

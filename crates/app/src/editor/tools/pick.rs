@@ -16,12 +16,7 @@ use super::{
     float::{Along, Float, Side, beside},
     *,
 };
-use crate::{
-    editor::links::Begun,
-    i18n::t,
-    settings::Settings,
-    ui::{file_icon, marked},
-};
+use crate::{editor::links::Begun, i18n::t, page_icon, settings::Settings, ui::marked};
 
 /// As many rows as are shown at once.
 const ROWS: f32 = 9.0;
@@ -55,6 +50,8 @@ struct Entry {
     /// The title of the group it is the first of.
     group: Option<&'static str>,
     icon: Option<IconName>,
+    /// The name of the file it stands for.
+    file: Option<String>,
     sign: Option<&'static str>,
     title: SharedString,
     /// The letters that fit what was typed.
@@ -331,6 +328,7 @@ impl Editor {
         let plain = |title: String, places: Vec<usize>, act: Act| Entry {
             group: None,
             icon: None,
+            file: None,
             sign: None,
             title: title.into(),
             places,
@@ -388,7 +386,8 @@ impl Editor {
             let key = if key == title { String::new() } else { key };
             Entry {
                 group: None,
-                icon: Some(if target.kind == FileKind::Markdown { IconName::FileText } else { file_icon(target.kind) }),
+                icon: None,
+                file: Some(target.file_name().to_string()),
                 sign: None,
                 title: title.to_string().into(),
                 places,
@@ -445,6 +444,7 @@ impl Editor {
                 let entry = Entry {
                     group: group.take(),
                     icon: Some(command.icon),
+                    file: None,
                     sign: None,
                     title: command.title().into(),
                     places: Vec::new(),
@@ -461,6 +461,7 @@ impl Editor {
                 let entry = Entry {
                     group: group.take(),
                     icon: Some(*name),
+                    file: None,
                     sign: None,
                     title: t(english, russian).into(),
                     places: Vec::new(),
@@ -627,6 +628,7 @@ impl Editor {
                 .when_some(entry.icon, |r, name| {
                     r.child(icon(name, 15.0).text_color(if selected { look.accent } else { look.soft }))
                 })
+                .when_some(entry.file.as_ref(), |r, name| r.child(page_icon::of_file(name.as_ref(), 16.0)))
                 .when_some(entry.sign, |r, sign| r.child(div().w(u(20.0)).flex_none().text_size(u(16.0)).child(sign)))
                 .child(div().flex_1().min_w_0().truncate().child(marked(
                     entry.title.clone(),

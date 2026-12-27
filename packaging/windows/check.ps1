@@ -23,6 +23,47 @@ function Invoke-Quiet([string]$program, [string[]]$more) {
     $run = Start-Process -FilePath $program -ArgumentList $words -PassThru -Wait -WindowStyle Hidden
     if ($run.ExitCode) { throw "$program ended with $($run.ExitCode). It wrote $work\log.txt" }
 }
+# Every kind of file has an icon, and Windows itself takes it out of the program in all the sizes it shows.
+function Assert-Icons([string]$exe) {
+    Add-Type -Namespace BoltText -Name Icons -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern uint PrivateExtractIconsW(string file, int index, int width, int height, IntPtr[] icons, uint[] ids, uint count, uint flags);
+[DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
+[DllImport("user32.dll")] public static extern bool GetIconInfo(IntPtr icon, out Info info);
+[DllImport("gdi32.dll")] public static extern int GetObject(IntPtr thing, int size, out Picture picture);
+[DllImport("gdi32.dll")] public static extern int GetBitmapBits(IntPtr bitmap, int size, byte[] bits);
+[DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr thing);
+public struct Info { public bool Icon; public int X; public int Y; public IntPtr Mask; public IntPtr Color; }
+public struct Picture { public int Type; public int Width; public int Height; public int Row; public short Planes; public short Depth; public IntPtr Bits; }
+// How wide it is and how many of its dots are seen. Zero: there is no such icon.
+public static int[] Look(string file, int index, int side) {
+    IntPtr[] icons = new IntPtr[1]; uint[] ids = new uint[1]; Info info; Picture picture;
+    if (PrivateExtractIconsW(file, index, side, side, icons, ids, 1, 0) != 1 || icons[0] == IntPtr.Zero) return new int[] { 0, 0 };
+    GetIconInfo(icons[0], out info);
+    GetObject(info.Color, Marshal.SizeOf(typeof(Picture)), out picture);
+    byte[] bits = new byte[picture.Row * picture.Height];
+    GetBitmapBits(info.Color, bits.Length, bits);
+    int seen = 0;
+    for (int at = 3; at < bits.Length; at += 4) if (bits[at] > 200) seen++;
+    DeleteObject(info.Color); DeleteObject(info.Mask); DestroyIcon(icons[0]);
+    return new int[] { picture.Width, seen };
+}
+'@
+    $count = 0
+    foreach ($kind in Get-ChildItem -LiteralPath $classes | Where-Object { $_.PSChildName -like 'BoltText.*' }) {
+        $place = Get-Value "$classes\$($kind.PSChildName)\DefaultIcon" ''
+        $program, $index = $place -split ',(?=-\d+$)'
+        Assert-Same $program $exe "The icon of $($kind.PSChildName)"
+        foreach ($side in 16, 20, 24, 32, 48, 256) {
+            $wide, $seen = [BoltText.Icons]::Look($exe, [int]$index, $side)
+            # A page covers more than half of its picture.
+            if ($wide -ne $side -or $seen -lt $side * $side / 2) { throw "$($kind.PSChildName) has no icon of $side dots: $place, $wide wide, $seen dots" }
+        }
+        $count++
+    }
+    if ($count -lt 140) { throw "Only $count kinds of files have an icon" }
+    Write-Output "$count kinds of files have their icons."
+}
 function Get-Everything {
     if (-not (Test-Path -LiteralPath $key)) { return '' }
     Get-ChildItem -LiteralPath $key -Recurse | ForEach-Object {
@@ -45,17 +86,19 @@ try {
 
     # Twice: the second is an update, and with other tasks.
     Invoke-Quiet $Setup @("/DIR=`"$folder`"", '/TASKS="texts,code,path"', "/LOG=`"$work\log.txt`"")
-    Assert-Same (Get-Value "$classes\.rs" '') 'BoltText.Code' 'The program for .rs'
+    Assert-Same (Get-Value "$classes\.rs" '') 'BoltText.rs' 'The program for .rs'
     Invoke-Quiet $Setup @("/DIR=`"$folder`"", '/TASKS="texts,path"', "/LOG=`"$work\log.txt`"")
     $exe = Join-Path $folder 'BoltText.exe'
     foreach ($file in $exe, (Join-Path $folder 'LICENSE.txt'), (Join-Path $folder 'THIRD-PARTY-NOTICES.md'), (Join-Path $menu 'BoltText.lnk')) {
         if (-not (Test-Path -LiteralPath $file)) { throw "$file is missing" }
     }
-    Assert-Same (Get-Value "$classes\.txt" '') 'BoltText.Text' 'The program for .txt'
-    Assert-Same (Get-Value "$classes\.md" '') 'BoltText.Markdown' 'The program for .md'
+    Assert-Same (Get-Value "$classes\.txt" '') 'BoltText.txt' 'The program for .txt'
+    Assert-Same (Get-Value "$classes\.md" '') 'BoltText.md' 'The program for .md'
     Assert-Same (Get-Value "$classes\.rs" '') '' 'The program for .rs, which is not wanted any more,'
-    Assert-Same (Get-Value "$classes\BoltText.Code\shell\open\command" '') "`"$exe`" `"%1`"" 'The command'
-    Assert-Same (Get-Value "$key\BoltText\Capabilities\FileAssociations" '.rs') 'BoltText.Code' 'What Windows is told about .rs'
+    # The kinds of BoltText 0.4 stay for those who chose them by hand.
+    foreach ($kind in 'BoltText.rs', 'BoltText.Code') { Assert-Same (Get-Value "$classes\$kind\shell\open\command" '') "`"$exe`" `"%1`"" 'The command' }
+    Assert-Same (Get-Value "$key\BoltText\Capabilities\FileAssociations" '.rs') 'BoltText.rs' 'What Windows is told about .rs'
+    Assert-Icons $exe
     Assert-Same (Get-Value "$key\Environment" 'Path') "%USERPROFILE%\bin;C:\tools;$folder" 'The path'
     $said = & $exe --version | Out-String
     if ($said -notmatch 'BoltText \d+\.\d+\.\d+') { throw "It says: $said" }

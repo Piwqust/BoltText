@@ -21,6 +21,7 @@ Inside `crates/app/src`:
 | `theme`, `themes` | The colours, brought to a readable contrast when they are loaded |
 | `platform` | What each system does its own way: one side for Windows, one for macOS, one for Linux |
 | `frame`, `menu_bar` | The buttons of the window; the menu bar of a Mac |
+| `page_icon` | The icons of files in the window: which ending has which, painted dot on dot |
 | `motion` | How things move, in one place for the whole window: the times, the shade under the pointer, tabs and rows that go to their new places |
 | `drive` | Checks in a window nobody sees |
 
@@ -79,6 +80,14 @@ Motion answers a hand or shows where something has gone, and nothing moves by it
 What lies over the window goes through `motion::over`: it stays for a moment after it was closed, as it was, and takes no clicks any
 more. What can be pressed gets its shade from `motion::Touched`. For the colours of a theme on its way `Look::between` makes a look of
 its own, and pictures that take long to draw ask `Look::goal` for the one that stays.
+
+## Where the icons come from
+
+All of them are decided in one place, `tools/brand/design.py`: the colours, the sign, and which word and colour every ending has. Up
+to 40 dots they are put dot by dot or drawn on the grid, so that the letters can be read; the larger ones are rendered in Blender.
+What comes out lies in `crates/app/icon`: sheets for the window, an `.ico` for every kind of file, and `files.txt`, which says what is
+what. Windows finds the icon of a file by its number in the program, so a number is never given to another icon. A test compares it
+with `packaging/windows/types.txt`, which the installer reads. How a kind of file is added: [tools/brand](../tools/brand/README.md).
 
 ## What never happens
 

@@ -1,10 +1,13 @@
 # The kinds of files BoltText opens on Windows, for tools\install.ps1 and for the installer (setup.iss).
 #
-#   name | title | endings
+#   name:icon | title | ending:icon ending:icon ...
+#
+# An icon is the number it has in BoltText.exe: crates/app/icon/files.txt gives them out, and a test compares the two. That of the
+# whole kind is seen where somebody chose BoltText by hand before 0.5, when an ending had no name of its own yet.
 #
 # Left to the programs they have: pages for browsers, tables for Excel, and files that do something when they are opened
 # (.bat, .cmd, .reg, .vbs, .sh, .url, .sln ...).
-Markdown|Markdown|.md .markdown .mdown .mkd .mkdn .mdwn .mdtxt .mdtext .mdx .rmd .qmd
-Text|Text|.txt .text .log .rst .adoc .asciidoc .org .tex .bib .nfo .diz .me .readme .srt .vtt .ass .sub .lrc .diff .patch .po .asc .ttml
-Data|Data and settings|.ini .inf .cfg .conf .config .cnf .properties .env .editorconfig .gitignore .gitattributes .gitmodules .npmrc .toml .yaml .yml .json .jsonc .json5 .jsonl .ndjson .geojson .webmanifest .xml .xsd .xsl .xslt .plist .tsv .tab .lock .props .targets .desktop .service
-Code|Source code|.sql .rs .c .h .cpp .hpp .cc .cxx .hh .cs .java .kt .kts .swift .go .rb .php .pl .pm .lua .r .jl .dart .scala .groovy .gradle .hs .ml .fs .ex .exs .erl .clj .lisp .el .nim .zig .v .d .pas .asm .s .vb .f90 .m .mm .py .pyi .js .mjs .cjs .jsx .tsx .vue .svelte .astro .css .scss .sass .less .styl .ps1 .psm1 .psd1 .bash .zsh .fish .cmake .mk .make .dockerfile .glsl .hlsl .wgsl .vert .frag .proto .graphql .tf .hcl .nix
+Markdown:101|Markdown|.md:101 .markdown:101 .mdown:101 .mkd:101 .mkdn:101 .mdwn:101 .mdtxt:101 .mdtext:101 .mdx:102 .rmd:103 .qmd:104
+Text:105|Text|.txt:105 .text:105 .log:106 .rst:107 .adoc:108 .asciidoc:108 .org:109 .tex:110 .bib:111 .nfo:112 .diz:113 .me:105 .readme:105 .srt:114 .vtt:115 .ass:116 .sub:117 .lrc:118 .diff:119 .patch:120 .po:121 .asc:122 .ttml:123
+Data:234|Data and settings|.ini:124 .inf:125 .cfg:126 .conf:127 .config:127 .cnf:128 .properties:129 .env:130 .editorconfig:127 .gitignore:131 .gitattributes:131 .gitmodules:131 .npmrc:132 .toml:133 .yaml:134 .yml:135 .json:136 .jsonc:137 .json5:138 .jsonl:139 .ndjson:140 .geojson:141 .webmanifest:136 .xml:142 .xsd:143 .xsl:144 .xslt:145 .plist:146 .tsv:147 .tab:148 .lock:149 .props:150 .targets:151 .desktop:152 .service:153
+Code:235|Source code|.sql:154 .rs:155 .c:156 .h:157 .cpp:158 .hpp:159 .cc:160 .cxx:161 .hh:162 .cs:163 .java:164 .kt:165 .kts:166 .swift:167 .go:168 .rb:169 .php:170 .pl:171 .pm:172 .lua:173 .r:174 .jl:175 .dart:176 .scala:177 .groovy:178 .gradle:179 .hs:180 .ml:181 .fs:182 .ex:183 .exs:184 .erl:185 .clj:186 .lisp:187 .el:188 .nim:189 .zig:190 .v:191 .d:192 .pas:193 .asm:194 .s:195 .vb:196 .f90:197 .m:198 .mm:199 .py:200 .pyi:201 .js:202 .mjs:203 .cjs:204 .jsx:205 .tsx:206 .vue:207 .svelte:208 .astro:209 .css:210 .scss:211 .sass:212 .less:213 .styl:214 .ps1:215 .psm1:215 .psd1:215 .bash:216 .zsh:217 .fish:218 .cmake:219 .mk:220 .make:221 .dockerfile:222 .glsl:223 .hlsl:224 .wgsl:225 .vert:226 .frag:227 .proto:228 .graphql:229 .tf:230 .hcl:231 .nix:232

@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ### Added
 
+- Every kind of file has an icon of its own with its ending marked on it: green for Markdown, yellow for texts, blue for data and
+  settings, purple for code. They stand in the side panel, on the tabs and in the lists, and in the folders of Windows and macOS on
+  the files that BoltText opens.
+- Selected text has a handle at both ends. Pull one of them to select more or less. The settings can switch them off.
 - Several carets at once: `Alt` and a click, `Ctrl+Alt+↑` and `Ctrl+Alt+↓`, `Alt+J` for the next same word, `Ctrl+F2` for all of
   them, a rectangle with `Shift+Alt` and the mouse. What was written at all of them is taken back in one step.
 - `Ctrl+Shift+↑` and `Ctrl+Shift+↓` move a whole section of a Markdown text, with everything under its heading.
@@ -27,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ### Changed
 
+- A new look: the icon, the name, and two themes of BoltText's own, a light and a dark one. If you had Paper and Ink, the new ones
+  are on after the update. Both old ones are still among the themes.
 - BoltText starts about a quarter faster when it is not waiting in memory.
 - The side panel, the themes and the contents slide in and out without the text being laid out again, and turn back on the way if you
   change your mind. Switches and the mark in the contents move softly. With animations switched off, in BoltText or in the system,

@@ -1,8 +1,8 @@
 <div align="center">
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/icon-dark.png"><img src="docs/media/icon-light.png" width="132" alt=""></picture>
+<img src="docs/media/icon.png" width="132" alt="">
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="360" alt="BoltText"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="330" alt="BoltText"></picture>
 
 **Сразу открывает любой текстовый файл и показывает Markdown готовым.**<br>
 Редактор для Windows, macOS и Linux, написан на Rust.
@@ -43,6 +43,12 @@ Markdown правится сразу в готовом виде, как в [Mark
 
 После закрытия окна программа остаётся в памяти и занимает 1,6 МБ. Поэтому следующий файл появляется на экране быстрее, чем за десятую долю секунды. Ожидание можно отключить.
 
+## Видно, что за файл
+
+У каждого типа файлов свой значок, и расширение на нём отмечено маркером. Цвет подсказывает, что внутри: зелёный — Markdown, жёлтый — тексты, синий — данные и настройки, сиреневый — код. Значки есть в окне программы, а в Windows и macOS и в ваших папках: на файлах, которые открывает BoltText.
+
+<img src="docs/media/files.png" width="100%" alt="Значки файлов: белые страницы с полосой маркера, а на полосе расширение: md, txt, log, json, py и другие.">
+
 ## Ничего не теряется
 
 Окно можно закрыть в любой момент: сохранять не обязательно, вопросов не будет. При следующем запуске вернутся вкладки, несохранённые правки и место, где вы остановились. Если открытый файл изменит другая программа, BoltText спросит, чью версию оставить.
@@ -51,7 +57,7 @@ Markdown правится сразу в готовом виде, как в [Mark
 
 Вокруг текста нет кнопок. Значки файлов, поиска, оглавления и тем всплывают, когда указатель подходит к левому краю окна. Любую команду можно найти по `F1`.
 
-Тем 23, и выбирать их можно рядом с собственным текстом: наведите указатель, и окно примерит тему.
+Тем 25, и выбирать их можно рядом с собственным текстом: наведите указатель, и окно примерит тему.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/themes-dark.png"><img src="docs/media/themes-light.png" width="100%" alt="Справа темы в виде маленьких страниц. Текст рядом с ними одет в ту, на которую наведён указатель."></picture>
 

@@ -29,6 +29,7 @@ use gpui_kit::{
 use crate::{
     glide::Glide,
     i18n::{grouped, t},
+    page_icon,
     settings::Settings,
     theme::{look, u},
     ui::{icon, marked},
@@ -96,6 +97,7 @@ pub struct Choice {
     pub detail: SharedString,
     /// Never shown: other words it is found by.
     pub says: SharedString,
+    /// A file has the icon of its kind without one.
     pub icon: Option<IconName>,
     pub key: SharedString,
     pub current: bool,
@@ -348,9 +350,15 @@ impl Palette {
                                 }))
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
-                            .when_some(choice.icon, |row, name| {
-                                let ink = if selected { look.accent } else { look.soft };
-                                row.child(icon(name, 15.0).text_color(if choice.idle { look.faint } else { ink }))
+                            .map(|row| match (choice.icon, &choice.what) {
+                                (Some(name), _) => {
+                                    let ink = if selected { look.accent } else { look.soft };
+                                    row.child(icon(name, 15.0).text_color(if choice.idle { look.faint } else { ink }))
+                                }
+                                (None, What::Open(path) | What::Place(Request { path, .. })) => {
+                                    row.child(page_icon::of_file(path, 16.0))
+                                }
+                                _ => row,
                             })
                             .child(div().flex_none().max_w(u(380.0)).truncate().child(marked(
                                 choice.title.clone(),

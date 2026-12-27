@@ -65,7 +65,8 @@ if ($again) {
 if ($Remove) {
     $exe = Join-Path $folder 'BoltText.exe'
     if (Test-Path -LiteralPath $exe) { & $exe --quit | Out-Null; Start-Sleep -Milliseconds 1500 }
-    $keys = @('BoltText.Markdown', 'BoltText.Text', 'BoltText.Data', 'BoltText.Code', 'Applications\BoltText.exe') | ForEach-Object { "$classes\$_" }
+    $keys = @(Get-ChildItem -LiteralPath $classes | Where-Object { $_.PSChildName -like 'BoltText.*' } | ForEach-Object { "$classes\$($_.PSChildName)" })
+    $keys += "$classes\Applications\BoltText.exe"
     $keys += "$Registry\BoltText", "$Registry\Microsoft\Windows\CurrentVersion\App Paths\BoltText.exe", "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BoltText"
     $keys | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force }
     Remove-ItemProperty "$Registry\RegisteredApplications" -Name BoltText -ErrorAction SilentlyContinue

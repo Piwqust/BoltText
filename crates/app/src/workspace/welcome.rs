@@ -1,6 +1,6 @@
 //! What the window shows when nothing is open.
 
-use gpui_kit::{Action, FontWeight, assets::IconName};
+use gpui_kit::{Action, assets::IconName};
 
 use super::*;
 use crate::{
@@ -40,16 +40,10 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .text_size(u(14.0))
+                    .child(crate::ui::name(52.0, look.dark))
                     .child(
                         div()
-                            .font_family(theme::DISPLAY)
-                            .text_size(u(34.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(look.strong)
-                            .child("BoltText"),
-                    )
-                    .child(
-                        div()
+                            .mt(u(8.0))
                             .mb(u(26.0))
                             .text_color(look.soft)
                             .child(t("Any text, the way it should look.", "Любой текст, каким он должен быть.")),
@@ -102,7 +96,10 @@ impl Workspace {
                                 .gap(u(12.0))
                                 .rounded(u(8.0))
                                 .touched(&look, 8.0)
-                                .child(icon(super::ask::icon_of_recent(&path), 15.0).text_color(look.faint))
+                                .child(match super::ask::is_folder(&path) {
+                                    true => icon(IconName::Folder, 16.0).text_color(look.faint).into_any_element(),
+                                    false => page_icon::of_file(&path, 16.0),
+                                })
                                 .child(div().flex_none().max_w(u(220.0)).truncate().child(name_of(&path)))
                                 .child(
                                     div()

@@ -14,11 +14,18 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# One list for this script and for the installer.
-$kinds = [ordered]@{}
+# One list for this script and for the installer. Every ending is a kind of its own, for the sake of its icon; the whole kinds are
+# those Windows was told about until 0.4, and it still asks for them where BoltText was chosen by hand.
+$kinds = [ordered]@{}; $types = [ordered]@{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\packaging\windows\types.txt') | Where-Object { $_ -and $_ -notlike '#*' }) {
-    $name, $title, $types = $line.Split('|')
-    $kinds["BoltText.$name"] = @{ Title = $title; Types = $types }
+    $whole, $title, $endings = $line.Split('|')
+    $name, $icon = $whole.Split(':')
+    $kinds["BoltText.$name"] = @{ Title = $title; Icon = $icon }
+    foreach ($word in $endings.Split(' ')) {
+        $type, $icon = $word.Split(':')
+        $kinds["BoltText$type"] = @{ Title = $title; Icon = $icon }
+        $types[$type] = "BoltText$type"
+    }
 }
 $classes = "$Registry\Classes"
 $choices = "$Registry\Microsoft\Windows\CurrentVersion\Explorer\FileExts"
@@ -46,15 +53,13 @@ if ((Test-Path -LiteralPath (Join-Path $old 'Folio.exe')) -and (Test-Path -Liter
 New-Item -ItemType Directory -Force -Path $backup | Out-Null
 $saved = Join-Path $backup 'associations.json'
 if (-not (Test-Path -LiteralPath $saved)) {
-    $before = foreach ($id in $kinds.Keys) {
-        foreach ($type in $kinds[$id].Types.Split(' ')) {
-            $class = "$classes\$type"
-            [pscustomobject]@{
-                type    = $type
-                choice  = if (Test-Path -LiteralPath "$choices\$type\UserChoice") { (Get-Item -LiteralPath "$choices\$type\UserChoice").GetValue('ProgId') } else { $null }
-                had_key = Test-Path -LiteralPath $class
-                class   = Read-Default $class
-            }
+    $before = foreach ($type in $types.Keys) {
+        $class = "$classes\$type"
+        [pscustomobject]@{
+            type    = $type
+            choice  = if (Test-Path -LiteralPath "$choices\$type\UserChoice") { (Get-Item -LiteralPath "$choices\$type\UserChoice").GetValue('ProgId') } else { $null }
+            had_key = Test-Path -LiteralPath $class
+            class   = Read-Default $class
         }
     }
     $before | ConvertTo-Json | Set-Content -LiteralPath $saved -Encoding UTF8
@@ -76,7 +81,7 @@ $version = (Get-Item -LiteralPath $installed).VersionInfo.ProductVersion
 $command = "`"$installed`" `"%1`""
 foreach ($id in $kinds.Keys) {
     Set-Default "$classes\$id" $kinds[$id].Title
-    Set-Default "$classes\$id\DefaultIcon" "$installed,0"
+    Set-Default "$classes\$id\DefaultIcon" "$installed,-$($kinds[$id].Icon)"
     Set-Default "$classes\$id\shell\open\command" $command
 }
 $app = "$classes\Applications\BoltText.exe"
@@ -88,11 +93,9 @@ New-Item -Path "$abilities\FileAssociations" -Force | Out-Null
 Set-ItemProperty -LiteralPath $abilities -Name ApplicationName -Value 'BoltText'
 Set-ItemProperty -LiteralPath $abilities -Name ApplicationDescription -Value 'An editor for Markdown and any other text'
 Set-ItemProperty -LiteralPath $abilities -Name ApplicationIcon -Value "$installed,0"
-foreach ($id in $kinds.Keys) {
-    foreach ($type in $kinds[$id].Types.Split(' ')) {
-        Set-ItemProperty -LiteralPath "$app\SupportedTypes" -Name $type -Value ''
-        Set-ItemProperty -LiteralPath "$abilities\FileAssociations" -Name $type -Value $id
-    }
+foreach ($type in $types.Keys) {
+    Set-ItemProperty -LiteralPath "$app\SupportedTypes" -Name $type -Value ''
+    Set-ItemProperty -LiteralPath "$abilities\FileAssociations" -Name $type -Value $types[$type]
 }
 if (-not (Test-Path "$Registry\RegisteredApplications")) { New-Item "$Registry\RegisteredApplications" | Out-Null }
 Set-ItemProperty "$Registry\RegisteredApplications" -Name BoltText -Value 'Software\BoltText\Capabilities'
@@ -114,13 +117,13 @@ Set-ItemProperty -LiteralPath $entry -Name NoRepair -Value 1 -Type DWord
 
 # ---- the default for text
 if (-not $NoDefaults) {
-    foreach ($id in $kinds.Keys) {
-        foreach ($type in $kinds[$id].Types.Split(' ')) {
-            Set-Default "$classes\$type" $id
-            $with = "$classes\$type\OpenWithProgids"
-            if (-not (Test-Path -LiteralPath $with)) { New-Item -Path $with -Force | Out-Null }
-            Set-ItemProperty -LiteralPath $with -Name $id -Value ''
-        }
+    foreach ($type in $types.Keys) {
+        Set-Default "$classes\$type" $types[$type]
+        $with = "$classes\$type\OpenWithProgids"
+        if (-not (Test-Path -LiteralPath $with)) { New-Item -Path $with -Force | Out-Null }
+        # BoltText stands there once, not under its older names as well.
+        foreach ($name in (Get-Item -LiteralPath $with).Property | Where-Object { $_ -like 'BoltText.*' }) { Remove-ItemProperty -LiteralPath $with -Name $name }
+        Set-ItemProperty -LiteralPath $with -Name $types[$type] -Value ''
     }
 }
 Add-Type -Namespace BoltText -Name Shell -MemberDefinition @'
@@ -135,13 +138,11 @@ if ($NoDefaults) { return }
 # A program chosen by hand stands above all this, and where several programs know a type, Windows wants the person to
 # choose. Neither is touched: such a choice is sealed, and once deleted it could not be put back.
 $ours = @(); $ask = @()
-foreach ($id in $kinds.Keys) {
-    foreach ($type in $kinds[$id].Types.Split(' ')) {
-        $size = [uint32]1024
-        $text = New-Object System.Text.StringBuilder 1024
-        $answer = [BoltText.Shell]::AssocQueryString(0, 2, $type, 'open', $text, [ref]$size)
-        if ($answer -eq 0 -and $text.ToString() -eq $installed) { $ours += $type } else { $ask += $type }
-    }
+foreach ($type in $types.Keys) {
+    $size = [uint32]1024
+    $text = New-Object System.Text.StringBuilder 1024
+    $answer = [BoltText.Shell]::AssocQueryString(0, 2, $type, 'open', $text, [ref]$size)
+    if ($answer -eq 0 -and $text.ToString() -eq $installed) { $ours += $type } else { $ask += $type }
 }
 Write-Output "Windows opens $($ours.Count) types with it."
 if ($ask) {

@@ -9,11 +9,7 @@ use gpui_kit::component::{
 };
 
 use super::*;
-use crate::{
-    commands,
-    settings::LastLine,
-    ui::{file_icon, place_of},
-};
+use crate::{commands, settings::LastLine, ui::place_of};
 
 /// How an answer looks.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -360,7 +356,7 @@ impl Workspace {
         );
         let here = self.active_tab().and_then(|t| t.path(cx));
         paths.retain(|p| Some(p) != here.as_ref());
-        paths.iter().map(|p| file_choice(p, None)).collect()
+        paths.iter().map(|path| recent_choice(path)).collect()
     }
 
     pub(super) fn choices(&self, mode: Mode, cx: &App) -> Vec<Choice> {
@@ -467,21 +463,19 @@ pub(super) fn file_choice(path: &Path, root: Option<&Path>) -> Choice {
         .map(|p| SharedString::from(p.display().to_string()));
     Choice {
         detail: inside.unwrap_or_else(|| place_of(path)),
-        icon: Some(file_icon(FileKind::of(path))),
         ..Choice::new(name_of(path), What::Open(path.to_path_buf()))
     }
 }
 
 /// A folder looks like one.
 fn recent_choice(path: &Path) -> Choice {
-    Choice { icon: Some(icon_of_recent(path)), ..file_choice(path, None) }
+    Choice { icon: is_folder(path).then_some(gpui_kit::assets::IconName::Folder), ..file_choice(path, None) }
 }
 
-pub(super) fn icon_of_recent(path: &Path) -> gpui_kit::assets::IconName {
+pub(super) fn is_folder(path: &Path) -> bool {
     // What has no ending is asked about; the others are files without a look at the disk. Another computer may take long to
     // answer.
-    let is_folder = path.extension().is_none() && (bolttext_core::file::is_far(path, None) || path.is_dir());
-    if is_folder { gpui_kit::assets::IconName::Folder } else { file_icon(FileKind::of(path)) }
+    path.extension().is_none() && (bolttext_core::file::is_far(path, None) || path.is_dir())
 }
 
 #[cfg(test)]

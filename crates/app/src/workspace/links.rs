@@ -5,15 +5,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use super::*;
+use crate::{editor::syntax_of, palette::Filling, ui::place_of};
 use bolttext_core::{
     folder,
     links::{self, Shelf},
     search::{FileHits, Where},
 };
-use gpui_kit::assets::IconName;
-
-use super::*;
-use crate::{editor::syntax_of, palette::Filling, ui::place_of};
 
 /// Where a link leads after all.
 struct Led {
@@ -240,7 +238,6 @@ fn choices_of(all: &[FileHits], folder: Option<&Path>) -> Vec<Choice> {
         let title = file.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let row = move |hit: &bolttext_core::search::Hit| Choice {
             detail: hit.shown.clone().into(),
-            icon: Some(IconName::FileText),
             key: way.clone().into(),
             ..Choice::new(
                 title.clone(),

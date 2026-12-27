@@ -603,7 +603,7 @@ impl Sidebar {
     ) -> Option<AnyElement> {
         let look = look(cx).clone();
         let inset = |depth: usize| u(12.0 + depth as f32 * 13.0);
-        let field = |depth: usize, name: IconName| {
+        let field = |depth: usize, sign: AnyElement| {
             let naming = self.tree.naming.as_ref()?;
             Some(
                 div()
@@ -614,7 +614,7 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .gap(u(6.0))
-                    .child(icon(name, 14.0).text_color(look.soft))
+                    .child(sign)
                     .child(
                         div()
                             .flex_1()
@@ -636,16 +636,22 @@ impl Sidebar {
                 let row = &self.tree.rows[folder];
                 let what = self.tree.naming.as_ref()?.what;
                 let depth = if row.kind == Kind::Root { 1 } else { row.depth + 2 };
-                return field(depth, if what == What::NewFile { IconName::FilePlus } else { IconName::FolderPlus });
+                let sign = if what == What::NewFile { IconName::FilePlus } else { IconName::FolderPlus };
+                return field(depth, icon(sign, 14.0).text_color(look.soft).into_any_element());
             }
             Some(folder) if at > folder => at - 1,
             _ => at,
         };
         let row = self.tree.rows.get(at)?;
         let depth = if row.kind == Kind::Root { 0 } else { row.depth + 1 };
-        let kind = FileKind::of(&row.path);
         if self.tree.naming.as_ref().is_some_and(|n| n.what == What::Rename && n.path == row.path) {
-            return field(depth, if row.kind == Kind::File { file_icon(kind) } else { IconName::Folder });
+            return field(
+                depth,
+                match row.kind {
+                    Kind::File => page_icon::of_file(&row.path, 16.0),
+                    _ => icon(IconName::Folder, 14.0).text_color(look.soft).into_any_element(),
+                },
+            );
         }
         let current = self.tree.current.as_ref() == Some(&row.path);
         let chosen = self.tree.chosen.as_ref() == Some(&row.path);
@@ -663,12 +669,14 @@ impl Sidebar {
             passing: self.tree.is_passing(&path),
         };
         let sign = match row.kind {
-            Kind::File => icon(file_icon(kind), 14.0).text_color(if current { look.accent } else { look.faint }),
-            Kind::Lost => icon(IconName::TriangleAlert, 13.0).text_color(look.yellow),
-            Kind::Root => icon(if open { IconName::FolderOpen } else { IconName::Folder }, 14.0).text_color(look.soft),
+            Kind::File => page_icon::of_file(&row.path, 16.0),
+            Kind::Lost => icon(IconName::TriangleAlert, 13.0).text_color(look.yellow).into_any_element(),
+            Kind::Root => icon(if open { IconName::FolderOpen } else { IconName::Folder }, 14.0)
+                .text_color(look.soft)
+                .into_any_element(),
             _ => {
                 let id = SharedString::from(format!("arrow-{}", row.path.display()));
-                arrow(id, open, 13.0, window, cx).text_color(look.faint)
+                arrow(id, open, 13.0, window, cx).text_color(look.faint).into_any_element()
             }
         };
         let (shift, seen) = self.tree.regroup.as_ref().map_or((0.0, 1.0), |lines| lines.place(&row.path, at, cx));

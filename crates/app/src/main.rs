@@ -35,6 +35,7 @@ mod i18n;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 mod motion;
+mod page_icon;
 mod palette;
 mod picture;
 mod platform;

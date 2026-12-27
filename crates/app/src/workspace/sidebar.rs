@@ -23,7 +23,7 @@ use crate::{
     controls::tool,
     glide::Glide,
     motion::{Regroup, Touch, Touched as _},
-    ui::{arrow, file_icon, icon, marked},
+    ui::{arrow, icon, marked},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
