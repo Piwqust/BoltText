@@ -60,6 +60,10 @@ impl Workspace {
     }
 
     fn export(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_filling(cx) {
+            // The first pages would pass for the whole.
+            return self.say(t("The file is still being read.", "Файл ещё читается с диска."), window, cx);
+        }
         let Some(text) = self.outgoing(cx) else {
             return self.say(t("Open a text first", "Сначала откройте текст"), window, cx);
         };

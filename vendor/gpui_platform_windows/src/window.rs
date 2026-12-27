@@ -99,8 +99,10 @@ pub(crate) struct WindowsWindowInner {
     hwnd: HWND,
     pub(crate) platform: Weak<WindowsPlatformInner>,
     pub(crate) destroyed: Cell<bool>,
+    /// BoltText: whether files can be dropped here, see [`WindowsWindowInner::take_drops`].
+    takes_drops: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
-    drop_target_helper: IDropTargetHelper,
+    drop_target_helper: DropHelper,
     pub(crate) state: WindowsWindowState,
     system_settings: WindowsSystemSettings,
     pub(crate) handle: AnyWindowHandle,
@@ -297,6 +299,7 @@ impl WindowsWindowInner {
             hwnd,
             platform: context.platform.clone(),
             destroyed: Cell::new(false),
+            takes_drops: Cell::new(false),
             dialog_owner: crate::dialog::DialogOwner::new(hwnd),
             drop_target_helper: context.drop_target_helper.clone(),
             state,
@@ -313,6 +316,22 @@ impl WindowsWindowInner {
             parent_hwnd: context.parent_hwnd,
             windows_build_number: context.windows_build_number,
         }))
+    }
+
+    /// BoltText: tells Windows that files can be dropped on this window. For the first window that takes some 8 ms, so it is
+    /// done right after the first frame, before anybody can have brought a file here.
+    pub(crate) fn take_drops(self: &Rc<Self>) {
+        if self.takes_drops.replace(true) {
+            return;
+        }
+        let this = self.clone();
+        self.executor
+            .spawn(async move {
+                if !this.destroyed.get() {
+                    register_drag_drop(&this).log_err();
+                }
+            })
+            .detach();
     }
 
     fn toggle_fullscreen(self: &Rc<Self>) {
@@ -440,7 +459,7 @@ struct WindowCreateContext {
     executor: ForegroundExecutor,
     current_cursor: Option<HCURSOR>,
     cursor_visible: Arc<AtomicBool>,
-    drop_target_helper: IDropTargetHelper,
+    drop_target_helper: DropHelper,
     validation_number: usize,
     main_receiver: PriorityQueueReceiver<RunnableVariant>,
     platform_window_handle: HWND,
@@ -590,7 +609,6 @@ impl WindowsWindow {
         let hwnd = creation_result?;
         let this = this.unwrap();
 
-        register_drag_drop(&this)?;
         set_non_rude_hwnd(hwnd, true);
         configure_dwm_dark_mode(hwnd, appearance);
         if params.kind == WindowKind::PopUp {
@@ -606,6 +624,10 @@ impl WindowsWindow {
             }
             unsafe { SetWindowPlacement(hwnd, &placement)? };
         } else {
+            // BoltText: a window that is shown later, and past GPUI, stands where it belongs already.
+            let mut hidden = placement;
+            hidden.showCmd = SW_HIDE.0 as u32;
+            unsafe { SetWindowPlacement(hwnd, &hidden)? };
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
                 state: WindowOpenState::Windowed,
@@ -655,7 +677,9 @@ impl Drop for WindowsWindow {
                 }
                 let handle = this.hwnd;
                 unsafe {
-                    RevokeDragDrop(handle).log_err();
+                    if this.takes_drops.replace(true) {
+                        RevokeDragDrop(handle).log_err();
+                    }
                     DestroyWindow(handle).log_err();
                 }
             })
@@ -1255,10 +1279,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
-            self.0
-                .drop_target_helper
-                .DragEnter(self.0.hwnd, idata_obj, &cursor_position, *pdweffect)
-                .log_err();
+            if let Some(helper) = self.0.drop_target_helper.get() {
+                helper
+                    .DragEnter(self.0.hwnd, idata_obj, &cursor_position, *pdweffect)
+                    .log_err();
+            }
         }
         Ok(())
     }
@@ -1272,10 +1297,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
             *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .DragOver(&cursor_position, *pdweffect)
-                .log_err();
+            if let Some(helper) = self.0.drop_target_helper.get() {
+                helper
+                    .DragOver(&cursor_position, *pdweffect)
+                    .log_err();
+            }
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
@@ -1295,7 +1321,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
 
     fn DragLeave(&self) -> windows::core::Result<()> {
         unsafe {
-            self.0.drop_target_helper.DragLeave().log_err();
+            if let Some(helper) = self.0.drop_target_helper.get() {
+                helper.DragLeave().log_err();
+            }
         }
         let input = PlatformInput::FileDrop(FileDropEvent::Exited);
         self.handle_drag_drop(input);
@@ -1314,10 +1342,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         unsafe {
             *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .Drop(idata_obj, &cursor_position, *pdweffect)
-                .log_err();
+            if let Some(helper) = self.0.drop_target_helper.get() {
+                helper
+                    .Drop(idata_obj, &cursor_position, *pdweffect)
+                    .log_err();
+            }
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();

@@ -20,17 +20,29 @@ pub(crate) struct Desk<'a> {
 
 /// A window with its settings and drafts in `data`, as it opens after the last time.
 pub(crate) async fn open<'a>(data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
+    open_and(false, data, files, cx).await
+}
+
+/// `failing`: it looks to the next start as if this one had ended at once.
+async fn open_and<'a>(failing: bool, data: &Path, files: &[&Path], cx: &'a mut TestAppContext) -> Desk<'a> {
     // Files are read and written on other threads.
     cx.executor().allow_parking();
     let folder = data.to_path_buf();
     cx.update(|cx| {
+        if cx.has_global::<desk::Desk>() {
+            // The one of the last time is gone, and its folder is free.
+            cx.remove_global::<desk::Desk>();
+        }
         cx.set_global(Settings::load(&folder));
         theme::init(cx);
         theme::apply(cx);
         editor::keys::bind(cx);
         workspace::bind(cx);
         crate::commands::bind(crate::commands::Keys::default(), cx);
-        cx.set_global(desk::Desk::new(folder));
+        cx.set_global(desk::Desk::new(desk::Hold::take(&folder).expect("nobody else has it")));
+        if !failing {
+            desk::ends(cx);
+        }
     });
     let order = Order { files: files.iter().map(|f| Request::new(f.to_path_buf())).collect(), ..Order::default() };
     let mut later = cx.to_async();
@@ -60,6 +72,13 @@ impl Desk<'_> {
         self.cx.run_until_parked();
         self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx)).expect("the window");
         self.cx.run_until_parked();
+    }
+
+    /// Gives an answer to the question that is asked.
+    pub(crate) fn answer(&mut self, label: &str) {
+        self.with(|workspace, window, cx| workspace.answer(label, window, cx));
+        self.settle();
+        self.settle();
     }
 
     pub(crate) fn new_page(&mut self, text: &str) -> &mut Self {
@@ -172,6 +191,38 @@ async fn lists_go_on_by_themselves(cx: &mut TestAppContext) {
     check!(desk, "> a", "enter", "> a\n>\n> |");
     check!(desk, "- a\n- b", "tab", "- a\n  - b|");
     check!(desk, "- a\n  - b", "shift-tab", "- a\n- b|");
+}
+
+#[gpui_kit::test]
+async fn a_window_at_rest_draws_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, other) = (dir.path().join("a.md"), dir.path().join("b.md"));
+    std::fs::write(&file, "# A\n\n## B\n\n- [ ] c\n\n## D\n").unwrap();
+    std::fs::write(&other, "текст").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&other, &file], cx).await;
+    desk.cx.update(|cx| crate::settings::change(cx, |s| (s.sidebar, s.toc) = (true, true)));
+    desk.settle();
+    // Something of everything that moves.
+    desk.press("ctrl-f").write("B").press("escape ctrl-shift-p escape ctrl-end");
+    let window = desk.window;
+    let mut frame = |later: u64| {
+        desk.cx.executor().advance_clock(std::time::Duration::from_millis(later));
+        desk.cx.run_until_parked();
+        desk.cx
+            .update_window(window, |_, window, cx| {
+                window.simulate_next_frame(cx);
+                window.render_frame(cx);
+                window.simulate_next_frame(cx)
+            })
+            .expect("the window")
+    };
+    assert!(frame(5) > 0, "something is on its way");
+    // The clock of the program and that of the wall both have to pass.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    (0..10).for_each(|_| assert!(frame(50) < 100));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    (0..4).for_each(|_| assert!(frame(50) < 100));
+    assert_eq!(frame(50), 0, "nobody asks for another picture");
 }
 
 #[gpui_kit::test]
@@ -560,6 +611,11 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "| - |",
         "---",
         "[x](y)",
+        "[x](",
+        "[x](#",
+        "[[",
+        "]]",
+        "[[a|b]]",
         "![",
         "\u{1F469}\u{200D}\u{1F4BB}",
         "é",
@@ -662,6 +718,14 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         "ctrl-backspace",
         "ctrl-delete",
         "ctrl-e",
+        "ctrl-alt-down",
+        "ctrl-alt-down",
+        "ctrl-alt-up",
+        "alt-j",
+        "alt-j",
+        "ctrl-f2",
+        "shift-alt-i",
+        "escape",
     ];
     let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d |\n\n```rust\nfn main() {}\n```\n\n- [x] дело\n  - ещё\n\n> цитата\n\n$$\nx\n$$\n\n<p align=\"center\">\n<b>Ж</b>\n</p>\n\n[TOC]\n\nслово[^1]\n\n[^1]: сноска\n";
     let dir = tempfile::tempdir().unwrap();
@@ -697,7 +761,8 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
             }
             let whole = desk.edit(|editor, _| {
                 let rope = editor.rope();
-                rope.is_char_boundary(editor.caret()) && editor.caret() <= rope.len()
+                let mut all = editor.other_carets().into_iter().chain([editor.caret()]);
+                all.all(|at| at <= rope.len() && rope.is_char_boundary(at))
             });
             assert!(whole, "the caret stands inside a letter");
         }
@@ -707,8 +772,8 @@ async fn random_keys_break_nothing(cx: &mut TestAppContext) {
         for _ in 0..400 {
             desk.press("ctrl-z");
         }
-        // The first step back of all is the text itself coming into the page.
-        assert_eq!(desk.text(), "|");
+        // Undo ends at the text the page began with.
+        assert_eq!(desk.edit(|editor, _| editor.rope().to_string()), start);
     }
     editor::PARSED_AT_ONCE.set(300 * 1024);
 }
@@ -949,9 +1014,7 @@ async fn what_others_wrote_while_bolttext_was_closed_is_asked_about(cx: &mut Tes
     desk.press("ctrl-s");
     desk.settle();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "чужая правка", "nothing is written without an answer");
-    desk.press("enter");
-    desk.settle();
-    desk.settle();
+    desk.answer("Replace with mine");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "моё было");
 }
 
@@ -1052,9 +1115,7 @@ async fn saving_all_asks_before_it_writes_over_others(cx: &mut TestAppContext) {
     desk.settle();
     assert_eq!(std::fs::read_to_string(&one).unwrap(), "мой один");
     assert_eq!(std::fs::read_to_string(&two).unwrap(), "чужие два");
-    desk.press("enter");
-    desk.settle();
-    desk.settle();
+    desk.answer("Replace with mine");
     assert_eq!(std::fs::read_to_string(&two).unwrap(), "мой два");
 }
 
@@ -1151,6 +1212,48 @@ async fn settings_written_by_hand_are_in_force_when_they_are_saved(cx: &mut Test
     desk.cx.executor().advance_clock(std::time::Duration::from_secs(1));
     let settings = Settings::load(dir.path());
     assert_eq!((settings.text_size, settings.wrap, settings.focus), (23.0, false, true));
+}
+
+/// The beginning of a large file is shown before the rest is there. Nothing may be done to it by then: what is saved would be
+/// all that is left of the file.
+#[gpui_kit::test]
+async fn the_beginning_of_a_file_is_not_taken_for_the_whole(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    let whole = "# Title\r\n\r\nA **bold** word\r\n\r\n".repeat(150_000);
+    std::fs::write(&path, &whole).unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let begin = bolttext_core::file::beginning(&path, None).expect("it is large enough");
+    let length = begin.rope.len();
+    let shown = path.clone();
+    let editor =
+        desk.with(|workspace, window, cx| workspace.begin(shown.clone(), begin, &Request::new(shown), window, cx));
+    desk.settle();
+    desk.press("ctrl-end left").write("x").press("ctrl-s enter backspace ctrl-v ctrl-shift-d");
+    desk.look_at_disk();
+    desk.with(|workspace, _, cx| assert!(workspace.is_filling(cx)));
+    desk.edit(|editor, cx| {
+        editor.set_written(None, Some(bolttext_core::LineEnding::Lf), cx);
+        assert_eq!((editor.rope().len(), editor.is_changed()), (length, false));
+        assert!(editor.is_live(), "it has its looks already");
+    });
+    assert!(std::fs::read_to_string(&path).unwrap() == whole, "the file is as it was");
+
+    let before = desk.edit(|editor, _| (editor.caret(), editor.top_line(), editor.version()));
+    let read = workspace::reading::whole(&path, &Default::default());
+    desk.with(|workspace, window, cx| {
+        let part = Ok(workspace::reading::Part::Whole(read));
+        workspace.filled(&editor, path.clone(), part, &Request::new(path.clone()), window, cx);
+    });
+    desk.settle();
+    desk.edit(|editor, _| {
+        assert_eq!(editor.rope().len(), whole.len() - 4 * 150_000);
+        assert_eq!((editor.caret(), editor.top_line()), (before.0, before.1), "one goes on where one was");
+        assert!(editor.version() > before.2 && !editor.is_changed() && !editor.can_undo() && editor.is_live());
+    });
+    desk.press("ctrl-end").write("end").press("ctrl-s");
+    desk.settle();
+    assert!(std::fs::read_to_string(&path).unwrap() == whole + "end");
 }
 
 #[gpui_kit::test]
@@ -1286,4 +1389,185 @@ async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
     assert_eq!(desk.text().replace('|', ""), "# Раз\n\nтекст");
 }
 
+mod carets;
+mod links;
 mod markdown;
+
+#[gpui_kit::test]
+async fn undo_does_not_throw_away_what_was_written_the_last_time(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, file) = (dir.path().join("data"), dir.path().join("a.txt"));
+    std::fs::write(&file, "было").unwrap();
+    {
+        let mut desk = open(&data, &[&file], cx).await;
+        desk.press("ctrl-end").write(" и есть");
+        desk.close();
+    }
+    let mut desk = open(&data, &[], cx).await;
+    desk.press("ctrl-z ctrl-z");
+    assert_eq!(desk.text(), "было и есть|");
+    assert!(desk.edit(|editor, _| editor.is_changed()));
+}
+
+#[gpui_kit::test]
+async fn undo_after_another_encoding_gives_the_old_one_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "Привет\r\nмир\r\n").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    let koi = bolttext_core::Charset::offered()
+        .find(|c| c.name().eq_ignore_ascii_case("windows-1251"))
+        .expect("it is offered");
+    desk.with(|workspace, window, cx| workspace.read_again(koi, window, cx));
+    desk.settle();
+    desk.settle();
+    assert_ne!(desk.edit(|editor, _| editor.rope().to_string()), "Привет\nмир\n");
+    // And another program writes line ends of its own into it.
+    std::fs::write(&file, "Привет\r\nмир\r\nещё\n").unwrap();
+    desk.look_at_disk();
+    desk.press("ctrl-z ctrl-z").press("ctrl-home").write("О, ").press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "О, Привет\r\nмир\r\n");
+}
+
+#[gpui_kit::test]
+async fn a_renamed_file_takes_its_tab_along_whatever_its_letters(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("README.md"), "было").unwrap();
+    let asked = dir.path().join(if cfg!(target_os = "linux") { "README.md" } else { "readme.md" });
+    let mut desk = open(&dir.path().join("data"), &[&asked], cx).await;
+    desk.write("моё ");
+    let (from, to) = (dir.path().join("README.md"), dir.path().join("другое.md"));
+    desk.with(|workspace, window, cx| workspace.move_on_disk(&from, &to, window, cx));
+    desk.settle();
+    desk.settle();
+    desk.press("ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "моё было");
+    assert!(!from.exists(), "the old name does not come back");
+}
+
+#[gpui_kit::test]
+async fn what_is_written_in_a_guide_is_kept_like_any_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.dispatch(workspace::ShowMarkdownHelp);
+    desk.settle();
+    assert!(!desk.with(|workspace, _, cx| workspace.has_unsaved(cx)));
+    desk.dispatch(workspace::ToggleReading);
+    desk.settle();
+    desk.write("моё ");
+    assert!(desk.with(|workspace, _, cx| workspace.has_unsaved(cx)));
+}
+
+#[gpui_kit::test]
+async fn bytes_that_are_no_letters_can_be_moved(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.log");
+    let lines = "строка\n".repeat(100);
+    std::fs::write(&file, [b"\xFF cut\n".as_slice(), lines.as_bytes()].concat()).unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&file], cx).await;
+    // The first line goes to the end, by the clipboard.
+    desk.press("ctrl-home ctrl-x ctrl-end ctrl-v ctrl-s");
+    desk.settle();
+    desk.settle();
+    assert_eq!(std::fs::read(&file).unwrap(), [lines.as_bytes(), b"\xFF cut\n"].concat());
+}
+
+#[gpui_kit::test]
+async fn a_name_that_is_taken_can_be_mended(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (one, two) = (dir.path().join("1.txt"), dir.path().join("2.txt"));
+    std::fs::write(&one, "один").unwrap();
+    std::fs::write(&two, "два").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&one], cx).await;
+    let asked = |desk: &mut Desk| {
+        use gpui_kit::component::WindowExt as _;
+        desk.with(|_, window, cx| window.has_active_dialog(cx))
+    };
+    desk.dispatch(workspace::RenameFile);
+    desk.settle();
+    desk.press("ctrl-a").write("2.txt").press("enter");
+    desk.settle();
+    desk.settle();
+    assert!(asked(&mut desk) && one.exists(), "the field stays, with what was typed in it");
+    desk.press("home").write("1").press("enter");
+    desk.settle();
+    desk.settle();
+    assert!(!asked(&mut desk) && !one.exists());
+    assert_eq!(std::fs::read_to_string(dir.path().join("12.txt")).unwrap(), "один");
+}
+
+#[gpui_kit::test]
+async fn the_search_in_a_folder_is_walked_through_by_keys(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("папка");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "раз\nслово\n").unwrap();
+    std::fs::write(root.join("b.txt"), "ещё слово").unwrap();
+    let mut desk = open(&dir.path().join("data"), &[&root.join("a.txt")], cx).await;
+    desk.press("ctrl-shift-f").write("слово");
+    for _ in 0..100 {
+        desk.cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        desk.settle();
+        if desk.with(|workspace, _, cx| workspace.sidebar.read(cx).found_places()) == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The name of the first file, its place, the second file, its place.
+    desk.press("down down down enter");
+    desk.settle();
+    desk.settle();
+    assert_eq!(desk.text(), "ещё |слово");
+    // The same key again leads into the field, and not a word of it into the text.
+    desk.press("ctrl-shift-f").write("новое").press("escape");
+    desk.settle();
+    assert_eq!(desk.edit(|editor, _| editor.rope().to_string()), "ещё слово");
+    desk.write("!");
+    assert_eq!(desk.edit(|editor, _| editor.rope().to_string()), "ещё !слово", "Escape leads back into the text");
+}
+
+#[gpui_kit::test]
+async fn what_was_looked_for_is_found_again_without_the_field(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("мир раз мир два мир").press("ctrl-home ctrl-f").write("мир").press("escape");
+    desk.settle();
+    let place = |desk: &mut Desk| desk.edit(|editor, _| editor.caret());
+    let first = place(&mut desk);
+    desk.press("f3");
+    desk.settle();
+    let second = place(&mut desk);
+    assert!(second > first, "{first} {second}");
+    desk.press("f3");
+    desk.settle();
+    assert!(place(&mut desk) > second);
+    // Replacing begins with what stands in the field, not with the place that was found.
+    desk.press("ctrl-h tab").write("свет");
+    desk.press("ctrl-enter");
+    desk.settle();
+    assert_eq!(desk.edit(|editor, _| editor.rope().to_string()), "свет раз свет два свет");
+    assert_eq!(desk.edit(|editor, _| editor.replaced()), Some(3));
+}
+
+#[gpui_kit::test]
+async fn a_text_that_ends_the_program_does_not_do_so_at_every_start(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut desk = open_and(true, dir.path(), &[], cx).await;
+        desk.new_page("").write("беда");
+        desk.close();
+    }
+    // The last start left its mark behind.
+    let mut desk = open(dir.path(), &[], cx).await;
+    assert!(desk.with(|workspace, _, _| workspace.editor().is_none()), "nothing is opened");
+    desk.new_page("").write("новое");
+    desk.close();
+    let session = Session::load(dir.path());
+    assert_eq!(session.drafts().len(), 2, "and nothing is forgotten");
+    let mut desk = open(dir.path(), &[], cx).await;
+    assert!(desk.with(|workspace, _, _| workspace.editor().is_some()), "the next time all is as usual");
+}

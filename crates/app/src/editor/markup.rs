@@ -30,6 +30,7 @@ impl Editor {
 
     /// Enter in a Markdown text. False: it is a line break like any other.
     pub(super) fn enter(&mut self, cx: &mut Context<Self>) -> bool {
+        // Whoever still holds it while the text changes has it copied, and that of a book is large: it is let go before.
         let Some(doc) = self.doc.clone() else { return false };
         let at = self.selection.head;
         let number = self.rope().line_of(at);
@@ -80,6 +81,7 @@ impl Editor {
                 let end = self.end_of(number + 1);
                 self.replace(end..end, &gap, Selection::caret(end + gap.len()), Doing::Other, cx);
             } else {
+                drop(doc);
                 self.replace(cut, &gap, Selection::caret(at + gap.len()), Doing::Other, cx);
             }
             return true;
@@ -96,6 +98,7 @@ impl Editor {
         });
         if let Some((list, item)) = first_of_item {
             let new = self.next_item(&doc, &list, item, cx);
+            drop(doc);
             self.replace_counting(cut, &new, Selection::caret(at + new.len()), cx);
             return true;
         }
@@ -104,9 +107,11 @@ impl Editor {
             if lead.trim().is_empty() && line.lists == 0 {
                 return false;
             }
+            drop(doc);
             self.write(&format!("\n{lead}"), Doing::Other, cx);
             return true;
         }
+        drop(doc);
         self.replace(cut, &gap, Selection::caret(at + gap.len()), Doing::Other, cx);
         true
     }
@@ -516,6 +521,8 @@ impl Editor {
                     let close = self.rope().text(marks.clone());
                     if at == marks.start && close.starts_with("](") {
                         Some(marks.start + 2)
+                    } else if at == marks.start && close == "]]" {
+                        Some(marks.end)
                     } else {
                         (at + 1 == marks.end && at > marks.start).then_some(marks.end)
                     }

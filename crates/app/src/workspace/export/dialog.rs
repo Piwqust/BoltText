@@ -3,7 +3,7 @@
 use gpui_kit::{
     Div, Stateful, WeakEntity,
     assets::IconName,
-    component::{Disableable as _, Sizable as _, scroll::ScrollableElement as _},
+    component::{Disableable as _, FocusableExt as _, Sizable as _, scroll::ScrollableElement as _},
 };
 
 use super::{
@@ -69,6 +69,7 @@ pub struct Dialog {
 /// Puts it into the window.
 pub fn show(dialog: Entity<Dialog>, window: &mut Window, cx: &mut Context<Workspace>) {
     let this = cx.entity().downgrade();
+    window.clear_notifications(cx);
     window.open_dialog(cx, move |shell, _, cx| {
         let zoom = cx.global::<Settings>().interface_zoom;
         let (enter, back) = (dialog.clone(), this.clone());
@@ -76,7 +77,8 @@ pub fn show(dialog: Entity<Dialog>, window: &mut Window, cx: &mut Context<Worksp
             .w(px(600.0 * zoom))
             .p(u(22.0))
             .bg(look(cx).raised)
-            .rounded(u(13.0))
+            .rounded(u(crate::workspace::CARD))
+            .entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide)
             .close_button(false)
             .overlay_closable(false)
             .child(dialog.clone())
@@ -260,9 +262,17 @@ impl Dialog {
         }
     }
 
-    fn flip(&self, id: &'static str, on: bool, set: fn(&mut Choices, bool), cx: &mut Context<Self>) -> Stateful<Div> {
+    fn flip(
+        &self,
+        id: &'static str,
+        on: bool,
+        set: fn(&mut Choices, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let this = cx.entity();
-        switch(id, on, move |on, _, cx| this.update(cx, |this, cx| this.change(|c| set(c, on), cx)), cx)
+        let flip = move |on, _: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.change(|c| set(c, on), cx));
+        switch(id, on, flip, window, cx)
     }
 
     fn page_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
@@ -278,14 +288,14 @@ impl Dialog {
                 field.w(u(WIDTH)),
                 cx,
             ));
-            let inside = self.flip("inside", self.choices.pictures_inside, |c, on| c.pictures_inside = on, cx);
+            let inside = self.flip("inside", self.choices.pictures_inside, |c, on| c.pictures_inside = on, window, cx);
             rows.push(row(
                 t("Embed images", "Встроить картинки"),
                 Some(t("The page can be sent as one file.", "Страницу можно переслать одним файлом.").into()),
                 inside,
                 cx,
             ));
-            let dark = self.flip("dark", self.choices.follows_dark, |c, on| c.follows_dark = on, cx);
+            let dark = self.flip("dark", self.choices.follows_dark, |c, on| c.follows_dark = on, window, cx);
             rows.push(row(
                 t("Follow the reader’s dark mode", "Тёмная, если у читателя тёмная тема"),
                 Some(t("Otherwise the page is always light.", "Иначе страница всегда светлая.").into()),
@@ -310,7 +320,7 @@ impl Dialog {
                 let both = div().flex().items_center().gap(u(8.0)).child(width).child("×").child(height);
                 rows.push(row(t("Width and height", "Ширина и высота"), None, both, cx));
             }
-            let wide = self.flip("landscape", self.choices.landscape, |c, on| c.landscape = on, cx);
+            let wide = self.flip("landscape", self.choices.landscape, |c, on| c.landscape = on, window, cx);
             rows.push(row(t("Landscape", "Альбомная ориентация"), None, wide, cx));
         }
         let [top, right, bottom, left] = self.choices.margins;
@@ -336,7 +346,7 @@ impl Dialog {
         ];
         let columns = columns.map(|column| div().flex_1().flex().flex_col().gap(u(8.0)).children(column));
         let margins = div().flex().gap(u(28.0)).children(columns);
-        rows.push(controls::tall_row(t("Margins", "Поля"), None, margins, cx));
+        rows.push(controls::tall_row(t("Margins", "Поля"), None, None, margins, cx));
         rows
     }
 
@@ -349,7 +359,7 @@ impl Dialog {
         };
         let styles = Style::ALL.iter().map(|s| s.title().into()).collect();
         rows.push(row(t("Style", "Стиль"), None, segments("look", now, styles, set, cx), cx));
-        let own = self.flip("letters", self.choices.own_letters, |c, on| c.own_letters = on, cx);
+        let own = self.flip("letters", self.choices.own_letters, |c, on| c.own_letters = on, window, cx);
         rows.push(row(t("Custom font", "Свой шрифт"), None, own, cx));
         if self.choices.own_letters {
             let (font, size, height) = (self.choices.font.clone(), self.choices.font_size, self.choices.line_height);
@@ -376,14 +386,14 @@ impl Dialog {
             rows.push(row(t("Line height", "Высота строки"), None, height, cx));
         }
         if self.text.language.is_none() {
-            let numbers = self.flip("numbers", self.choices.numbers, |c, on| c.numbers = on, cx);
+            let numbers = self.flip("numbers", self.choices.numbers, |c, on| c.numbers = on, window, cx);
             rows.push(row(
                 t("Number the headings", "Нумеровать заголовки"),
                 Some(t("1., 1.1 and so on, from the second level.", "1., 1.1 и так далее, со второго уровня.").into()),
                 numbers,
                 cx,
             ));
-            let breaks = self.flip("breaks", self.choices.breaks, |c, on| c.breaks = on, cx);
+            let breaks = self.flip("breaks", self.choices.breaks, |c, on| c.breaks = on, window, cx);
             rows.push(row(
                 t("Line breaks as in the text", "Переносы строк как в тексте"),
                 Some(
@@ -396,7 +406,7 @@ impl Dialog {
                 breaks,
                 cx,
             ));
-            let front = self.flip("front", self.choices.front_matter, |c, on| c.front_matter = on, cx);
+            let front = self.flip("front", self.choices.front_matter, |c, on| c.front_matter = on, window, cx);
             rows.push(row(t("Show the front matter", "Показывать свойства документа"), None, front, cx));
         }
         rows
@@ -419,7 +429,7 @@ impl Dialog {
                     self.fields.text(id, text, names[n], heard, window, cx).flex_1().min_w_0()
                 })
                 .collect();
-            rows.push(controls::tall_row(name, None, div().flex().gap(u(8.0)).children(fields), cx));
+            rows.push(controls::tall_row(name, None, None, div().flex().gap(u(8.0)).children(fields), cx));
         }
         let marks = t(
             "{page} page number, {pages} total pages, {title} title, {date} today’s date",
@@ -431,7 +441,7 @@ impl Dialog {
         let range = Range::new(7.0, 20.0, 1.0, "px");
         let size = self.fields.number("running", size, range, |d, v, _, _| d.choices.running_size = v, window, cx);
         rows.push(row(t("Text size", "Размер текста"), None, size, cx));
-        let line = self.flip("line", self.choices.running_line, |c, on| c.running_line = on, cx);
+        let line = self.flip("line", self.choices.running_line, |c, on| c.running_line = on, window, cx);
         rows.push(row(t("Separator line", "Линия-разделитель"), None, line, cx));
         rows
     }
@@ -441,7 +451,8 @@ impl Dialog {
         let hint = t("Without a title", "Без заголовка");
         let heard = |d: &mut Self, v: String, _: &mut Window, _: &mut Context<Self>| d.choices.contents_title = Some(v);
         let title = self.fields.text("contents", &title, hint, heard, window, cx);
-        let first = self.flip("first", self.choices.contents_first_level, |c, on| c.contents_first_level = on, cx);
+        let first =
+            self.flip("first", self.choices.contents_first_level, |c, on| c.contents_first_level = on, window, cx);
         let about =
             t("The contents replace the [TOC] line in the text.", "Оглавление встаёт на место строки [TOC] в тексте.");
         let there = self.text.text.lines().any(|l| l.trim().eq_ignore_ascii_case("[toc]"));
@@ -584,15 +595,10 @@ impl Render for Dialog {
                                     .child(div().min_w_0().child(error))
                             }),
                     )
-                    .child(Button::new("cancel").ghost().small().h(u(32.0)).label(t("Cancel", "Отмена")).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = this.workspace.update(cx, |workspace, cx| workspace.focus_page(window, cx));
-                        }),
-                    ))
                     .child(
                         Button::new("go")
                             .primary()
+                            .focus_ring(false)
                             .small()
                             .h(u(32.0))
                             .px(u(16.0))
@@ -600,7 +606,13 @@ impl Render for Dialog {
                             .loading(self.busy)
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
-                    ),
+                    )
+                    .child(Button::new("cancel").ghost().small().h(u(32.0)).label(t("Cancel", "Отмена")).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = this.workspace.update(cx, |workspace, cx| workspace.focus_page(window, cx));
+                        }),
+                    )),
             )
     }
 }

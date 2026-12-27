@@ -62,6 +62,27 @@ impl Glide {
         if is_ours { way } else { Way::default() }
     }
 
+    /// Brings a row into view that begins so far down in the list and is so high, with something `around` it, as softly as the
+    /// wheel does. False if the list has not been drawn yet and knows nothing of its size.
+    pub fn show(&self, top: f32, high: f32, around: f32, cx: &App) -> bool {
+        let (now, room) = (f32::from(self.handle.offset().y), f32::from(self.handle.bounds().size.height));
+        if room < high {
+            return false;
+        }
+        let around = around.min((room - high) / 2.0);
+        // From all the places where it can be seen the nearest one.
+        let to = self.within(now.clamp(around - top, room - high - around - top));
+        if to == now {
+            return true;
+        }
+        if cx.global::<Settings>().smooth_scrolling && !cx.reduce_motion() {
+            self.way.set(Way { left: to - now, since: Some(Instant::now()), at: now });
+        } else {
+            self.handle.set_offset(point(self.handle.offset().x, px(to)));
+        }
+        true
+    }
+
     fn step(&self, window: &mut Window) {
         let Way { left, since, .. } = self.way();
         if left == 0.0 {

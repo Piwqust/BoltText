@@ -15,8 +15,8 @@ use raw_window_handle::RawWindowHandle;
 use windows_sys::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, FILETIME, GENERIC_WRITE, GetLastError, HWND,
-            INVALID_HANDLE_VALUE, POINT, RECT, SYSTEMTIME,
+            CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, FILETIME, GENERIC_WRITE,
+            GetLastError, HWND, INVALID_HANDLE_VALUE, POINT, RECT, SYSTEMTIME,
         },
         Globalization::{
             DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName, LOCALE_SNATIVELANGUAGENAME,
@@ -60,7 +60,7 @@ use windows_sys::{
                 AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
                 HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP,
                 HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE,
-                SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
                 SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
                 ShowWindow, WM_CLOSE, WM_NCHITTEST, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                 WS_EX_TRANSPARENT,
@@ -69,6 +69,8 @@ use windows_sys::{
     },
     core::w,
 };
+
+use super::Answer;
 
 /// A window can be out of sight and come back as it was.
 pub const CAN_HIDE: bool = true;
@@ -145,6 +147,11 @@ pub fn bring_up(hwnd: isize) {
         ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
         SetForegroundWindow(hwnd);
     }
+}
+
+/// Over the whole screen, and in front.
+pub fn fill_screen(hwnd: isize) {
+    unsafe { ShowWindow(hwnd as HWND, SW_MAXIMIZE) };
 }
 
 pub fn hide(hwnd: isize) {
@@ -343,8 +350,16 @@ pub fn park(hwnd: isize, (w, h): (f32, f32)) {
 pub fn dress(window: &mut Window, cx: &mut App) -> isize {
     use crate::theme::{Look, look};
     let hwnd = handle(window);
-    dark_frame(hwnd, look(cx).dark);
-    window.observe_global::<Look>(cx, move |_, cx| dark_frame(hwnd, look(cx).dark)).detach();
+    let last = std::cell::Cell::new(look(cx).dark);
+    dark_frame(hwnd, last.get());
+    window
+        .observe_global::<Look>(cx, move |_, cx| {
+            let dark = look(cx).dark;
+            if last.replace(dark) != dark {
+                dark_frame(hwnd, dark);
+            }
+        })
+        .detach();
     hwnd
 }
 
@@ -396,8 +411,8 @@ pub fn pipe_name(folder: Option<&Path>) -> String {
     format!(r"\\.\pipe\bolttext-{user}-{:x}", hash.finish())
 }
 
-/// Tells the BoltText that is running what to do. False: there is none.
-pub fn hand_over(pipe: &str, text: &str) -> bool {
+/// Tells the BoltText that is running what to do.
+pub fn hand_over(pipe: &str, text: &str) -> Answer {
     let name = wide(pipe);
     unsafe {
         let pipe = loop {
@@ -405,8 +420,10 @@ pub fn hand_over(pipe: &str, text: &str) -> bool {
             if pipe != INVALID_HANDLE_VALUE {
                 break pipe;
             }
-            if GetLastError() != ERROR_PIPE_BUSY || WaitNamedPipeW(name.as_ptr(), 2000) == 0 {
-                return false;
+            match GetLastError() {
+                ERROR_PIPE_BUSY if WaitNamedPipeW(name.as_ptr(), 2000) != 0 => {}
+                ERROR_ACCESS_DENIED => return Answer::Refused,
+                _ => return Answer::Nobody,
             }
         };
         // Only the program the person has just started may let another one come to the front.
@@ -418,7 +435,7 @@ pub fn hand_over(pipe: &str, text: &str) -> bool {
         let mut written = 0;
         let done = WriteFile(pipe, bytes.as_ptr(), bytes.len() as u32, &mut written, ptr::null_mut()) != 0;
         CloseHandle(pipe);
-        done
+        if done { Answer::Taken } else { Answer::Nobody }
     }
 }
 
@@ -468,18 +485,18 @@ mod tests {
     fn a_second_bolttext_hands_its_files_to_the_first() {
         let pipe = format!(r"\\.\pipe\bolttext-test-{}", std::process::id());
         let files = "C:\\тексты\\письмо маме.txt\nb.md";
-        assert!(!hand_over(&pipe, files), "nobody is there yet");
+        assert_eq!(hand_over(&pipe, files), Answer::Nobody);
         let (tell, hear) = mpsc::channel();
         listen(&pipe, move |files| tell.send(files).unwrap());
         for round in 0..3 {
             let sent = (0..100).any(|_| {
                 std::thread::sleep(Duration::from_millis(5));
-                hand_over(&pipe, files)
+                hand_over(&pipe, files) == Answer::Taken
             });
             assert!(sent, "round {round}");
             assert_eq!(hear.recv_timeout(Duration::from_secs(5)).unwrap(), files);
         }
-        assert!(hand_over(&pipe, ""), "without files it only comes to the front");
+        assert_eq!(hand_over(&pipe, ""), Answer::Taken, "without files it only comes to the front");
         assert!(hear.recv_timeout(Duration::from_secs(5)).unwrap().trim().is_empty());
     }
 

@@ -54,10 +54,12 @@ fn for_mac(text: &str) -> String {
     let words = [
         ("in Explorer", "in the Finder"),
         ("в Проводнике", "в Finder"),
-        ("the recycle bin", "the Trash"),
+        ("the Recycle Bin", "the Trash"),
         ("**File → Quit**", "**BoltText → Quit BoltText**"),
         ("**Файл → Выход**", "**BoltText → Завершить BoltText**"),
         ("`Ctrl`", "`⌘`"),
+        ("`Shift+Alt`", "`⇧⌥`"),
+        ("`Alt`", "`⌥`"),
     ];
     let text = words.iter().fold(text.to_string(), |text, (theirs, ours)| text.replace(theirs, ours));
     let mut out = String::with_capacity(text.len());
@@ -66,7 +68,11 @@ fn for_mac(text: &str) -> String {
         if n > 0 {
             out.push('`');
         }
-        if n % 2 == 1 && part.starts_with("Ctrl+") { out.push_str(&mac_key(part)) } else { out.push_str(part) }
+        if n % 2 == 1 && (part.starts_with("Ctrl+") || part.starts_with("Alt+")) {
+            out.push_str(&mac_key(part))
+        } else {
+            out.push_str(part)
+        }
     }
     let menu = |line: &str| {
         if line.starts_with("- **The menu**") {
@@ -82,7 +88,8 @@ fn for_mac(text: &str) -> String {
 
 /// `Ctrl+R` replaces on Windows, and ⌥⌘F does on a Mac: the key of the same command.
 fn mac_key(key: &str) -> String {
-    let ours = crate::commands::same_on_mac(&key.to_lowercase().replace('+', "-"));
+    let named = key.to_lowercase().replace('+', "-").replace('↑', "up").replace('↓', "down");
+    let ours = crate::commands::same_on_mac(&named);
     let mut signs = String::new();
     let (mut rest, mut held) = (ours.as_str(), Vec::new());
     while let Some((modifier, after)) =
@@ -94,6 +101,11 @@ fn mac_key(key: &str) -> String {
     for (modifier, sign) in [("ctrl", '⌃'), ("alt", '⌥'), ("shift", '⇧'), ("cmd", '⌘')] {
         signs.extend(held.contains(&modifier).then_some(sign));
     }
+    let rest = match rest {
+        "up" => "↑",
+        "down" => "↓",
+        rest => rest,
+    };
     signs + &if rest.chars().count() == 1 { rest.to_uppercase() } else { rest[..1].to_uppercase() + &rest[1..] }
 }
 
@@ -127,11 +139,12 @@ mod tests {
     #[test]
     fn the_guide_of_a_mac_names_its_keys() {
         assert_eq!(for_mac("Press `Ctrl+Shift+P` or `F1`, `Ctrl+Tab`, `Ctrl`."), "Press `⇧⌘P` or `F1`, `⌃Tab`, `⌘`.");
+        assert_eq!(for_mac("`Ctrl+Shift+↑`, `Alt+J`, `Shift+Alt`, `Alt`"), "`⌃⌘↑`, `⌥⌘G`, `⇧⌥`, `⌥`");
         for text in
             [include_str!("../../assets/guide/bolttext.en.md"), include_str!("../../assets/guide/bolttext.ru.md")]
         {
             let ours = for_mac(text);
-            for word in ["Ctrl", "Explorer", "Проводник", "F10", "recycle"] {
+            for word in ["Ctrl", "Alt", "Explorer", "Проводник", "F10", "Recycle"] {
                 assert!(!ours.contains(word), "{word}");
             }
             assert_eq!(ours.lines().count(), text.lines().count());

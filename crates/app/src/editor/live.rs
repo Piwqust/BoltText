@@ -3,13 +3,13 @@
 //! Marks are hidden until the caret comes up to them. The heights of lines do not depend on the caret, so
 //! that nothing jumps while it moves.
 
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use bolttext_core::{
     markdown::{self, Alert, Align, Doc, Inline, InlineKind, Line, LineKind, MetaForm, Part, Row as TableRow},
     syntax::Span,
 };
-use gpui_kit::{Hsla, RenderImage, Rgba, SharedString, assets::IconName};
+use gpui_kit::{Hsla, RenderImage, Rgba, ShapedLine, SharedString, assets::IconName};
 
 use super::{
     drawn::{Closed, Panel, Shown},
@@ -43,6 +43,8 @@ pub struct Ways {
     pub hint: bool,
     /// What stands under this heading is not shown.
     pub folded: bool,
+    /// How many tasks under this heading are done, and how many there are.
+    pub tasks: Option<(usize, usize)>,
 }
 
 pub struct Source<'a> {
@@ -64,6 +66,8 @@ pub struct Source<'a> {
     /// The pictures in the line, in their order.
     pub pictures: &'a [Picture],
     pub ways: Ways,
+    /// Addresses that lead nowhere.
+    pub lost: &'a HashSet<String>,
     /// The line is the first of a block that is shown finished, not as it is written.
     pub closed: Option<Closed>,
     /// What stands under the last line of a block that is being written, and what is wrong in it.
@@ -222,10 +226,24 @@ impl Env<'_> {
                 let open = self.inline(&mut flow, s, s.doc.inlines(s.number), body..len, style, width);
                 let block = self.block(flow, left, above, Rows { along, ..rows(height) });
                 out.height = above + block.height() + (below * line_height).round();
+                let end = block.spot(len);
+                let mut x = end.x + em * 0.4;
                 if s.ways.folded {
-                    let end = block.spot(len);
                     let line = Box::new(self.word("…", &Style { colour: self.look.soft, ..style }));
-                    out.marks.push(Mark::Label { x: end.x + em * 0.4, y: end.y, height: end.height, line });
+                    let wide = f32::from(line.width());
+                    out.marks.push(Mark::Label { x, y: end.y, height: end.height, line });
+                    x += wide + em * 0.2;
+                }
+                if let Some((done, all)) = s.ways.tasks {
+                    let small = Style::new(Face::Text, size, self.look.soft).sized(0.82);
+                    let line = Box::new(self.word(&format!("{done}/{all}"), &small));
+                    // It stands on the line of the title, however much smaller it is.
+                    let stand = |line: &ShapedLine| f32::from(line.ascent - line.descent) / 2.0;
+                    let y = (end.y + stand(&self.word("0", &style)) - stand(&line)).round();
+                    x += em * 0.2;
+                    if x + f32::from(line.width()) <= left + width + self.margin {
+                        out.marks.push(Mark::Label { x, y, height: end.height, line });
+                    }
                 }
                 out.blocks.push(block);
                 self.bubble(&mut out, open);
@@ -548,9 +566,15 @@ impl Env<'_> {
                     InlineKind::Key => {
                         style = Style { plate: Some(Plate::Key), weight: 500.0, ..style.sized(0.82) };
                     }
-                    InlineKind::Link(_) | InlineKind::Url(_) if !is_mark => {
-                        style.colour = self.look.accent;
-                        style.underline = Some(self.look.accent.opacity(0.35));
+                    InlineKind::Link(url) | InlineKind::Url(url) if !is_mark => {
+                        // Not while its address is being written.
+                        let lost = !open && s.doc.urls.get(url as usize).is_some_and(|url| s.lost.contains(url));
+                        let (colour, line) = if lost {
+                            (self.look.soft, self.look.red.opacity(0.55))
+                        } else {
+                            (self.look.accent, self.look.accent.opacity(0.35))
+                        };
+                        (style.colour, style.underline) = (colour, Some(line));
                     }
                     InlineKind::Image(_) | InlineKind::Picture(_) => {
                         let make = |picture: &Picture| self.picture(s.doc, inline, picture, room, alone);
@@ -816,7 +840,8 @@ impl Env<'_> {
             let rect = Rect { x: left, y: 0.0, w: whole, h: out.height };
             out.marks.push(Mark::Plate { rect, colour: self.look.panel, radii: [8.0, 8.0, 0.0, 0.0] });
         }
-        if !last || row == TableRow::Head {
+        // The last row has its line too, or an empty one would not be seen at all.
+        if !last || row == TableRow::Head || cells.iter().all(|cell| s.text[cell.clone()].trim().is_empty()) {
             out.marks.push(Mark::Plate {
                 rect: Rect { x: left, y: out.height - thick, w: whole, h: thick },
                 colour,
@@ -825,25 +850,31 @@ impl Env<'_> {
         }
     }
 
+    /// How wide what stands in each cell of a row is, and its longest word.
+    pub fn cells(&self, count: usize, row: &Source<'_>, room: f32) -> Vec<(f32, f32)> {
+        let head = matches!(row.line.kind, LineKind::Table { row: TableRow::Head, .. });
+        let style = Style {
+            weight: if head { 600.0 } else { 400.0 },
+            ..Style::new(Face::Text, self.ty.text_size, self.look.ink)
+        };
+        let cells = markdown::cells(row.text, row.line.prefix as usize).into_iter().take(count);
+        let width = |cell: Range<usize>| {
+            let (flow, ..) = self.cell_flow(row, cell.clone(), cell, style, room);
+            let rows = Rows { width: None, height: 1.0, hang: false, along: Along::Start };
+            let block = self.block(flow, 0.0, 0.0, rows);
+            (block.width().ceil() + 1.0, block.longest_word().ceil() + 1.0)
+        };
+        cells.map(width).collect()
+    }
+
     /// How wide the columns of a table are: as wide as what they hold, or squeezed into the page.
-    pub fn columns<'a>(&self, count: usize, rows: impl Iterator<Item = Source<'a>>, room: f32) -> Vec<f32> {
-        let mut widths = vec![0.0_f32; count];
-        for row in rows {
-            let head = matches!(row.line.kind, LineKind::Table { row: TableRow::Head, .. });
-            let style = Style {
-                weight: if head { 600.0 } else { 400.0 },
-                ..Style::new(Face::Text, self.ty.text_size, self.look.ink)
-            };
-            for (width, cell) in widths.iter_mut().zip(markdown::cells(row.text, row.line.prefix as usize)) {
-                let (flow, ..) = self.cell_flow(&row, cell.clone(), cell, style, room);
-                let block =
-                    self.block(flow, 0.0, 0.0, Rows { width: None, height: 1.0, hang: false, along: Along::Start });
-                *width = width.max(block.width().ceil() + 1.0);
-            }
-        }
+    pub fn columns(&self, widths: Vec<(f32, f32)>, room: f32) -> Vec<f32> {
         let (least, cell) = (self.ty.text_size * 2.5, self.cell_room());
-        widths.iter_mut().for_each(|w| *w = w.max(least) + cell.0 * 2.0);
-        squeeze(&mut widths, room);
+        let with_room = |width: f32| width.max(least) + cell.0 * 2.0;
+        // An address is a word too, and may be longer than the page.
+        let words: Vec<f32> = widths.iter().map(|w| with_room(w.1).min(room * 0.4)).collect();
+        let mut widths: Vec<f32> = widths.iter().map(|w| with_room(w.0)).collect();
+        squeeze(&mut widths, &words, room);
         widths
     }
 }
@@ -863,11 +894,24 @@ fn given([r, g, b, a]: [u8; 4]) -> Hsla {
     Rgba { r: part(r), g: part(g), b: part(b), a: part(a) }.into()
 }
 
-/// Takes room from the widest columns until all of them fit.
-fn squeeze(widths: &mut [f32], room: f32) {
+/// Takes room from the widest columns until all of them fit. As long as that is possible none becomes narrower than its
+/// longest word.
+fn squeeze(widths: &mut [f32], words: &[f32], room: f32) {
     let total: f32 = widths.iter().sum();
     if total <= room || widths.is_empty() {
         return;
+    }
+    if words.iter().sum::<f32>() <= room {
+        // The width that no column may exceed, unless it has a longer word.
+        let within =
+            |most: f32| widths.iter().zip(words).map(move |(width, word)| width.min(most).max(word.min(*width)));
+        let (mut fits, mut too_much) = (0.0, room);
+        for _ in 0..24 {
+            let middle = (fits + too_much) / 2.0;
+            *(if within(middle).sum::<f32>() <= room { &mut fits } else { &mut too_much }) = middle;
+        }
+        let narrower: Vec<f32> = within(fits).map(f32::floor).collect();
+        return widths.copy_from_slice(&narrower);
     }
     let mut sorted = widths.to_vec();
     sorted.sort_by(f32::total_cmp);
@@ -891,11 +935,17 @@ mod tests {
 
     #[test]
     fn wide_tables_are_squeezed_by_their_widest_columns() {
-        let mut widths = [100.0, 900.0, 700.0];
-        squeeze(&mut widths, 700.0);
-        assert_eq!(widths, [100.0, 300.0, 300.0]);
-        let mut narrow = [100.0, 200.0];
-        squeeze(&mut narrow, 700.0);
-        assert_eq!(narrow, [100.0, 200.0]);
+        let squeezed = |widths: &[f32], words: &[f32], room: f32| {
+            let mut widths = widths.to_vec();
+            squeeze(&mut widths, words, room);
+            widths.iter().map(|width| width.round()).collect::<Vec<_>>()
+        };
+        let near = |widths: Vec<f32>, wanted: &[f32]| widths.iter().zip(wanted).all(|(a, b)| (a - b).abs() <= 1.0);
+        assert!(near(squeezed(&[100.0, 900.0, 700.0], &[50.0; 3], 700.0), &[100.0, 300.0, 300.0]));
+        assert_eq!(squeezed(&[100.0, 200.0], &[50.0; 2], 700.0), [100.0, 200.0]);
+        // A long word keeps its column wide, and the others give way.
+        assert!(near(squeezed(&[60.0, 500.0, 500.0], &[60.0, 300.0, 50.0], 500.0), &[60.0, 300.0, 140.0]));
+        // Where the words alone are too wide all give way as before.
+        assert_eq!(squeezed(&[400.0, 400.0], &[300.0; 2], 400.0), [200.0, 200.0]);
     }
 }

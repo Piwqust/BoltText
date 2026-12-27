@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write as _},
     path::{Path, PathBuf},
     sync::{
-        Condvar, Mutex, PoisonError,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::SystemTime,
@@ -14,7 +14,11 @@ use std::{
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{Charset, LineEnding, Writer};
+use crate::{
+    encoding::{Charset, LineEnding, Writer},
+    load::{self, Source},
+    markdown::{Doc, Syntax},
+};
 
 /// A text larger than this is shown as bytes: it would take several times its size in memory.
 const MOST_TEXT: u64 = 3 << 30;
@@ -105,6 +109,8 @@ pub struct OpenedText {
     pub readonly: bool,
     /// Saving writes some letters with other bytes than they have now: the encoding has two ways to write them.
     pub damaged: bool,
+    /// What the text consists of as Markdown, if whoever has read it has looked at that already, and how.
+    pub markdown: Option<(Syntax, Arc<Doc>)>,
 }
 
 impl OpenedText {
@@ -117,8 +123,39 @@ impl OpenedText {
             stamp: Stamp { modified: None, len: text.len() as u64 },
             readonly: false,
             damaged: false,
+            markdown: None,
         }
     }
+}
+
+/// So much of a large file is shown until the rest is there: more than anybody reads by then.
+const BEGINNING: usize = 256 * 1024;
+
+/// The beginning of a large file, up to the end of a line. None: the file is small, or no text, or what its letters are
+/// can be told from the whole only.
+pub fn beginning(path: &Path, charset: Option<Charset>) -> Option<OpenedText> {
+    let file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if meta.len() < load::LARGE as u64 || meta.len() > MOST_TEXT {
+        return None;
+    }
+    let mut bytes = vec![0; BEGINNING];
+    let read = load::read_at(&file, 0, &mut bytes).ok()?;
+    bytes.truncate(read);
+    let charset = charset.map(|c| c.as_in(&bytes)).or_else(|| Charset::detect_plain(&bytes))?;
+    let text = charset.decode_beginning(&bytes)?;
+    // A line that ends with the piece may go on in the file.
+    let end = text.rfind('\n').map_or(text.len(), |at| at + 1);
+    let (text, ending) = LineEnding::take(text[..end].to_string());
+    Some(OpenedText {
+        rope: Rope::from_str(&text),
+        charset,
+        ending: ending.unwrap_or(LineEnding::native()),
+        stamp: Stamp::from_meta(&meta),
+        readonly: is_readonly(path, &meta),
+        damaged: false,
+        markdown: None,
+    })
 }
 
 /// Reads a file. `charset`: the person said how it is written; otherwise that is found out.
@@ -133,21 +170,31 @@ pub fn open(path: &Path, charset: Option<Charset>, home: Option<&str>) -> io::Re
         return Ok(Opened::Bytes { stamp });
     }
     // Too little memory is an answer, not the end of the program and of what is open in it.
-    bytes.try_reserve_exact((meta.len() as usize).saturating_sub(bytes.len()))?;
+    let len = meta.len() as usize;
+    bytes.try_reserve_exact(len.saturating_sub(bytes.len()))?;
+    let opened = |rope, charset, ending: Option<LineEnding>, damaged| {
+        let (ending, readonly) = (ending.unwrap_or(LineEnding::native()), is_readonly(path, &meta));
+        Ok(Opened::Text(OpenedText { rope, charset, ending, stamp, readonly, damaged, markdown: None }))
+    };
+    // The beginning of a large file mostly tells how the rest is written. Then the rest is read by all processors at once.
+    if len >= load::LARGE
+        && let Some(charset) = charset.map(|c| c.as_in(&bytes)).or_else(|| Charset::detect_plain(&bytes))
+        && let Some((rope, ending)) = load::load(Source::File(&file), len, charset)?
+    {
+        return opened(rope, charset, ending, false);
+    }
     file.read_to_end(&mut bytes)?;
     let Some(mut charset) = charset.map(|c| c.as_in(&bytes)).or_else(|| Charset::detect(&bytes, home)) else {
         return Ok(Opened::Bytes { stamp });
     };
+    if bytes.len() >= load::LARGE
+        && let Some((rope, ending)) = load::load(Source::Memory(&bytes), bytes.len(), charset)?
+    {
+        return opened(rope, charset, ending, false);
+    }
     let (text, damaged) = charset.decode(bytes);
     let (text, ending) = LineEnding::take(text);
-    Ok(Opened::Text(OpenedText {
-        rope: Rope::from_str(&text),
-        charset,
-        ending: ending.unwrap_or(LineEnding::native()),
-        stamp,
-        readonly: is_readonly(path, &meta),
-        damaged,
-    }))
+    opened(load::rope_of(&text), charset, ending, damaged)
 }
 
 #[cfg(windows)]
@@ -167,6 +214,8 @@ fn is_readonly(path: &Path, _: &fs::Metadata) -> bool {
 pub enum SaveError {
     /// The encoding has no place for this letter. Nothing was written.
     Letter(char),
+    /// Somebody else has written into the file meanwhile. Nothing was written.
+    Behind,
     Io(io::Error),
 }
 
@@ -180,6 +229,7 @@ impl std::fmt::Display for SaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Letter(letter) => write!(f, "the encoding has no “{letter}”"),
+            Self::Behind => f.write_str("another program has changed the file"),
             Self::Io(error) => error.fmt(f),
         }
     }
@@ -187,6 +237,18 @@ impl std::fmt::Display for SaveError {
 
 /// Writes the text. The old file stays whole until the new one is safely on the disk.
 pub fn save(path: &Path, rope: &Rope, charset: Charset, ending: LineEnding) -> Result<Stamp, SaveError> {
+    save_over(path, rope, charset, ending, None)
+}
+
+/// The same, but only as long as the file is still the one that is known: `was`. It is looked at when the new text is ready
+/// to take its place, for a long one is on its way for a while.
+pub fn save_over(
+    path: &Path,
+    rope: &Rope,
+    charset: Charset,
+    ending: LineEnding,
+    was: Option<Stamp>,
+) -> Result<Stamp, SaveError> {
     let path = &real(path);
     // From the very beginning: of two savings the later one is to stay.
     let _turn = Turn::wait_for(path);
@@ -199,6 +261,9 @@ pub fn save(path: &Path, rope: &Rope, charset: Charset, ending: LineEnding) -> R
     }
     if let Some(letter) = writer.finish(&mut bytes) {
         return Err(SaveError::Letter(letter));
+    }
+    if was.is_some_and(|was| Stamp::of(path).is_ok_and(|now| now != was)) {
+        return Err(SaveError::Behind);
     }
     put(path, &bytes)?;
     Ok(Stamp::of(path)?)
@@ -439,17 +504,7 @@ impl Bytes {
 
     pub fn read(&self, at: u64, count: usize) -> io::Result<Vec<u8>> {
         let mut out = vec![0; count.min(self.len.saturating_sub(at) as usize)];
-        let mut done = 0;
-        while done < out.len() {
-            #[cfg(windows)]
-            let read = std::os::windows::fs::FileExt::seek_read(&self.file, &mut out[done..], at + done as u64)?;
-            #[cfg(unix)]
-            let read = std::os::unix::fs::FileExt::read_at(&self.file, &mut out[done..], at + done as u64)?;
-            if read == 0 {
-                break;
-            }
-            done += read;
-        }
+        let done = load::read_at(&self.file, at, &mut out)?;
         out.truncate(done);
         Ok(out)
     }
@@ -487,6 +542,21 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "nothing is left beside the file");
+    }
+
+    #[test]
+    fn what_somebody_else_wrote_meanwhile_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "one").unwrap();
+        let opened = text(&path);
+        let again = |was| save_over(&path, &Rope::from_str("ours"), opened.charset, opened.ending, was);
+        fs::write(&path, "theirs, and longer").unwrap();
+        assert!(matches!(again(Some(opened.stamp)), Err(SaveError::Behind)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs, and longer");
+        let stamp = again(None).unwrap();
+        assert!(again(Some(stamp)).is_ok());
+        assert_eq!((fs::read_to_string(&path).unwrap(), count(&dir)), ("ours".into(), 1));
     }
 
     /// How many files are in the folder.

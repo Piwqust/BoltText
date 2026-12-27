@@ -24,7 +24,7 @@ impl Folds {
 }
 
 /// What stands under the heading in this line: up to the next one of the same or a higher level.
-fn section(doc: &Doc, line: usize, count: usize) -> Option<Range<usize>> {
+pub(super) fn section(doc: &Doc, line: usize, count: usize) -> Option<Range<usize>> {
     let at = doc.headings.binary_search_by_key(&line, |h| h.line).ok()?;
     let level = doc.headings[at].level;
     let end = doc.headings[at + 1..].iter().find(|h| h.level <= level).map_or(count, |h| h.line);
@@ -85,6 +85,21 @@ impl Editor {
         self.epoch += 1;
         cx.emit(EditorEvent::Moved);
         cx.notify();
+    }
+
+    /// The headings that are folded.
+    pub(super) fn folded_lines(&self) -> &[usize] {
+        &self.folds.lines
+    }
+
+    /// Of the headings in this part of the text just these are folded: they have changed their places.
+    pub(super) fn fold_only(&mut self, within: Range<usize>, lines: Vec<usize>) {
+        self.folds.lines.retain(|line| !within.contains(line));
+        self.folds.lines.extend(lines);
+        self.folds.lines.sort_unstable();
+        self.folds.lines.dedup();
+        self.refold();
+        self.epoch += 1;
     }
 
     pub(super) fn is_folded(&self, line: usize) -> bool {

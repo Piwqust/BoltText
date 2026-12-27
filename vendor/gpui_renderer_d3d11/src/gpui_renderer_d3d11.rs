@@ -5,10 +5,11 @@ mod directx_devices;
 mod directx_renderer;
 
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -41,8 +42,12 @@ impl D3D11Session {
     pub fn new(disable_direct_composition: bool) -> Result<Self> {
         // BoltText: the first frames do not wait for the graphics driver, see `take_over`. (Without
         // DirectComposition a window has only one swap chain: the change could be seen.)
+        let prepared = PREPARED.lock().ok().and_then(|mut thread| thread.take());
         let stand_in = (!disable_direct_composition)
-            .then(DirectXDevices::stand_in)
+            .then(|| match prepared.map(JoinHandle::join) {
+                Some(Ok(devices)) => devices,
+                _ => DirectXDevices::stand_in(),
+            })
             .and_then(ResultExt::log_err);
         let devices = match stand_in {
             Some(devices) => devices,
@@ -156,6 +161,17 @@ impl D3D11Session {
             on_recovered(&graphics);
             Ok(())
         }
+    }
+}
+
+/// BoltText: the stand-in that is being made for the first session.
+static PREPARED: Mutex<Option<JoinHandle<Result<DirectXDevices>>>> = Mutex::new(None);
+
+/// BoltText: begins to make the stand-in on a thread, for a session that is wanted soon. What there is to do before that, the
+/// fonts above all, takes as long, so that nobody waits for it.
+pub fn prepare() {
+    if let Ok(mut thread) = PREPARED.lock() {
+        *thread = Some(std::thread::spawn(DirectXDevices::stand_in));
     }
 }
 

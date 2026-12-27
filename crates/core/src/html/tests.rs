@@ -39,6 +39,48 @@ fn bare_addresses_lead_somewhere() {
 }
 
 #[test]
+fn notes_called_by_name_are_links() {
+    for (text, html) in [
+        ("[[План]]", "<a href=\"План.md\">План</a>"),
+        ("[[a b#Два слова|сюда]]!", "<a href=\"a%20b.md#два-слова\">сюда</a>!"),
+        ("[[#Два слова]]", "<a href=\"#два-слова\">#Два слова</a>"),
+        ("![[схема.png]]", "<img src=\"схема.png\" alt=\"схема.png\" />"),
+        ("![[План]] :tada:", "<a href=\"План.md\">План</a> 🎉"),
+        // Words in brackets of their own, and what only looks like a name.
+        ("[[1]](https://a.b/c)", "<a href=\"https://a.b/c\">[1]</a>"),
+        (
+            "[[1]](https://a.b/c \"x\") `[[2]](d.md)`",
+            "<a href=\"https://a.b/c\" title=\"x\">[1]</a> <code>[[2]](d.md)</code>",
+        ),
+        ("[[Да]](так думаю)", "<a href=\"Да.md\">Да</a>(так думаю)"),
+        ("[[1, 2], [3, 4]]", "[[1, 2], [3, 4]]"),
+        ("[[1], [2|*x*]]", "[[1], [2|<em>x</em>]]"),
+    ] {
+        // The writer of the parser puts letters beyond the Latin ones into codes.
+        let made = links_as_written(&made(text));
+        assert_eq!(made, format!("<p>{html}</p>\n"), "{text}");
+    }
+    let without = Body { marks: Marks { wiki: false, ..Marks::default() }, ..Body::default() };
+    assert_eq!(piece("[[a]] [[1]](b.md)", &without), "<p>[[a]] <a href=\"b.md\">[1]</a></p>\n");
+    let dir = tempfile::tempdir().unwrap();
+    let whole = piece("[[a b#C]]", &Body { folder: Some(dir.path().into()), ..Body::default() });
+    assert!(whole.contains("<a href=\"file:///") && whole.contains("/a%20b.md#c\">a b#C</a>"), "{whole}");
+    let (text, _) = for_pandoc("==[[a|b]]== [[c#D e]] ![[f.png]] ![[g|]] [[1, 2], [3]] [[1]](h.md)", &Marks::default());
+    assert_eq!(text, "[[b](a.md)]{.mark} [c#D e](c.md#d-e) ![f.png](f.png) [g](g.md) [[1, 2], [3]] [[1]](h.md)");
+}
+
+fn links_as_written(html: &str) -> String {
+    let mut out = String::new();
+    for (at, part) in html.split('"').enumerate() {
+        out.push_str(if at > 0 { "\"" } else { "" });
+        // `a%20b` stays: only what is no letter of the address itself was put in codes.
+        let plain = plain(&part.replace("%20", "%2520"));
+        out.push_str(&plain);
+    }
+    out
+}
+
+#[test]
 fn notes_are_gathered_at_the_end() {
     let html = made("One[^b] two[^a] again[^b].\n\n[^a]: first\n[^b]: second *b*\n[^c]: nobody\n\nLast.");
     let notes = html.find("<section class=\"notes\">").expect("notes");

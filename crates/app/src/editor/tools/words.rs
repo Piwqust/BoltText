@@ -80,7 +80,6 @@ impl Form {
             .filter_map(|at| {
                 let (word, title, places) = self.found.get(at)?;
                 let selected = at == self.selected;
-                let hover = look.hover;
                 Some(
                     div().px(u(5.0)).child(
                         div()
@@ -92,7 +91,12 @@ impl Form {
                             .gap(u(8.0))
                             .rounded(u(6.0))
                             .when(selected, |r| r.bg(look.pressed))
-                            .when(!selected, |r| r.hover(move |r| r.bg(hover)))
+                            .when(!selected, |r| {
+                                r.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                    this.selected = at;
+                                    cx.notify();
+                                }))
+                            })
                             .child(div().flex_1().min_w_0().truncate().child(marked(
                                 title.clone().into(),
                                 places,
@@ -213,7 +217,7 @@ impl Editor {
         {
             return;
         }
-        let (soft, hover) = (look.soft, look.hover);
+        let soft = look.soft;
         let name = div()
             .id("no-language")
             .occlude()
@@ -224,7 +228,8 @@ impl Editor {
             .rounded(px(6.0))
             .text_size(u(12.0))
             .text_color(look.faint)
-            .hover(move |b| b.bg(hover).text_color(soft))
+            .child(answer(false, look))
+            .hover(move |b| b.text_color(soft))
             .child(t("language", "язык"))
             .on_click(cx.listener(move |this, _, window, cx| this.ask_for_language(line, window, cx)));
         all.push(

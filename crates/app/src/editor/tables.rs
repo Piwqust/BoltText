@@ -6,6 +6,7 @@ use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
     markdown::{Doc, LineKind, Row, cells},
+    order::order,
 };
 use gpui_kit::Context;
 
@@ -76,7 +77,22 @@ fn width(text: &str) -> usize {
         .sum()
 }
 
+/// Where the words of a cell end in the lines that `Grid::write` has made: the number of the line, and the place in it.
+pub(super) fn end_of_cell(written: &[String], row: usize, column: usize) -> (usize, usize) {
+    let line = row + (row > 0) as usize;
+    let cell = cells(&written[line], 0).get(column).cloned().unwrap_or(0..0);
+    let text = &written[line][cell.clone()];
+    (line, if text.trim().is_empty() { cell.start + 1 } else { cell.start + text.trim_end().len() })
+}
+
 impl Grid {
+    /// A table of cells that come from elsewhere, all rows equally long.
+    pub fn of(rows: &[Vec<String>]) -> Self {
+        let rows: Vec<Vec<String>> =
+            rows.iter().map(|row| row.iter().map(|cell| for_cell(cell.trim())).collect()).collect();
+        Self { stands: vec![Stand::Unset; rows.first().map_or(0, Vec::len)], rows }
+    }
+
     pub fn columns(&self) -> usize {
         self.stands.len()
     }
@@ -117,6 +133,17 @@ impl Grid {
         let stand = self.stands.remove(from);
         self.stands.insert(to, stand);
     }
+
+    /// So many rows and columns at least.
+    fn grow(&mut self, rows: usize, columns: usize) {
+        if columns > self.columns() {
+            self.stands.resize(columns, Stand::Unset);
+            self.rows.iter_mut().for_each(|row| row.resize(columns, String::new()));
+        }
+        if rows > self.rows.len() {
+            self.rows.resize(rows, vec![String::new(); self.stands.len()]);
+        }
+    }
 }
 
 /// What may be done to a table with the mouse. Rows are counted from the head on.
@@ -131,6 +158,8 @@ pub(super) enum Change {
     /// From where to where, counted without the one that moves.
     MoveRow(usize, usize),
     MoveColumn(usize, usize),
+    /// The rows under the head by what stands in this column. `true`: the largest first.
+    Sort(usize, bool),
 }
 
 impl Editor {
@@ -147,10 +176,9 @@ impl Editor {
             let inside = cells(&text, doc.line(n).prefix as usize);
             inside.into_iter().map(|c| text[c].trim().to_string()).collect()
         };
-        let is_rule = |n: &usize| matches!(doc.line(*n).kind, LineKind::Table { row: Row::Rule, .. });
-        let rule = read(lines.clone().find(is_rule)?);
+        let rule = read(lines.clone().find(|n| is_rule(doc, *n))?);
         let mut stands: Vec<Stand> = rule.iter().map(|r| Stand::read(r)).collect();
-        let mut rows: Vec<Vec<String>> = lines.filter(|n| !is_rule(n)).map(read).collect();
+        let mut rows: Vec<Vec<String>> = lines.filter(|n| !is_rule(doc, *n)).map(read).collect();
         // What stands in a row behind the last column is not shown, but somebody has written it: the table grows by it.
         let used = |row: &Vec<String>| row.iter().rposition(|cell| !cell.is_empty()).map_or(0, |last| last + 1);
         let columns = rows.iter().map(used).max().unwrap_or(0).max(stands.len());
@@ -159,13 +187,24 @@ impl Editor {
         Some(Grid { rows, stands })
     }
 
-    /// The row and the column of the caret in the table with these lines.
-    fn place_in(&self, doc: &Doc, lines: &Range<usize>) -> Option<(usize, usize)> {
-        let line = self.caret_line();
+    /// What is read in the cells of the table with these lines, without the marks of Markdown. The head is row 0.
+    pub(super) fn table_words(&self, doc: &Doc, lines: Range<usize>) -> Vec<Vec<String>> {
+        let row = |n: usize| {
+            let (start, text) = (self.start_of(n), self.text_at(n));
+            let inside = cells(&text, doc.line(n).prefix as usize);
+            // In code a bar keeps its backslash.
+            let words = |cell| doc.words(n, start, &text, cell).trim().replace("\\|", "|");
+            inside.into_iter().map(words).collect()
+        };
+        lines.filter(|n| !is_rule(doc, *n)).map(row).collect()
+    }
+
+    /// The row and the column of a place in the table with these lines.
+    fn place_in(&self, doc: &Doc, lines: &Range<usize>, at: usize) -> Option<(usize, usize)> {
+        let line = self.rope().line_of(at);
         if !lines.contains(&line) || line == lines.start + 1 {
             return None;
         }
-        let at = self.selection.head;
         let column = self.cells_of(doc, line).iter().rposition(|c| c.start <= at).unwrap_or(0);
         Some((line - lines.start - (line > lines.start) as usize, column))
     }
@@ -176,7 +215,8 @@ impl Editor {
         let Some(lines) = self.table_lines(&doc, line) else { return };
         let Some(mut grid) = self.grid(&doc, lines.clone()) else { return };
         let (rows, columns) = (grid.rows.len(), grid.columns());
-        let mut place = self.place_in(&doc, &lines).unwrap_or((0, 0));
+        let mut place = self.place_in(&doc, &lines, self.selection.head);
+        let (row, column) = place.unwrap_or((0, 0));
         let follow = |at: usize, from: usize, to: usize| {
             if at == from {
                 to
@@ -191,32 +231,87 @@ impl Editor {
             }
             Change::NewRow(at) if at <= rows => {
                 grid.rows.insert(at, vec![String::new(); columns]);
-                place.0 = at;
+                place = Some((at, column));
             }
             Change::NewColumn(at) if at <= columns => {
                 grid.rows.iter_mut().for_each(|row| row.insert(at, String::new()));
                 grid.stands.insert(at, Stand::Unset);
-                place.1 = at;
+                place = Some((row, at));
             }
             Change::DeleteRow(at) if at < rows => {
                 grid.rows.remove(at);
-                place.0 = place.0.saturating_sub((place.0 > at) as usize);
+                place = place.map(|_| (row - (row > at) as usize, column));
             }
             Change::DeleteColumn(at) if at < columns => {
                 grid.rows.iter_mut().for_each(|row| drop(row.remove(at)));
                 grid.stands.remove(at);
-                place.1 = place.1.saturating_sub((place.1 > at) as usize);
+                place = place.map(|_| (row, column - (column > at) as usize));
             }
             Change::MoveRow(from, to) if from < rows && to < rows && from != to => {
                 grid.move_row(from, to);
-                place.0 = follow(place.0, from, to);
+                place = place.map(|_| (follow(row, from, to), column));
             }
             Change::MoveColumn(from, to) if from < columns && to < columns && from != to => {
                 grid.move_column(from, to);
-                place.1 = follow(place.1, from, to);
+                place = place.map(|_| (row, follow(column, from, to)));
+            }
+            Change::Sort(by, down) if by < columns => {
+                let cell = |mut row: Vec<String>| if by < row.len() { row.swap_remove(by) } else { String::new() };
+                let words = self.table_words(&doc, lines.clone()).into_iter().skip(1);
+                let order = order(&words.map(cell).collect::<Vec<_>>(), down);
+                if order.is_sorted() {
+                    return;
+                }
+                let mut old: Vec<_> = grid.rows.drain(1..).collect();
+                grid.rows.extend(order.iter().map(|n| std::mem::take(&mut old[*n])));
+                // The caret goes with its row.
+                let now = order.iter().position(|n| n + 1 == row).map_or(0, |at| at + 1);
+                place = place.map(|_| (now, column));
             }
             _ => return,
         }
+        self.write_table(&doc, lines, &grid, place, cx);
+    }
+
+    /// Puts rows of cells over those of the table with these lines, from the cell where the selection begins to the right and
+    /// down. The table grows if it has to. False: there is no such cell.
+    pub(super) fn fill_cells(
+        &mut self,
+        doc: &Doc,
+        lines: Range<usize>,
+        new: &[Vec<String>],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let from = self.place_in(doc, &lines, self.selection.range().start);
+        let (Some((row, column)), Some(mut grid)) = (from, self.grid(doc, lines.clone())) else { return false };
+        let mut last = (row, column);
+        for (down, cells) in new.iter().enumerate() {
+            for (right, text) in cells.iter().enumerate() {
+                let (row, column, text) = (row + down, column + right, for_cell(text.trim()));
+                // Nothing needs no room of its own.
+                if !text.is_empty() {
+                    grid.grow(row + 1, column + 1);
+                }
+                if let Some(cell) = grid.rows.get_mut(row).and_then(|row| row.get_mut(column)) {
+                    *cell = text;
+                    last = (row, column);
+                }
+            }
+        }
+        self.write_table(doc, lines, &grid, Some(last), cx);
+        true
+    }
+
+    /// Writes a table anew in place of the lines it had. The caret goes into the cell of this row and column; without one it
+    /// stays where it is in the text.
+    fn write_table(
+        &mut self,
+        doc: &Doc,
+        lines: Range<usize>,
+        grid: &Grid,
+        place: Option<(usize, usize)>,
+        cx: &mut Context<Self>,
+    ) {
         let prefix = doc.line(lines.start).prefix as usize;
         let start = self.start_of(lines.start) + prefix;
         let range = start..self.end_of(lines.end - 1);
@@ -226,16 +321,27 @@ impl Editor {
         }
         let lead = doc.lead(lines.start, &self.text_at(lines.start));
         let written = grid.write();
-        let (row, column) = (place.0.min(grid.rows.len() - 1), place.1.min(grid.columns() - 1));
-        let line = row + (row > 0) as usize;
-        let before: usize = written[..line].iter().map(|l| l.len() + 1 + lead.len()).sum();
-        let cell = cells(&written[line], 0).get(column).cloned().unwrap_or(0..0);
-        let text = &written[line][cell.clone()];
-        let end = if text.trim().is_empty() { cell.start + 1 } else { cell.start + text.trim_end().len() };
-        let after = Selection::caret(start + before + end);
-        self.replace(range, &written.join(&format!("\n{lead}")), after, Doing::Other, cx);
+        let new = written.join(&format!("\n{lead}"));
+        let Selection { anchor, head } = self.selection;
+        let after = match place.or(range.contains(&head).then_some((0, 0))) {
+            Some((row, column)) => {
+                let (line, end) = end_of_cell(&written, row.min(grid.rows.len() - 1), column.min(grid.columns() - 1));
+                let before: usize = written[..line].iter().map(|l| l.len() + 1 + lead.len()).sum();
+                Selection::caret(start + before + end)
+            }
+            None => {
+                let follow = |at: usize| if at >= range.end { at - range.len() + new.len() } else { at.min(start) };
+                Selection { anchor: follow(anchor), head: follow(head) }
+            }
+        };
+        self.replace(range, &new, after, Doing::Other, cx);
         self.bring = None;
     }
+}
+
+/// `| --- | :-: |`
+fn is_rule(doc: &Doc, line: usize) -> bool {
+    matches!(doc.line(line).kind, LineKind::Table { row: Row::Rule, .. })
 }
 
 #[cfg(test)]
@@ -250,6 +356,21 @@ mod tests {
     fn columns_stand_under_each_other() {
         let table = grid(&[&["a", "длинно", "x"], &["日本", "", "yy"]], &[Stand::Unset, Stand::Center, Stand::Right]);
         assert_eq!(table.write(), ["| a    | длинно |   x |", "| ---- | :----: | --: |", "| 日本 |        |  yy |"]);
+    }
+
+    #[test]
+    fn a_table_grows_and_knows_its_cells() {
+        let mut table = Grid::of(&[vec![" a ".into(), "b|c".into()], vec!["1\n2".into(), String::new()]]);
+        assert_eq!(table.write(), ["| a       | b\\|c |", "| ------- | ---- |", "| 1<br/>2 |      |"]);
+        table.grow(3, 3);
+        assert_eq!((table.rows.len(), table.columns(), table.rows[2].len()), (3, 3, 3));
+        let written = table.write();
+        let before = |row, column| {
+            let (line, end) = end_of_cell(&written, row, column);
+            written[line][..end].to_string()
+        };
+        assert!(before(0, 0).ends_with(" a") && before(0, 1).ends_with("b\\|c"), "{written:?}");
+        assert!(before(1, 0).ends_with("1<br/>2") && before(2, 2).ends_with("| "), "{written:?}");
     }
 
     #[test]

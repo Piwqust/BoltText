@@ -25,7 +25,8 @@ PlantUML, flowchart, sequence and Vega-Lite: they are drawn by the program itsel
 
 - `/` in an empty paragraph lists every kind of block.
 - Selected text gets a small bar with its formats.
-- Tables, pictures and links have tools of their own, right beside them.
+- Tables, pictures and links have tools of their own, right beside them. A table can be sorted, and cells from Excel pasted into it.
+- `[[` finds a note by its name, links that lead nowhere are marked, and `Ctrl+Alt+B` shows what links to the open file.
 - Text pasted from a browser or from Word turns into Markdown.
 - `Ctrl+E` shows the source.
 
@@ -35,13 +36,14 @@ Notes, code, logs, subtitles, settings, a letter from 1996. BoltText finds out t
 and DOS code pages, KOI8-R, Shift JIS, GB18030 and more. **When you save, everything you did not touch stays as it was**: the
 encoding, the byte order mark, every line break. What turns out not to be text is shown byte by byte.
 
-| File | Until you can read it | One frame while scrolling |
-| --- | --- | --- |
-| Log, 638 MB, 5 million lines | 0.95 s | 1.7 ms |
-| JSON, 124 MB on a single line | 0.18 s | 1.5 ms |
-| Markdown, 1 MB, with formulas and diagrams | under 0.05 s | 1.5 ms |
+| File | First pages | All of it | One frame while scrolling |
+| --- | --- | --- | --- |
+| Log, 643 MB, 5.7 million lines | 0.07 s | 0.14 s | 1.5 ms |
+| JSON, 161 MB on a single line | 0.07 s | 0.08 s | 1.4 ms |
+| Markdown, 12 MB | 0.07 s | 0.2 s | 1.5 ms |
+| Markdown, 1 MB, with formulas and diagrams | 0.04 s | 0.04 s | 0.9 ms |
 
-<sub>BoltText 0.2 on Windows 11 with a Core i9-14900K. How it is measured, and why it is fast: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).</sub>
+<sub>December 2026, Windows 11 with a Core i9-14900K. How it is measured, and why it is fast: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).</sub>
 
 After its window is closed the program waits in memory with next to nothing, 1.6 MB, so that the next file is on the screen in
 less than a tenth of a second. You can switch that off.
@@ -81,13 +83,13 @@ From a terminal, `bolttext notes.md` opens a file in the window you have, and `b
 | `Ctrl+F`, `Ctrl+Shift+F` | find in the text, in all files of the folder |
 | `Ctrl+J`, `Ctrl+K` | files, table of contents |
 | `Ctrl+E` | finished look or source |
+| `Alt` + click, `Alt+J` | one more caret, the next same word |
 | `Ctrl` + click | open a link, look at a picture or a diagram up close |
 
 On a Mac it is `⌘`. Every key can be changed in the settings.
 
 ## What it does not do
 
-- Several cursors at once.
 - Pictures from the internet: they are shown as a frame with the address. BoltText never goes online.
 - Word, OpenDocument, EPUB and LaTeX need [Pandoc](https://pandoc.org) for export. HTML works without it, and PDF with any browser of
   the Chrome family.

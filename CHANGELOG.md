@@ -5,6 +5,84 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+### Added
+
+- Several carets at once: `Alt` and a click, `Ctrl+Alt+↑` and `Ctrl+Alt+↓`, `Alt+J` for the next same word, `Ctrl+F2` for all of
+  them, a rectangle with `Shift+Alt` and the mouse. What was written at all of them is taken back in one step.
+- `Ctrl+Shift+↑` and `Ctrl+Shift+↓` move a whole section of a Markdown text, with everything under its heading.
+- While a link is written BoltText offers the files of the folder, and after `#` the headings of the file. `[[` finds a note by its
+  name or title and writes an ordinary link to it. `[[Note]]` and `[[Note|words]]`, as Obsidian writes them, are links too.
+- A link to a file or a heading that is not there is grey with a red line. `Ctrl` and a click on a link to a missing note offers to
+  create it.
+- `Ctrl+Alt+B` lists the notes that link to the open file, with the words around each link.
+- Tables: a column can be sorted, numbers by size and dates by day. Cells from Excel or Google Sheets are pasted as a table or over
+  the cells of one. Text with tabs, semicolons or commas can be turned into a table, and a table copied as CSV.
+- A heading says how many of the tasks under it are done, 3/7. Finished tasks can be moved to the end of their list.
+- While you scroll, the heading you are under stays at the top edge if the contents are hidden, and the contents follow what you read.
+- JSON can be laid out line by line and put into one line again, from the menu of the right button or the list of commands. Only the
+  blanks between its parts change. A `.jsonl` file is laid out in a tab beside it and stays as it is.
+- Settings say what you have changed: a dot after the name, which takes the change back when you click it, and a page **Changed by
+  you** with all of them.
+- When BoltText ended right after its last start, it opens without the tabs and offers to open them.
+
+### Changed
+
+- BoltText starts about a quarter faster when it is not waiting in memory.
+- The side panel, the themes and the contents slide in and out without the text being laid out again, and turn back on the way if you
+  change your mind. Switches and the mark in the contents move softly. With animations switched off, in BoltText or in the system,
+  everything is there at once.
+- Buttons, rows and tabs answer the pointer and the press softly. The list of commands, the search field, menus and cards do not only
+  come in softly, they leave so too.
+- A tab you drag stays under your hand, and its neighbours make room for it. When a tab is closed, the others close the gap.
+- Folders in the panel, the places found and the contents unfold smoothly, and the rows below make room. The tick of a task is drawn
+  under your hand.
+- One theme goes over into the next, also while you only move the pointer along the list of themes.
+- The open file lies on a quiet grey ground in the panel, not in red letters.
+- A click on "CRLF" or "LF" at the bottom no longer changes anything by itself: it lets you choose.
+- Lists have one highlight for the keys and the mouse together. "Find file" shows the files in the same order every time: the nearest
+  first, by their names.
+- `Enter` never presses a red button: an answer that costs something for good has to be pressed itself.
+- In a narrow or low window the search field, the list of commands and the start page fit in, and the status bar leaves out what has
+  no room. Messages appear at the bottom right and cover neither tabs nor contents.
+- A large file shows its first pages at once, Markdown with its looks, and the rest is read behind them. All of it is there several
+  times sooner than before: several cores of the processor read it together.
+- In code `Ctrl+D` selects a word, and pressed again the next same one too.
+- Letters appear several times sooner in code and in `.jsonl` files. A large table or a long block of code no longer lags behind the
+  keys, and writing in a very long Markdown text keeps the processor far less busy.
+- Commands and settings are found by what you want: "bigger", "dark mode", with a letter wrong or on the wrong keyboard. The list of
+  commands begins with those you used last and those most people come for.
+- Tabs give way to each other and keep their names readable. When there are too many, an arrow beside them lists all.
+- `Ctrl+Shift+F` and `Ctrl+Shift+E` always lead into the panel, and `Escape` leads back into the text. The places found in a folder
+  can be walked through with the arrows and opened with `Enter`.
+- The first lines of a text and the places found no longer hide under the search field. `Tab` goes from there straight to
+  "Replace with", `F3` goes on finding after the field is closed, and replacing says how many places it was.
+- If another program has changed a file, `Enter` no longer writes over it: saving a copy comes first, and your text replaces the other
+  only when you say so.
+- The name that is taken can be mended where you typed it: the question stays open and says what is wrong.
+- `Ctrl+0` gives the text its usual size back.
+- No bright frames around buttons, fields and the chosen theme.
+
+### Fixed
+
+- Among the dark themes the window went back into the light as soon as the pointer left the list.
+- The hint on an empty page was cut off beside an open panel and the themes.
+- The bar over a column of a table stayed when the mouse went from it straight out of the text.
+- Two BoltText running at once, one of them as administrator for instance, could throw away each other's unsaved texts. Now each has
+  its own, and what is left of the other comes back.
+- When BoltText started together with Windows, its first window was too large and forgot its place and size.
+- `Ctrl+Z` right after a start took back all that had not been saved the last time.
+- `Ctrl+Z` after reading a file in another encoding, or after another program had changed it, left the new encoding and line endings
+  for the old text.
+- Unsaved texts came back also when the list of open files could not be written or read, or when another program held a draft.
+- Renaming a file in the side panel could leave its tab with the old name when the letters were large and small, or while it was
+  being saved.
+- What was written into the page of help was not kept.
+- A file on its way from a slow disk could be exported or copied before all of it was there.
+- Bytes that are no letters became others when they were cut and pasted in the same file.
+- Shortcuts with signs, such as `Ctrl+,` and `Ctrl+/`, work with the Russian keyboard too.
+- An open menu stayed over whatever a shortcut opened. `Enter` after a new name in the side panel no longer opens the file as well.
+- The search in a folder told 500 places in a file where there were more.
+
 ## [0.4.0] - 2026-12-24
 
 The first version for everybody: a fast, native editor for Markdown and any other text, on Windows, macOS and Linux.

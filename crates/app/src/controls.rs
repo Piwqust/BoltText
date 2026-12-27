@@ -13,6 +13,7 @@ use gpui_kit::{
         button::Button,
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu as _, PopupMenuItem},
+        tooltip::Tooltip,
     },
     div,
     prelude::FluentBuilder as _,
@@ -21,7 +22,8 @@ use gpui_kit::{
 
 use crate::{
     i18n,
-    theme::{look, u},
+    motion::{Plate, Touched as _},
+    theme::{look, mix, u},
     ui::icon,
 };
 
@@ -32,6 +34,17 @@ pub const WIDTH: f32 = 236.0;
 
 /// A name, a quiet line under it if it needs one, and the control.
 pub fn row(name: impl Into<SharedString>, about: Option<SharedString>, control: impl IntoElement, cx: &App) -> Div {
+    marked_row(name, None, about, control, cx)
+}
+
+/// The same with something small after the name.
+pub fn marked_row(
+    name: impl Into<SharedString>,
+    mark: Option<AnyElement>,
+    about: Option<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
     let look = look(cx);
     div()
         .flex()
@@ -39,7 +52,7 @@ pub fn row(name: impl Into<SharedString>, about: Option<SharedString>, control: 
         .gap(u(24.0))
         .py(u(8.0))
         .min_h(u(46.0))
-        .child(label(name, about, cx).flex_1().min_w_0())
+        .child(label(name, mark, about, cx).flex_1().min_w_0())
         .child(div().flex_none().child(control))
         .text_color(look.ink)
 }
@@ -47,20 +60,30 @@ pub fn row(name: impl Into<SharedString>, about: Option<SharedString>, control: 
 /// The same with the control under the words: for what is wide.
 pub fn tall_row(
     name: impl Into<SharedString>,
+    mark: Option<AnyElement>,
     about: Option<SharedString>,
     control: impl IntoElement,
     cx: &App,
 ) -> Div {
-    div().flex().flex_col().gap(u(10.0)).py(u(10.0)).child(label(name, about, cx)).child(control)
+    div().flex().flex_col().gap(u(10.0)).py(u(10.0)).child(label(name, mark, about, cx)).child(control)
 }
 
-fn label(name: impl Into<SharedString>, about: Option<SharedString>, cx: &App) -> Div {
+fn label(name: impl Into<SharedString>, mark: Option<AnyElement>, about: Option<SharedString>, cx: &App) -> Div {
     let look = look(cx);
     div()
         .flex()
         .flex_col()
         .gap(u(2.0))
-        .child(div().text_size(u(14.0)).line_height(relative(1.4)).child(name.into()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(4.0))
+                .text_size(u(14.0))
+                .line_height(relative(1.4))
+                .child(div().min_w_0().child(name.into()))
+                .children(mark),
+        )
         .when_some(about, |label, about| {
             label.child(div().text_size(u(12.5)).line_height(relative(1.45)).text_color(look.soft).child(about))
         })
@@ -70,10 +93,14 @@ pub fn switch(
     id: impl Into<ElementId>,
     on: bool,
     flip: impl Fn(bool, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
+    let id = id.into();
+    let part = crate::motion::share((id.clone(), "knob"), on, window, cx);
     let look = look(cx);
-    let ring = look.accent;
+    let ring = look.edge();
+    let off = mix(look.ink, look.paper, if look.dark { 0.22 } else { 0.2 });
     div()
         .id(id)
         .tab_index(0)
@@ -81,15 +108,15 @@ pub fn switch(
         .items_center()
         .w(u(36.0))
         .h(u(20.0))
-        .px(u(3.0))
+        // The track is 36 wide with a line around it, the knob 14.
+        .pl(u(3.0 + 14.0 * part))
         .rounded_full()
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .focus_visible(move |s| s.border_color(ring))
         .cursor_pointer()
-        .bg(if on { look.accent } else { look.ink.opacity(if look.dark { 0.22 } else { 0.2 }) })
-        .when(on, |track| track.justify_end())
-        .child(div().size(u(14.0)).rounded_full().bg(if on { look.on_accent } else { look.raised }))
+        .bg(mix(look.accent, off, part))
+        .child(div().size(u(14.0)).flex_none().rounded_full().bg(mix(look.on_accent, look.raised, part)))
         .on_click(move |_, window, cx| flip(!on, window, cx))
 }
 
@@ -144,15 +171,18 @@ pub fn segments(
     options: Vec<SharedString>,
     choose: impl Fn(usize, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let look = look(cx).clone();
     let choose = Rc::new(choose);
-    div().flex().flex_none().p(u(3.0)).gap(u(2.0)).rounded(u(9.0)).bg(look.pressed.opacity(0.6)).children(
-        options.into_iter().enumerate().map(|(n, option)| {
+    let plate = Plate::new(now, look.paper, look.line, 7.0);
+    let words: Vec<_> = options
+        .into_iter()
+        .enumerate()
+        .map(|(n, option)| {
             let choose = choose.clone();
-            let ring = look.accent;
+            let ring = look.edge();
             div()
-                .id((id, n))
+                .id(n)
                 .tab_index(0)
                 .h(u(26.0))
                 .px(u(12.0))
@@ -163,19 +193,24 @@ pub fn segments(
                 .border_color(gpui_kit::transparent_black())
                 .text_size(u(13.0))
                 .cursor_pointer()
-                .map(|part| {
-                    if n == now {
-                        part.bg(look.paper).text_color(look.ink).border_color(look.line)
-                    } else {
-                        part.text_color(look.soft)
-                    }
-                })
+                .text_color(if n == now { look.ink } else { look.soft })
                 .hover(|part| part.text_color(look.ink))
                 .focus_visible(move |s| s.border_color(ring))
                 .on_click(move |_, window, cx| choose(n, window, cx))
+                .child(plate.spot())
                 .child(option)
-        }),
-    )
+        })
+        .collect();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .p(u(3.0))
+        .gap(u(2.0))
+        .rounded(u(9.0))
+        .bg(look.pressed.opacity(0.6))
+        .child(plate)
+        .children(words)
 }
 
 /// The box around something that is written into.
@@ -188,7 +223,7 @@ pub fn frame(focused: bool, cx: &App) -> Div {
         .rounded(u(7.0))
         .bg(look.paper)
         .border_1()
-        .border_color(if focused { look.accent } else { cx.theme().input })
+        .border_color(if focused { look.edge() } else { cx.theme().input })
         .text_size(u(13.5))
 }
 
@@ -200,6 +235,39 @@ pub fn plain_icon(name: IconName, size: f32) -> Icon {
 /// A quiet button beside a field.
 pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id).outline().small().h(u(HEIGHT)).text_size(u(13.5)).child(label.into())
+}
+
+/// A hint with the key that does the same.
+pub fn hint_of(title: &str, action: &dyn gpui_kit::Action, cx: &App) -> SharedString {
+    let key = crate::commands::by_action(action).map(|command| crate::commands::shown_key(command, cx));
+    match key.filter(|key| !key.is_empty()) {
+        Some(key) => format!("{title}  {key}").into(),
+        None => title.to_string().into(),
+    }
+}
+
+/// A small button that is only a sign. `on`: it is a switch, and stands on.
+pub fn tool(
+    id: impl Into<ElementId>,
+    sign: IconName,
+    hint: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> gpui_kit::base::Button {
+    let (look, hint) = (look(cx), hint.into());
+    let edge = look.edge();
+    gpui_kit::base::Button::new(id)
+        .flex_none()
+        .size(u(22.0))
+        .rounded(u(6.0))
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .focus_visible(move |button| button.border_color(edge))
+        .when(on, |button| button.bg(look.accent.opacity(0.13)))
+        .touched(look, 5.0)
+        .child(icon(sign, 14.0).text_color(if on { look.accent } else { look.soft }))
+        .accessibility_label(hint.clone())
+        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
 }
 
 type Heard<V, T> = Rc<dyn Fn(&mut V, T, &mut Window, &mut Context<V>)>;
@@ -348,9 +416,7 @@ impl Fields {
                 .justify_center()
                 .text_color(if stuck { look.faint } else { look.soft })
                 .when(!stuck, |button| button.cursor_pointer())
-                .hover(|b| if stuck { b } else { b.bg(look.hover).text_color(look.ink) })
-                .when(up, |button| button.rounded_r(u(6.0)))
-                .when(!up, |button| button.rounded_l(u(6.0)))
+                .when(!stuck, |button| button.touched(&look, 6.0).hover(|button| button.text_color(look.ink)))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     set(view, next, window, cx);
                     input.update(cx, |input, cx| input.set_value(range.write(next), window, cx));

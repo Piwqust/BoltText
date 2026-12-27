@@ -739,6 +739,16 @@ impl Block {
         self.rows.iter().map(|r| r.x + self.xs[r.range.end] - self.xs[r.range.start]).fold(0.0, f32::max)
     }
 
+    /// How wide its longest word is: narrower than that it cannot be without a word being cut.
+    pub fn longest_word(&self) -> f32 {
+        let (mut from, mut most) = (0, 0.0_f32);
+        for (at, sign) in self.text.char_indices().filter(|(_, sign)| sign.is_whitespace()) {
+            most = most.max(self.xs[at] - self.xs[from]);
+            from = at + sign.len_utf8();
+        }
+        most.max(self.xs[self.text.len()] - self.xs[from])
+    }
+
     /// The place on the screen of a byte of the line.
     fn shown(&self, src: usize) -> usize {
         let at = self.map.partition_point(|seg| seg.src + seg.len <= src);

@@ -10,12 +10,14 @@ use std::{
 };
 
 use base64::Engine as _;
-use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, html};
 
-use super::{Body, Marks, Purpose, anchor, clean, code, escape, is_script, math::Math};
+use super::{Anchors, Body, Marks, Purpose, clean, code, escape, is_script, math::Math};
 use crate::{
     file::is_far,
-    markdown::{MetaForm, address_end, formulas, front, parse_options},
+    kinds::FileKind,
+    links,
+    markdown::{MetaForm, address_end, doubled, formulas, front, parse_options, undoubled},
     syntax::Language,
 };
 
@@ -41,6 +43,7 @@ pub fn make(text: &str, body: &Body) -> Made {
         code: None,
         links: Vec::new(),
         images: 0,
+        embeds: Vec::new(),
         has_own_html: false,
     };
     // Only the very beginning has properties: a text between two rules further down is text.
@@ -80,21 +83,28 @@ pub fn for_pandoc(text: &str, marks: &Marks) -> (String, bool) {
     };
     let body = Body { marks: Marks { sub_sup: false, ..*marks }, ..Body::default() };
     let mut places = Vec::new();
-    pair_marks(read(text, &body), &body.marks, &mut places);
-    let mut edits: Vec<(usize, &str)> = places.iter().flat_map(|(a, b)| [(*a, "["), (*b, "]{.mark}")]).collect();
+    let events = read(text, &body);
+    let calls: Vec<_> = events.iter().flat_map(|(event, range)| plain_link(event, range)).collect();
+    pair_marks(events, &body.marks, &mut places);
+    let of_mark = |at: usize, with: &str| (at..at + 2, with.to_string());
+    let mut edits: Vec<(Range<usize>, String)> =
+        places.iter().flat_map(|(a, b)| [of_mark(*a, "["), of_mark(*b, "]{.mark}")]).collect();
     // An entity before a sign moves it in the source.
-    edits.retain(|(at, _)| text[..].get(*at..*at + 2) == Some("=="));
+    edits.retain(|(at, _)| text.get(at.clone()) == Some("=="));
     if edits.len() != places.len() * 2 {
         edits.clear();
     }
-    edits.sort_unstable();
+    edits.extend(calls);
+    edits.sort_unstable_by_key(|(at, _)| at.start);
     let mut out = String::with_capacity(properties.len() + text.len() + edits.len() * 8);
     out.push_str(properties);
     let mut done = 0;
-    for (at, with) in edits {
-        out.push_str(&text[done..at]);
-        out.push_str(with);
-        done = at + 2;
+    for (at, with) in edits.into_iter() {
+        if at.start >= done {
+            out.push_str(&text[done..at.start]);
+            out.push_str(&with);
+            done = at.end;
+        }
     }
     out.push_str(&text[done..]);
     let is_toc = |line: &str| line.trim().eq_ignore_ascii_case("[toc]");
@@ -105,11 +115,41 @@ pub fn for_pandoc(text: &str, marks: &Marks) -> (String, bool) {
     (out, toc)
 }
 
+/// What makes `[words](Note.md)` out of `[[Note|words]]` that begins here: other text for its beginning and for its end.
+fn plain_link(event: &Event<'_>, range: &Range<usize>) -> Vec<(Range<usize>, String)> {
+    let (name, has_words, marks) = match event {
+        Event::Start(Tag::Link { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. }) => {
+            (dest_url, *has_pothole, 2)
+        }
+        Event::Start(Tag::Image { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. }) => {
+            (dest_url, *has_pothole, 3)
+        }
+        _ => return Vec::new(),
+    };
+    if !links::is_call(name) {
+        return Vec::new();
+    }
+    let words = range.start + marks + name.len() + 1;
+    let (from, to) = match has_words {
+        true if words + 2 < range.end => (words, range.end - 2),
+        true => (range.start + marks, range.end - 3),
+        false => (range.start + marks, range.end - 2),
+    };
+    let open = if marks > 2 && is_picture(name) { "![" } else { "[" };
+    let close = format!("]({})", links::address_of(&links::called(name)));
+    vec![(range.start..from, open.into()), (to..range.end, close)]
+}
+
+fn is_picture(name: &str) -> bool {
+    FileKind::of(Path::new(name)) == FileKind::Image
+}
+
 fn options(body: &Body) -> Options {
     let mut options = parse_options();
     options.set(Options::ENABLE_FOOTNOTES, body.marks.footnotes);
     options.set(Options::ENABLE_MATH, body.marks.math);
     options.set(Options::ENABLE_GFM, body.marks.alerts);
+    options.set(Options::ENABLE_WIKILINKS, body.marks.wiki);
     options.set(Options::ENABLE_SUPERSCRIPT, body.marks.sub_sup);
     options.set(Options::ENABLE_SUBSCRIPT, body.marks.sub_sup);
     options
@@ -121,12 +161,31 @@ type Piece<'a> = (Event<'a>, Range<usize>);
 /// that begins with a minus would be the end of one.
 fn parse<'a>(text: &'a str, body: &Body) -> Vec<Piece<'a>> {
     let (formulas, covered) = if body.marks.math { formulas(text) } else { (Vec::new(), Cow::Borrowed(text)) };
-    match covered {
+    let twice = match doubled(&covered) {
+        Cow::Owned(twice) if body.marks.wiki => Some(twice),
+        _ => None,
+    };
+    let is_twice = twice.is_some();
+    match twice.map_or(covered, Cow::Owned) {
         Cow::Borrowed(text) => Parser::new_ext(text, options(body)).into_offset_iter().collect(),
         Cow::Owned(covered) => {
             let events = Parser::new_ext(&covered, options(body)).into_offset_iter();
+            let events = events.map(|(event, range)| (if is_twice { with_brackets(event) } else { event }, range));
             uncover(events.map(|(event, range)| (event.into_static(), range)), text, &formulas)
         }
+    }
+}
+
+/// The brackets that were covered up are letters again.
+fn with_brackets(event: Event<'_>) -> Event<'_> {
+    let back = |text: CowStr<'_>| undoubled(&text).into_owned().into();
+    match event {
+        Event::Text(text) => Event::Text(back(text)),
+        Event::Code(text) => Event::Code(back(text)),
+        Event::Html(text) => Event::Html(back(text)),
+        Event::InlineHtml(text) => Event::InlineHtml(back(text)),
+        Event::InlineMath(text) => Event::InlineMath(back(text)),
+        event => event,
     }
 }
 
@@ -368,7 +427,7 @@ struct Heading {
 
 fn headings(events: &[Piece<'_>], numbers: bool) -> Vec<Heading> {
     let mut all: Vec<Heading> = Vec::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut names = Anchors::default();
     let mut counts = [0usize; 6];
     let mut open: Option<(usize, String)> = None;
     for (event, _) in events {
@@ -386,14 +445,7 @@ fn headings(events: &[Piece<'_>], numbers: bool) -> Vec<Heading> {
             }
             Event::End(TagEnd::Heading(_)) => {
                 let Some((level, title)) = open.take() else { continue };
-                let name = anchor(&title);
-                let mut own = name.clone();
-                // "A", "A" and "A-1": the third is "a-1-1", for the second is "a-1" already.
-                while let Some(again) = seen.contains_key(&own).then(|| seen.entry(name.clone()).or_default()) {
-                    *again += 1;
-                    own = format!("{name}-{again}");
-                }
-                seen.insert(own.clone(), 0);
+                let name = names.name(&title);
                 let mut number = String::new();
                 if numbers && level > 1 {
                     counts[level - 1] += 1;
@@ -401,7 +453,7 @@ fn headings(events: &[Piece<'_>], numbers: bool) -> Vec<Heading> {
                     let parts: Vec<String> = counts[1..level].iter().map(|n| (*n).max(1).to_string()).collect();
                     number = parts.join(".") + if level == 2 { "." } else { "" };
                 }
-                all.push(Heading { level, title: with_emoji(&title), name: own, number });
+                all.push(Heading { level, title: with_emoji(&title), name, number });
             }
             _ => {}
         }
@@ -424,9 +476,11 @@ struct Writer<'a, 'b> {
     /// Where each of them stands there.
     called: HashMap<String, usize>,
     code: Option<(String, String)>,
-    /// The links that are open: whether they are written at all.
-    links: Vec<bool>,
+    /// The links that are open. Of those that are not written as links: what stands at their end instead.
+    links: Vec<Option<&'static str>>,
     images: usize,
+    /// The images that are open: whether each is a link, as `![[Note]]` is.
+    embeds: Vec<bool>,
     /// Tags of the person's own are among the rest.
     has_own_html: bool,
 }
@@ -538,10 +592,17 @@ impl<'a> Writer<'a, '_> {
             Tag::FootnoteDefinition(name) => {
                 self.out.push(vec![Event::Text(name.into_string().into())]);
             }
+            Tag::Link { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. } => {
+                self.call(&dest_url, has_pothole);
+            }
+            Tag::Image { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. } if !is_picture(&dest_url) => {
+                self.embeds.push(true);
+                self.call(&dest_url, has_pothole);
+            }
             Tag::Link { link_type, dest_url, title, id } => {
                 // `[a](javascript:…)`: only its words stay.
-                self.links.push(!is_script(&dest_url));
-                if self.links.last() == Some(&false) {
+                self.links.push(is_script(&dest_url).then_some(""));
+                if self.links.last() != Some(&None) {
                     return;
                 }
                 let dest_url = if matches!(link_type, LinkType::Email) {
@@ -553,6 +614,9 @@ impl<'a> Writer<'a, '_> {
             }
             Tag::Image { link_type, dest_url, title, id } => {
                 self.images += 1;
+                self.embeds.push(false);
+                let is_call = matches!(link_type, LinkType::WikiLink { .. });
+                let dest_url = if is_call { links::address_of(&links::called(&dest_url)).into() } else { dest_url };
                 let dest_url = self.picture(&dest_url).map_or(dest_url, Into::into);
                 self.put(Event::Start(Tag::Image { link_type, dest_url, title, id }));
             }
@@ -578,17 +642,32 @@ impl<'a> Writer<'a, '_> {
                     self.notes.entry(name.to_string()).or_insert(inside);
                 }
             }
-            TagEnd::Link => {
-                if self.links.pop() != Some(false) {
-                    self.put(Event::End(tag));
-                }
-            }
+            TagEnd::Link => match self.links.pop().flatten() {
+                Some("") => {}
+                Some(close) => self.put(Event::Text(close.into())),
+                None => self.put(Event::End(tag)),
+            },
+            TagEnd::Image if self.embeds.pop() == Some(true) => self.end(TagEnd::Link),
             TagEnd::Image => {
                 self.images -= 1;
                 self.put(Event::End(tag));
             }
             other => self.put(Event::End(other)),
         }
+    }
+
+    /// `[[Note]]` or `[[Note|words]]`: a link to the file of the note, which is taken to lie beside the text.
+    fn call(&mut self, name: &str, has_words: bool) {
+        if !links::is_call(name) {
+            self.links.push(Some("]]"));
+            let open = if has_words { format!("[[{name}|") } else { "[[".into() };
+            return self.put(Event::Text(open.into()));
+        }
+        self.links.push(None);
+        let address = links::address_of(&links::called(name));
+        let dest_url = whole_address(&address, self.body.folder.as_deref()).unwrap_or(address).into();
+        let link = Tag::Link { link_type: LinkType::Inline, dest_url, title: "".into(), id: "".into() };
+        self.put(Event::Start(link));
     }
 
     /// Looks for emoji and bare addresses.

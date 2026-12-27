@@ -7,7 +7,7 @@ mod clean;
 mod code;
 mod math;
 
-use std::{fmt::Write as _, path::PathBuf};
+use std::{collections::HashMap, fmt::Write as _, path::PathBuf};
 
 pub use body::{file_address, for_pandoc, plain};
 
@@ -25,12 +25,23 @@ pub struct Marks {
     pub math: bool,
     pub alerts: bool,
     pub html: bool,
+    /// `[[Note]]`
+    pub wiki: bool,
     pub diagrams: bool,
 }
 
 impl Default for Marks {
     fn default() -> Self {
-        Self { sub_sup: false, highlight: true, footnotes: true, math: true, alerts: true, html: true, diagrams: true }
+        Self {
+            sub_sup: false,
+            highlight: true,
+            footnotes: true,
+            math: true,
+            alerts: true,
+            html: true,
+            wiki: true,
+            diagrams: true,
+        }
     }
 }
 
@@ -333,6 +344,25 @@ pub fn anchor(title: &str) -> String {
     let kept = title.trim().to_lowercase();
     let kept = kept.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'));
     kept.map(|c| if c == ' ' { '-' } else { c }).collect()
+}
+
+/// Gives the headings of a text their names, one after another: the second "A" is `a-1`.
+#[derive(Default)]
+pub struct Anchors(HashMap<String, usize>);
+
+impl Anchors {
+    pub fn name(&mut self, title: &str) -> String {
+        let name = anchor(title);
+        let mut own = name.clone();
+        // "A", "A" and "A-1": the third is "a-1-1", for the second is "a-1" already.
+        while self.0.contains_key(&own) {
+            let again = self.0.entry(name.clone()).or_default();
+            *again += 1;
+            own = format!("{name}-{again}");
+        }
+        self.0.insert(own.clone(), 0);
+        own
+    }
 }
 
 #[cfg(test)]

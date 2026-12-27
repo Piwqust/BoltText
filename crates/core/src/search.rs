@@ -31,7 +31,7 @@ pub const MOST_FOUND: usize = 100_000;
 /// A text up to this length is put together in one piece if a place may reach over several lines.
 const LARGEST_WHOLE: usize = 512 << 20;
 
-/// More places in one file of a folder than this are not listed.
+/// More places in one file of a folder than this are not listed, only counted.
 const MOST_IN_FILE: usize = 500;
 
 impl Query {
@@ -74,6 +74,30 @@ impl Query {
             look(0, &rope.text(0..rope.len()));
         }
         Ok(found)
+    }
+
+    /// The next place from `from` on that is not `taken`; behind the end it goes on from the beginning. For letters as they
+    /// stand in the query, not for an expression.
+    pub fn next(&self, rope: &Rope, from: usize, taken: &dyn Fn(&Range<usize>) -> bool) -> Option<Range<usize>> {
+        const BLOCK: usize = 1 << 18;
+        let regex = self.compile().ok()?;
+        let look = |part: Range<usize>| {
+            let mut at = part.start;
+            while at < part.end {
+                let to = rope.ceil_char_boundary((at + BLOCK).min(part.end));
+                // One that begins in this block may end in the next.
+                let text = rope.text(at..rope.ceil_char_boundary((to + self.text.len()).min(rope.len())));
+                let places = regex.find_iter(&text).map(|m| at + m.start()..at + m.end());
+                let found =
+                    places.take_while(|place| place.start < to).find(|place| !place.is_empty() && !taken(place));
+                if found.is_some() {
+                    return found;
+                }
+                at = to;
+            }
+            None
+        };
+        look(from..rope.len()).or_else(|| look(0..from.min(rope.len())))
     }
 
     /// Whether every place is sure to lie in one line. Otherwise one may begin in one block and end in the next, and the
@@ -176,7 +200,10 @@ fn blocks(rope: &Rope, mut each: impl FnMut(usize, &str) -> bool) {
 #[derive(Clone, Debug)]
 pub struct FileHits {
     pub path: PathBuf,
+    /// The first ones.
     pub hits: Vec<Hit>,
+    /// How many there are.
+    pub all: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -203,7 +230,7 @@ pub struct Where {
 }
 
 impl Where {
-    fn walk(&self) -> Option<WalkBuilder> {
+    pub(crate) fn walk(&self) -> Option<WalkBuilder> {
         let (first, more) = self.folders.split_first()?;
         let mut walk = WalkBuilder::new(first);
         for folder in more {
@@ -249,23 +276,22 @@ pub fn in_folders(
                 return WalkState::Continue;
             }
             let Ok(bytes) = std::fs::read(entry.path()) else { return WalkState::Continue };
-            if !Charset::is_text(&bytes[..bytes.len().min(8192)]) {
-                return WalkState::Continue;
-            }
-            let Some(mut charset) = Charset::detect(&bytes, None) else { return WalkState::Continue };
-            let (text, _) = LineEnding::take(charset.decode(bytes).0);
-            let mut hits = Vec::new();
+            let Some(text) = decoded(bytes) else { return WalkState::Continue };
+            let (mut hits, mut all) = (Vec::new(), 0);
             for (line, text) in text.lines().enumerate() {
-                // One line may have millions of them.
-                let places = regex.find_iter(text).filter(|m| !m.is_empty());
-                hits.extend(places.take(MOST_IN_FILE - hits.len()).map(|found| hit(line, text, found.range())));
-                if hits.len() == MOST_IN_FILE {
-                    break;
+                for found in regex.find_iter(text).filter(|m| !m.is_empty()) {
+                    all += 1;
+                    if hits.len() < MOST_IN_FILE {
+                        hits.push(hit(line, text, found.range()));
+                    }
+                }
+                if stop.load(Ordering::Relaxed) {
+                    return WalkState::Quit;
                 }
             }
             if !hits.is_empty() {
                 count.fetch_add(hits.len(), Ordering::Relaxed);
-                tell(FileHits { path: entry.into_path(), hits });
+                tell(FileHits { path: entry.into_path(), hits, all });
             }
             WalkState::Continue
         })
@@ -273,7 +299,16 @@ pub fn in_folders(
     Ok(())
 }
 
-fn hit(line: usize, text: &str, at: Range<usize>) -> Hit {
+/// The bytes of a file as text with plain ends of lines, if they are text.
+pub(crate) fn decoded(bytes: Vec<u8>) -> Option<String> {
+    if !Charset::is_text(&bytes[..bytes.len().min(8192)]) {
+        return None;
+    }
+    let mut charset = Charset::detect(&bytes, None)?;
+    Some(LineEnding::take(charset.decode(bytes).0).0)
+}
+
+pub(crate) fn hit(line: usize, text: &str, at: Range<usize>) -> Hit {
     let mut from = text.len() - text.trim_start().len();
     if at.start > from + 40 {
         from = text.floor_char_boundary(at.start - 24);
@@ -291,18 +326,26 @@ fn hit(line: usize, text: &str, at: Range<usize>) -> Hit {
 /// The files of folders for the quick list.
 pub fn files(place: &Where, most: usize) -> Vec<PathBuf> {
     let Some(walk) = place.walk().map(|walk| walk.build()) else { return Vec::new() };
-    walk.flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file())).map(|e| e.into_path()).take(most).collect()
+    let files = walk.flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file()));
+    let mut files: Vec<(usize, PathBuf)> = files.map(|e| (e.depth(), e.into_path())).take(most).collect();
+    // A disk tells them in an order of its own. Here it is always the same: what lies nearest first, by its name.
+    files.sort_by_cached_key(|(depth, path)| {
+        let of = |part: Option<&std::ffi::OsStr>| part.map(|part| crate::folder::natural(&part.to_string_lossy()));
+        (*depth, of(path.parent().map(|folder| folder.as_os_str())), of(path.file_name()))
+    });
+    files.into_iter().map(|(_, path)| path).collect()
 }
 
 /// How well `query` fits `text`: letters in this order, better in a row and at the beginning of words.
 /// Gives the score and the bytes of the letters that fit.
 pub fn fuzzy(text: &str, query: &str) -> Option<(i32, Vec<usize>)> {
-    let mut wanted = query.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).peekable();
+    let query = letters(query);
+    let mut wanted = query.iter().copied().peekable();
     let mut places = Vec::new();
     let (mut score, mut run, mut before) = (0, 0, ' ');
     for (at, letter) in text.char_indices() {
         let Some(want) = wanted.peek() else { break };
-        if letter.to_lowercase().next() == Some(*want) {
+        if small(letter) == *want {
             wanted.next();
             places.push(at);
             let starts = !before.is_alphanumeric() || (letter.is_uppercase() && before.is_lowercase());
@@ -320,9 +363,51 @@ pub fn fuzzy(text: &str, query: &str) -> Option<(i32, Vec<usize>)> {
     Some((score * 8 - first.min(40) - (text.len() as i32 / 8).min(60), places))
 }
 
+/// The letters somebody looks for with `fuzzy`, as they are compared.
+pub fn letters(query: &str) -> Vec<char> {
+    query.chars().filter(|c| !c.is_whitespace()).map(small).collect()
+}
+
+/// Nobody types ё where е will do.
+fn small(letter: char) -> char {
+    if letter.is_ascii() {
+        return letter.to_ascii_lowercase();
+    }
+    match letter.to_lowercase().next() {
+        Some('ё') => 'е',
+        small => small.unwrap_or(letter),
+    }
+}
+
+/// Whether `fuzzy` finds these letters in the texts one after another. It costs next to nothing: of twenty thousand names
+/// most have nothing to do with what is looked for.
+pub fn has_letters(texts: &[&str], letters: &[char]) -> bool {
+    let mut wanted = letters.iter();
+    let Some(mut want) = wanted.next() else { return true };
+    for letter in texts.iter().flat_map(|text| text.chars()) {
+        if small(letter) == *want {
+            match wanted.next() {
+                Some(next) => want = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quick_look_and_the_exact_one_agree() {
+        for (folder, name, query) in
+            [("a/b", "Всё сразу.md", "все сразу"), ("a/b", "x.rs", "bx"), ("", "Письмо", "псм"), ("c", "d", "dc")]
+        {
+            let both = format!("{folder} {name}");
+            assert_eq!(has_letters(&[folder, name], &letters(query)), fuzzy(&both, query).is_some(), "{query}");
+        }
+    }
 
     static GO: AtomicBool = AtomicBool::new(false);
 
@@ -345,6 +430,23 @@ mod tests {
         let found = Query { text: "искомым".into(), ..Query::default() }.find(&rope, MOST_FOUND, &GO).unwrap();
         assert_eq!(found.len(), MOST_FOUND);
         assert_eq!(rope.slice(found[90_000].clone()).to_string(), "искомым");
+    }
+
+    #[test]
+    fn the_next_place_goes_round_the_end() {
+        let query = Query { text: "мир".into(), case: true, ..Query::default() };
+        let rope = Rope::from_str("мир, Мир и мир\nмир");
+        let mut taken: Vec<Range<usize>> = Vec::new();
+        for _ in 0..4 {
+            let from = taken.last().map_or(18, |place| place.end);
+            if let Some(next) = query.next(&rope, from, &|place| taken.contains(place)) {
+                taken.push(next);
+            }
+        }
+        assert_eq!(taken, [18..24, 25..31, 0..6]);
+        // On the edge of a block.
+        let text = "x".repeat((1 << 18) - 2) + "мир";
+        assert_eq!(query.next(&Rope::from_str(&text), 0, &|_| false), Some(text.len() - 6..text.len()));
     }
 
     #[test]
@@ -470,6 +572,18 @@ mod tests {
         let found = found.into_inner().unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].hits[0].line, &found[0].hits[0].shown[found[0].hits[0].marked.clone()]), (1, "Нужное"));
+    }
+
+    #[test]
+    fn files_come_in_the_same_order_every_time() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["глубже/ещё/1.md", "10.md", "глубже/a.md", "2.md", "Б.md", "а.md"] {
+            std::fs::create_dir_all(dir.path().join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let place = Where { folders: vec![dir.path().to_path_buf()], ..Where::default() };
+        let names: Vec<_> = files(&place, 10).iter().map(|f| f.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["2.md", "10.md", "а.md", "Б.md", "a.md", "1.md"]);
     }
 
     #[test]

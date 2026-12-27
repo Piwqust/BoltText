@@ -5,41 +5,67 @@ use std::cell::RefCell;
 use bolttext_core::{
     Selection,
     buffer::{Doing, Lines as _},
+    encoding::is_no_letter,
     markdown::{Alert, LineKind, ListKind, Part, Row},
 };
 use gpui_kit::{ClipboardEntry, ClipboardItem, Context, Div, InteractiveElement as _, Window};
 
 use super::{
-    Bring, Editor,
+    Bring, Editor, EditorEvent,
     clipboard::for_others,
     formats::Format,
     keys::*,
     pictures::{Source, bracketed, is_picture, parenthesed},
     tables::for_cell,
 };
-use crate::settings::Settings;
+use crate::{i18n::t, settings::Settings};
 
 thread_local! {
     /// The line that was copied without a selection. Pasted, it comes above the current line as a whole.
     static WHOLE_LINE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// What was copied last if it holds bytes that are no letters: as other programs get it, as it stands here, and
+    /// how the file is written.
+    static WITH_BYTES: RefCell<Option<(String, String, &'static str)>> = const { RefCell::new(None) };
 }
 
+/// Listens to actions. The word before them says how each is done where there are several carets: `each` moves every one,
+/// `write` writes at every one, `lines` changes every line once, `one` is for a single caret, which stays alone, and `own`
+/// sees to it itself.
 macro_rules! on {
-    ($root:expr, $cx:expr; $($action:ident => |$editor:ident, $window:ident, $context:ident| $body:expr),* $(,)?) => {
+    ($root:expr, $cx:expr, $how:ident; $($action:ident => |$editor:ident, $window:ident, $context:ident| $body:expr),* $(,)?) => {
         $root$(.on_action($cx.listener(
             |$editor: &mut Editor, _: &$action, $window: &mut Window, $context: &mut Context<Editor>| {
                 let _ = (&$editor, &$window, &$context);
                 // An open list or menu may want the key.
                 if !$editor.tool_key(stringify!($action), $window, $context) {
-                    $body
+                    on!(@$how $editor, $window, $context, $body)
                 }
             },
         )))*
     };
+    (@each $editor:ident, $window:ident, $context:ident, $body:expr) => {
+        $editor.at_each($window, $context, |$editor, $window, $context| {
+            let _ = (&$window, &$context);
+            $body
+        })
+    };
+    (@write $editor:ident, $window:ident, $context:ident, $body:expr) => {
+        $editor.write_at_each($context, |$editor, $context| $body)
+    };
+    (@lines $editor:ident, $window:ident, $context:ident, $body:expr) => {
+        $editor.at_each_line($context, |$editor, $context| $body)
+    };
+    (@one $editor:ident, $window:ident, $context:ident, $body:expr) => {{
+        $editor.one_caret($context);
+        $body
+    }};
+    (@own $editor:ident, $window:ident, $context:ident, $body:expr) => {
+        $body
+    };
 }
 
 pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
-    let root = on!(root, cx;
+    let root = on!(root, cx, each;
         Left => |e, w, cx| e.sideways(false, false, cx),
         Right => |e, w, cx| e.sideways(true, false, cx),
         SelectLeft => |e, w, cx| e.sideways(false, true, cx),
@@ -52,14 +78,16 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         Down => |e, w, cx| e.up_or_down(true, w, cx),
         SelectUp => |e, w, cx| e.vertical(false, 1, true, w, cx),
         SelectDown => |e, w, cx| e.vertical(true, 1, true, w, cx),
-        PageUp => |e, w, cx| e.turn_page(false, false, w, cx),
-        PageDown => |e, w, cx| e.turn_page(true, false, w, cx),
-        SelectPageUp => |e, w, cx| e.turn_page(false, true, w, cx),
-        SelectPageDown => |e, w, cx| e.turn_page(true, true, w, cx),
         RowStart => |e, w, cx| e.row_edge(false, false, w, cx),
         RowEnd => |e, w, cx| e.row_edge(true, false, w, cx),
         SelectRowStart => |e, w, cx| e.row_edge(false, true, w, cx),
         SelectRowEnd => |e, w, cx| e.row_edge(true, true, w, cx),
+    );
+    let root = on!(root, cx, one;
+        PageUp => |e, w, cx| e.turn_page(false, false, w, cx),
+        PageDown => |e, w, cx| e.turn_page(true, false, w, cx),
+        SelectPageUp => |e, w, cx| e.turn_page(false, true, w, cx),
+        SelectPageDown => |e, w, cx| e.turn_page(true, true, w, cx),
         TextStart => |e, w, cx| e.go(0, false, false, cx),
         TextEnd => |e, w, cx| e.go(e.rope().len(), true, false, cx),
         SelectTextStart => |e, w, cx| e.go(0, false, true, cx),
@@ -72,20 +100,39 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
             e.bring = None;
         },
         SelectLine => |e, w, cx| e.select_lines(cx),
-        SelectWord => |e, w, cx| {
-            let word = e.rope().word_at(e.selection.head);
-            e.select(Selection { anchor: word.start, head: word.end }, Bring::Near, cx);
+    );
+    let root = on!(root, cx, own;
+        Indent => |e, w, cx| if e.is_anything_selected() {
+            e.at_each_line(cx, |e, cx| e.indent_or_tab(cx))
+        } else {
+            e.write_at_each(cx, |e, cx| e.indent_or_tab(cx))
         },
+        SelectWord => |e, w, cx| e.select_same(cx),
+        SelectSame => |e, w, cx| e.select_same(cx),
+        SelectEverySame => |e, w, cx| e.select_every_same(cx),
+        CaretAbove => |e, w, cx| e.caret_beside(false, w, cx),
+        CaretBelow => |e, w, cx| e.caret_beside(true, w, cx),
+        CaretInEveryLine => |e, w, cx| e.caret_in_every_line(cx),
         ScrollUp => |e, w, cx| { e.scroll_by(-60.0, w, cx); cx.notify() },
         ScrollDown => |e, w, cx| { e.scroll_by(60.0, w, cx); cx.notify() },
+        Undo => |e, w, cx| e.step_back(true, cx),
+        Redo => |e, w, cx| e.step_back(false, cx),
+        Copy => |e, w, cx| if !e.copy_each(cx) { e.copy(false, cx) },
+        Cut => |e, w, cx| if e.copy_each(cx) {
+            e.write_at_each(cx, |e, cx| if !e.selection.is_empty() { e.delete_to(0, cx) })
+        } else {
+            e.copy(true, cx)
+        },
+        Paste => |e, w, cx| if !e.paste_each(false, cx) { e.paste_from_clipboard(false, cx) },
+        PastePlain => |e, w, cx| if !e.paste_each(true, cx) { e.paste_from_clipboard(true, cx) },
+        Cancel => |e, w, cx| if !e.close_tools(cx) && !e.one_caret(cx) { cx.propagate() },
     );
-    let root = on!(root, cx;
+    let root = on!(root, cx, write;
         Backspace => |e, w, cx| e.backspace(cx),
         Delete => |e, w, cx| e.delete(cx),
         DeleteWordLeft => |e, w, cx| e.delete_word(false, cx),
         DeleteWordRight => |e, w, cx| e.delete_word(true, cx),
         DeleteRowStart => |e, w, cx| e.delete_to(e.rope().line_range(e.caret_line()).start, cx),
-        DeleteLine => |e, w, cx| e.delete_line(cx),
         NewLine => |e, w, cx| e.new_line(cx),
         PlainNewLine => |e, w, cx| e.soft_line(cx),
         LineBelow => |e, w, cx| if !e.is_live() || !e.new_row(false, cx) {
@@ -94,23 +141,6 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
             e.new_line(cx);
         },
         LineAbove => |e, w, cx| if !e.is_live() || !e.new_row(true, cx) { e.line_above(cx) },
-        Indent => |e, w, cx| e.indent_or_tab(cx),
-        Outdent => |e, w, cx| if !e.next_cell(false, cx) { e.shift_lines(false, cx) },
-        IndentLines => |e, w, cx| e.shift_lines(true, cx),
-        OutdentLines => |e, w, cx| e.shift_lines(false, cx),
-        MoveLineUp => |e, w, cx| e.move_lines(false, cx),
-        MoveLineDown => |e, w, cx| e.move_lines(true, cx),
-        CopyLineUp => |e, w, cx| e.copy_lines(false, cx),
-        CopyLineDown => |e, w, cx| e.copy_lines(true, cx),
-        ToggleComment => |e, w, cx| e.toggle_comment(cx),
-        Undo => |e, w, cx| e.step_back(true, cx),
-        Redo => |e, w, cx| e.step_back(false, cx),
-        Copy => |e, w, cx| e.copy(false, cx),
-        Cut => |e, w, cx| e.copy(true, cx),
-        Paste => |e, w, cx| e.paste_from_clipboard(false, cx),
-        PastePlain => |e, w, cx| e.paste_from_clipboard(true, cx),
-    );
-    on!(root, cx;
         Strong => |e, w, cx| e.toggle_format(Format::Strong, cx),
         Emphasis => |e, w, cx| e.toggle_format(Format::Emphasis, cx),
         Strike => |e, w, cx| e.toggle_format(Format::Strike, cx),
@@ -121,25 +151,40 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         Subscript => |e, w, cx| e.toggle_format(Format::Subscript, cx),
         Highlight => |e, w, cx| e.toggle_format(Format::Highlight, cx),
         ClearFormat => |e, w, cx| e.clear_format(cx),
-        InsertLink => |e, w, cx| e.insert_link(cx),
-        InsertImage => |e, w, cx| e.ask_for_picture(None, w, cx),
+    );
+    let root = on!(root, cx, lines;
+        DeleteLine => |e, w, cx| e.delete_line(cx),
+        Outdent => |e, w, cx| if !e.next_cell(false, cx) { e.shift_lines(false, cx) },
+        IndentLines => |e, w, cx| e.shift_lines(true, cx),
+        OutdentLines => |e, w, cx| e.shift_lines(false, cx),
+        CopyLineUp => |e, w, cx| e.copy_lines(false, cx),
+        CopyLineDown => |e, w, cx| e.copy_lines(true, cx),
+        ToggleComment => |e, w, cx| e.toggle_comment(cx),
+        ToggleTask => |e, w, cx| e.toggle_task(e.caret_line(), cx),
         Heading1 => |e, w, cx| e.set_heading(1, cx),
         Heading2 => |e, w, cx| e.set_heading(2, cx),
         Heading3 => |e, w, cx| e.set_heading(3, cx),
         Heading4 => |e, w, cx| e.set_heading(4, cx),
         Heading5 => |e, w, cx| e.set_heading(5, cx),
         Heading6 => |e, w, cx| e.set_heading(6, cx),
+        Promote => |e, w, cx| e.shift_heading(true, cx),
+        Demote => |e, w, cx| e.shift_heading(false, cx),
+    );
+    on!(root, cx, one;
+        MoveLineUp => |e, w, cx| e.move_lines(false, cx),
+        MoveLineDown => |e, w, cx| e.move_lines(true, cx),
+        SectionUp => |e, w, cx| e.move_section(false, cx),
+        SectionDown => |e, w, cx| e.move_section(true, cx),
+        InsertLink => |e, w, cx| e.insert_link(cx),
+        InsertImage => |e, w, cx| e.ask_for_picture(None, w, cx),
         FoldSection => |e, w, cx| e.fold_here(cx),
         FoldAll => |e, w, cx| e.fold_all(true, cx),
         UnfoldAll => |e, w, cx| e.fold_all(false, cx),
-        Promote => |e, w, cx| e.shift_heading(true, cx),
-        Demote => |e, w, cx| e.shift_heading(false, cx),
         Paragraph => |e, w, cx| e.make_plain(cx),
         BulletList => |e, w, cx| e.toggle_list(ListKind::Bullet, cx),
         NumberList => |e, w, cx| e.toggle_list(ListKind::Number, cx),
         TaskList => |e, w, cx| e.toggle_list(ListKind::Task, cx),
         LooseList => |e, w, cx| e.toggle_loose(cx),
-        ToggleTask => |e, w, cx| e.toggle_task(e.caret_line(), cx),
         Quote => |e, w, cx| e.toggle_quote(None, cx),
         AlertNote => |e, w, cx| e.toggle_quote(Some(Alert::Note), cx),
         AlertTip => |e, w, cx| e.toggle_quote(Some(Alert::Tip), cx),
@@ -151,6 +196,9 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         HtmlBlock => |e, w, cx| e.toggle_html(cx),
         FrontMatter => |e, w, cx| e.toggle_front_matter(cx),
         InsertTable => |e, w, cx| e.ask_for_table(cx),
+        TableFromText => |e, w, cx| e.table_from_text(cx),
+        CopyTable => |e, w, cx| e.copy_table(cx),
+        FinishedDown => |e, w, cx| e.sink_finished(e.lines().start, cx),
         InsertRule => |e, w, cx| e.insert_rule(cx),
         DuplicateBlock => |e, w, cx| e.duplicate_block(cx),
         CreateParagraph => |e, w, cx| e.new_paragraph(cx),
@@ -163,7 +211,6 @@ pub(super) fn listen(root: Div, cx: &mut Context<Editor>) -> Div {
         },
         CopyRich => |e, w, cx| e.copy_rich(cx),
         CopyHtml => |e, w, cx| e.copy_html(cx),
-        Cancel => |e, w, cx| if !e.close_tools(cx) { cx.propagate() },
     )
 }
 
@@ -243,7 +290,14 @@ impl Editor {
         self.go(to, right, extend, cx);
     }
 
-    fn vertical(&mut self, down: bool, count: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn vertical(
+        &mut self,
+        down: bool,
+        count: usize,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut head = if extend || self.selection.is_empty() {
             self.selection.head
         } else if down {
@@ -706,9 +760,15 @@ impl Editor {
         }
         let step = if back { self.buffer.undo() } else { self.buffer.redo() };
         if let Some((selection, changes)) = step {
+            self.one_caret(cx);
             self.selection = selection;
+            if let Some((charset, ending)) = self.buffer.written(back) {
+                (self.file.charset, self.file.ending) = (charset, ending);
+            }
             self.follow_line_ends();
             self.changed(&changes, cx);
+            let others = self.buffer.others(back);
+            self.carets_again(others);
         }
     }
 
@@ -717,7 +777,7 @@ impl Editor {
     fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
         if self.selection.is_empty() {
             let line = self.caret_line();
-            let text = for_others(format!("{}\n", self.text_of(self.start_of(line)..self.end_of(line))));
+            let text = self.copied(format!("{}\n", self.text_of(self.start_of(line)..self.end_of(line))));
             WHOLE_LINE.set(Some(text.clone()));
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             if cut {
@@ -725,16 +785,46 @@ impl Editor {
             }
             return;
         }
+        if self.filling && self.selection.range().end == self.rope().len() {
+            // The end of what is here is not the end of the file.
+            let said = t("The file is still being read.", "Файл ещё читается с диска.");
+            return cx.emit(EditorEvent::Say(said.into()));
+        }
         WHOLE_LINE.set(None);
-        cx.write_to_clipboard(ClipboardItem::new_string(for_others(self.selected_text())));
+        cx.write_to_clipboard(ClipboardItem::new_string(self.copied(self.selected_text())));
         if cut {
             self.delete_to(0, cx);
         }
     }
 
+    /// The text for the clipboard. Put back into a file of the same kind it is to be what it was, byte for byte.
+    fn copied(&self, text: String) -> String {
+        if !text.contains(is_no_letter) {
+            WITH_BYTES.set(None);
+            return text;
+        }
+        let theirs = for_others(text.clone());
+        WITH_BYTES.set(Some((theirs.clone(), text, self.file.charset.name())));
+        theirs
+    }
+
+    /// The same text with its bytes again, if it is what was copied here and this file can hold them.
+    fn with_bytes(&self, text: String) -> String {
+        let ours = WITH_BYTES.with_borrow(|copied| {
+            let (theirs, ours, charset) = copied.as_ref()?;
+            (self.file.charset.kept && *charset == self.file.charset.name() && *theirs == text).then(|| ours.clone())
+        });
+        ours.unwrap_or(text)
+    }
+
     fn paste_from_clipboard(&mut self, plain: bool, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         if !plain && let Some(text) = self.dressed_clipboard() {
+            if self.paste_table(&text, cx) {
+                return;
+            }
+            // In a quote every line begins with its sign.
+            let text = self.fitted(&text).unwrap_or(text);
             return self.write(&text, Doing::Other, cx);
         }
         self.paste_item(item, plain, cx);
@@ -767,10 +857,14 @@ impl Editor {
         };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let whole = WHOLE_LINE.with_borrow(|line| line.as_ref() == Some(&text));
+        let text = self.with_bytes(text);
         if whole && self.selection.is_empty() && !plain {
             let start = self.start_of(self.caret_line());
             let after = Selection::caret(self.selection.head + text.len());
             return self.replace_counting(start..start, &text, after, cx);
+        }
+        if !plain && self.paste_columns(&text, cx) {
+            return;
         }
         let address =
             !text.contains(char::is_whitespace) && (text.starts_with("https://") || text.starts_with("http://"));

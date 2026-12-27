@@ -88,6 +88,7 @@ impl Editor {
         (ty, look, room, scale): (&Type, &Look, f32, f32),
         cx: &mut App,
     ) -> Drawn {
+        let look = look.goal();
         let style = Style {
             dark: look.dark,
             paper: bytes(look.paper),

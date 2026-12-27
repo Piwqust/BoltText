@@ -2,34 +2,64 @@
 //! stands in the title.
 
 use gpui_kit::{
-    MouseButton, ScrollHandle,
+    DragMoveEvent, MouseButton, ScrollHandle,
     assets::IconName,
-    component::{Icon, Sizable as _, tooltip::Tooltip},
+    component::{
+        Icon, Sizable as _,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    },
 };
 
 use super::*;
-use crate::ui::{file_icon, icon};
+use crate::{
+    controls::{hint_of, tool},
+    motion::{Line, Settle, Touch},
+    ui::{file_icon, icon},
+};
 
-/// A tab on its way to another place.
-#[derive(Clone)]
-struct Dragged(usize, SharedString);
+/// How narrow a tab may become before others go out of sight, and how wide the one in front is with a name of the usual
+/// length: that one is always shown whole.
+const NARROW: f32 = 92.0;
+const FRONT: f32 = 160.0;
+
+/// A tab that is carried along the row. It is drawn by the row itself, so there is nothing to see of this.
+struct Dragged;
 
 impl Render for Dragged {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = look(cx);
-        div()
-            .px(u(12.0))
-            .h(u(28.0))
-            .flex()
-            .items_center()
-            .rounded(u(6.0))
-            .bg(look.raised)
-            .border_1()
-            .border_color(look.line)
-            .text_size(u(12.5))
-            .text_color(look.ink)
-            .child(self.1.clone())
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui_kit::Empty
     }
+}
+
+/// The tab in the hand.
+#[derive(Clone, Copy)]
+pub(super) struct Held {
+    id: usize,
+    /// Where in the tab the hand is.
+    grip: f32,
+    /// Where the left edge of the tab is, counted from the first one.
+    x: f32,
+    /// It has changed places since the row was drawn last: what is known of the places is old.
+    moved: bool,
+    /// Since then it goes to its place by itself, still over the others.
+    let_go: Option<Instant>,
+}
+
+/// The place a tab has come to that is carried: past the middle of a neighbour it changes places with it. `places`: where
+/// they stand and how wide they are, one after another. `x`: where its left edge is now.
+fn place_of_held(places: &[(f32, f32)], from: usize, x: f32) -> usize {
+    let middle = |at: usize| places[at].0 + places[at].1 / 2.0;
+    let right = x + places[from].1;
+    let mut at = from;
+    while at + 1 < places.len() && right > middle(at + 1) {
+        at += 1;
+    }
+    if at == from {
+        while at > 0 && x < middle(at - 1) {
+            at -= 1;
+        }
+    }
+    at
 }
 
 impl Workspace {
@@ -41,6 +71,11 @@ impl Workspace {
     #[cfg(test)]
     pub fn shown_folders(&self, cx: &App) -> Vec<PathBuf> {
         self.sidebar.read(cx).shown().to_vec()
+    }
+
+    #[cfg(test)]
+    pub fn has_unsaved(&self, cx: &App) -> bool {
+        self.tabs.iter().any(|tab| self.is_unsaved(tab, cx))
     }
 
     #[cfg(test)]
@@ -70,6 +105,7 @@ impl Workspace {
             strip: None,
             saving: None,
             lost: None,
+            born: None,
         }
     }
 
@@ -91,7 +127,7 @@ impl Workspace {
             self.active = at;
         } else {
             let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
-            self.tabs.insert(at, tab);
+            self.tabs.insert(at, Tab { born: self.is_in_use().then(Instant::now), ..tab });
             self.active = at;
         }
         self.show(self.active, window, cx);
@@ -114,14 +150,18 @@ impl Workspace {
 
     pub(super) fn set_title(&self, window: &mut Window, cx: &App) {
         let title = self.active_tab().map_or_else(|| "BoltText".into(), |tab| format!("{} — BoltText", tab.title(cx)));
-        window.set_window_title(&title);
+        // The system takes its time for it, a fifth of what a letter costs, and after nearly every letter it is the same.
+        if *self.called.borrow() != title {
+            window.set_window_title(&title);
+            self.called.replace(title);
+        }
     }
 
     pub fn new_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = Page::Text(cx.new(Editor::empty));
         let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
         let tab = self.new_tab(page, window, cx);
-        self.tabs.insert(at, tab);
+        self.tabs.insert(at, Tab { born: self.is_in_use().then(Instant::now), ..tab });
         self.show(at, window, cx);
     }
 
@@ -239,24 +279,71 @@ impl Workspace {
 
     // ---- the row -------------------------------------------------------------------------------
 
-    pub(super) fn tab_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if !cx.global::<Settings>().tab_bar || self.tabs.len() < 2 {
+    /// `slide`: how far from its place the row stands, while the panel at its left comes or goes. `room`: how wide it is, in
+    /// points of the interface.
+    pub(super) fn tab_row(
+        &mut self,
+        slide: f32,
+        room: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !self.has_tab_row(cx) {
+            self.held = None;
             return None;
         }
+        match self.held.as_mut() {
+            Some(held) if held.let_go.is_none() && !cx.has_active_drag() => {
+                // Let go, here or anywhere else.
+                held.let_go = Some(Instant::now());
+                self.keep_soon(cx);
+            }
+            Some(held) if held.let_go.is_some_and(|since| motion::is_settled(since, cx)) => self.held = None,
+            _ => {}
+        }
         let look = look(cx).clone();
-        let scroll = window.use_keyed_state("tabs-scroll", cx, |_, _| (ScrollHandle::new(), usize::MAX));
+        let scroll = window.use_keyed_state("tabs-scroll", cx, |_, _| (ScrollHandle::new(), (usize::MAX, 0, 0)));
         let handle = scroll.read(cx).0.clone();
-        // The tab in front is brought into view once.
-        let id = self.tabs[self.active].id;
-        if scroll.read(cx).1 != id {
-            scroll.update(cx, |state, _| state.1 = id);
+        // The tab in front is brought into view once, and again when the row has another width or other tabs.
+        let now = (self.tabs[self.active].id, self.tabs.len(), room as i32);
+        if scroll.read(cx).1 != now {
+            scroll.update(cx, |state, _| state.1 = now);
             handle.scroll_to_item(self.active);
         }
-        let tabs: Vec<AnyElement> = (0..self.tabs.len()).map(|at| self.tab(at, cx).into_any_element()).collect();
+        // They give way to each other until each is as narrow as it may be. More than that are out of sight.
+        let hidden = 40.0 + NARROW * self.tabs.len() as f32 + (FRONT - NARROW) > room;
+        if let Some(held) = &mut self.held {
+            held.moved = false;
+        }
+        let order = {
+            let mut all = std::hash::DefaultHasher::new();
+            self.tabs.iter().for_each(|tab| tab.id.hash(&mut all));
+            all.finish()
+        };
+        let line = Line::new(order, &self.places);
+        self.line = Some(line.clone());
+        let tabs: Vec<Settle> = (0..self.tabs.len())
+            .map(|at| {
+                let (id, tab) = (self.tabs[at].id, self.tab(at, window, cx));
+                match self.held.filter(|held| held.id == id) {
+                    // The one in the hand goes over the others.
+                    Some(held) => {
+                        let x = held.let_go.is_none().then_some(held.x);
+                        Settle::new(id, &line, x, gpui_kit::deferred(tab))
+                    }
+                    None => Settle::new(id, &line, None, tab),
+                }
+            })
+            .collect();
         Some(
             div()
-                .group("tab-row")
-                .h(u(31.0))
+                .id("tab-row")
+                .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
+                    this.carry(event.event.position.x.into(), cx);
+                }))
+                .relative()
+                .left(px(slide))
+                .h(u(TABS))
                 .flex_none()
                 .px(u(8.0))
                 .flex()
@@ -270,39 +357,123 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .min_w_0()
-                        .overflow_x_scroll()
-                        .track_scroll(&handle)
+                        .flex_shrink(1.0)
+                        // Where all of them fit nothing is cut off: a tab on its way to its place may stand further right.
+                        .when(hidden, |tabs| tabs.overflow_x_scroll().track_scroll(&handle))
                         .children(tabs),
                 )
-                .child(
+                .children(hidden.then(|| self.list_of_tabs(cx)))
+                .child(Settle::new(
+                    usize::MAX,
+                    &line,
+                    None,
                     div().pl(u(4.0)).flex_none().child(
-                        Button::new("new-tab")
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::empty().path(IconName::Plus.path()))
-                            .tooltip_with_action(t("New tab", "Новая вкладка"), &New, None)
-                            .accessibility_label(t("New tab", "Новая вкладка"))
+                        tool("new-tab", IconName::Plus, hint_of(t("New tab", "Новая вкладка"), &New, cx), false, cx)
                             .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx))),
                     ),
-                ),
+                )),
         )
     }
 
-    fn tab(&self, at: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn has_tab_row(&self, cx: &App) -> bool {
+        cx.global::<Settings>().tab_bar && self.tabs.len() > 1
+    }
+
+    /// The hand has taken a tab.
+    fn take_hold(&mut self, id: usize, grip: f32, cx: &mut Context<Self>) {
+        let places = self.places.borrow();
+        let Some(x) = places.iter().find(|place| place.0 == id).map(|place| place.1) else { return };
+        self.held = Some(Held { id, grip, x, moved: false, let_go: None });
+        cx.notify();
+    }
+
+    /// The hand is at `at` now, counted from the edge of the window: the tab goes along, and its neighbours make room for it.
+    fn carry(&mut self, at: f32, cx: &mut Context<Self>) {
+        let (Some(held), Some(first)) = (&mut self.held, self.line.as_ref().and_then(Line::first)) else { return };
+        if held.moved || held.let_go.is_some() {
+            return;
+        }
+        let places = self.places.borrow();
+        let place = |id: usize| places.iter().find(|place| place.0 == id).map(|place| (place.1, place.2));
+        let Some(all) = self.tabs.iter().map(|tab| place(tab.id)).collect::<Option<Vec<_>>>() else { return };
+        let Some(from) = self.tabs.iter().position(|tab| tab.id == held.id) else { return };
+        let end = all.last().map_or(0.0, |last| last.0 + last.1) - all[from].1;
+        held.x = (at - first - held.grip).clamp(0.0, end.max(0.0));
+        let to = place_of_held(&all, from, held.x);
+        if to != from {
+            held.moved = true;
+            drop(places);
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+            self.active = to;
+            self.tell_sidebar(cx);
+        }
+        cx.notify();
+    }
+
+    /// All tabs one under another, for a row that cannot show them all.
+    fn list_of_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let hint = t("All tabs", "Все вкладки");
+        div().pl(u(4.0)).flex_none().child(
+            Button::new("all-tabs")
+                .ghost()
+                .xsmall()
+                .icon(Icon::empty().path(IconName::ChevronDown.path()))
+                .tooltip(hint)
+                .accessibility_label(hint)
+                .dropdown_menu(move |menu, window, cx| {
+                    let Some(this) = view.upgrade() else { return menu };
+                    let this = this.read(cx);
+                    let menu = menu.max_h(window.rem_size() * 30.0).max_w(window.rem_size() * 26.0).scrollable(true);
+                    this.tabs.iter().enumerate().fold(menu, |menu, (at, tab)| {
+                        let (view, id) = (view.clone(), tab.id);
+                        let title = tab.title(cx);
+                        let title = if tab.is_changed(cx) { format!("{title} •").into() } else { title };
+                        let item = PopupMenuItem::new(title).checked(at == this.active);
+                        menu.item(item.on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                if let Some(at) = this.tabs.iter().position(|tab| tab.id == id) {
+                                    this.show(at, window, cx);
+                                }
+                            });
+                        }))
+                    })
+                }),
+        )
+    }
+
+    fn tab(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let tab = &self.tabs[at];
         let (id, active, changed, title) = (tab.id, at == self.active, tab.is_changed(cx), tab.title(cx));
         let view = cx.entity().downgrade();
         let path = tab.path(cx);
-        let kind = path.as_deref().map_or(FileKind::Markdown, FileKind::of);
+        let kind =
+            match (&path, &tab.page) {
+                (Some(path), _) => FileKind::of(path),
+                // One without a file is what it is written in.
+                (None, Page::Text(editor)) if !editor.read(cx).is_markdown() => {
+                    if editor.read(cx).language().is_plain() { FileKind::Text } else { FileKind::Data }
+                }
+                _ => FileKind::Markdown,
+            };
         let hint: SharedString = path.map_or_else(|| title.clone(), |p| p.display().to_string().into());
         let group: SharedString = format!("tab-{id}").into();
+        let held = self.held.is_some_and(|held| held.id == id);
+        // A new one comes in, while the others make room for it.
+        let there = tab.born.map_or(1.0, |born| motion::gone_between(born, cx));
+        if there < 1.0 {
+            window.request_animation_frame();
+        }
         let sign = if tab.is_reading(cx) { IconName::BookOpen } else { file_icon(kind) };
         div()
             .id(("tab", id))
             .group(group.clone())
             .relative()
-            .flex_none()
+            // The others give way to the one in front.
+            .flex_shrink(if active { 0.0 } else { 1.0 })
+            .when(!active, |tab| tab.min_w(u(NARROW)))
             .h_full()
             .max_w(u(240.0))
             .flex()
@@ -310,6 +481,9 @@ impl Workspace {
             .text_size(u(12.5))
             .text_color(if active { look.ink } else { look.soft })
             .when(tab.preview, |tab| tab.italic())
+            .when(there < 1.0, |tab| tab.opacity(there))
+            .when(held, |tab| tab.bg(look.paper))
+            .when(!active, |tab| tab.child(Touch::new([look.hover, look.pressed], 6.0).away(0.0, 3.5)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
@@ -322,30 +496,25 @@ impl Workspace {
             // The menu is about the tab in front.
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| this.show(at, window, cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close(at, window, cx)))
-            .on_drag(Dragged(id, title.clone()), |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            .drag_over::<Dragged>({
-                let ground = look.pressed;
-                move |style, _, _, _| style.bg(ground)
-            })
-            .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
-                if let Some(from) = this.tabs.iter().position(|t| t.id == dragged.0) {
-                    let tab = this.tabs.remove(from);
-                    this.tabs.insert(at.min(this.tabs.len()), tab);
-                    this.show(at, window, cx);
+            .on_drag(Dragged, {
+                let view = view.clone();
+                move |_, grip, _, cx| {
+                    let _ = view.update(cx, |this, cx| this.take_hold(id, grip.x.into(), cx));
+                    cx.new(|_| Dragged)
                 }
-            }))
-            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            })
+            .when(self.held.is_none(), |tab| tab.tooltip(crate::ui::long_hint(hint)))
             .child(
                 div()
+                    .relative()
                     .min_w_0()
                     .h(u(24.0))
                     .pl(u(9.0))
-                    .pr(u(4.0))
+                    .pr(u(if active || changed { 4.0 } else { 9.0 }))
                     .flex()
                     .items_center()
                     .gap(u(6.0))
                     .rounded(u(6.0))
-                    .when(!active, |inside| inside.group_hover(group.clone(), |inside| inside.bg(look.hover)))
                     .child(icon(sign, 13.0).text_color(if active { look.accent } else { look.faint }))
                     .child(div().min_w_0().truncate().child(title))
                     .child(
@@ -353,12 +522,21 @@ impl Workspace {
                             .id(("close", id))
                             .size(u(18.0))
                             .flex_none()
-                            .relative()
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded(u(4.0))
-                            .hover(|close| close.bg(look.pressed))
+                            // The cross of a tab in the back comes with the pointer and lies over the end of the name then:
+                            // room that is kept for it would be missing in every name.
+                            .map(|close| match active || changed {
+                                true => close.relative(),
+                                false => {
+                                    let ground = theme::mix(look.ink, look.paper, 0.05);
+                                    let close = close.absolute().right(u(4.0)).bg(ground).opacity(0.0);
+                                    close.group_hover(group.clone(), |close| close.opacity(1.0))
+                                }
+                            })
+                            .child(Touch::new([look.pressed, look.ink.opacity(0.17)], 4.0))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| this.close(at, window, cx)))
                             // A dot says that something is not saved; under the pointer it turns into the cross.
@@ -374,7 +552,7 @@ impl Workspace {
                             })
                             .child(
                                 div()
-                                    .when(changed || !active, |cross| {
+                                    .when(changed, |cross| {
                                         cross.opacity(0.0).group_hover(group, |cross| cross.opacity(1.0))
                                     })
                                     .child(icon(IconName::X, 12.0).text_color(look.soft)),
@@ -387,6 +565,7 @@ impl Workspace {
                 )
             })
             .context_menu(move |menu, _, cx| {
+                let menu = menu::note_open(menu, cx);
                 let known = view.upgrade().and_then(|view| {
                     let this = view.read(cx);
                     let at = this.tabs.iter().position(|tab| tab.id == id)?;
@@ -397,5 +576,71 @@ impl Workspace {
                     None => menu,
                 }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_carried_tab_changes_places_past_the_middle_of_its_neighbour() {
+        let places = [(0.0, 100.0), (100.0, 60.0), (160.0, 200.0)];
+        // The first one, to the right.
+        assert_eq!(place_of_held(&places, 0, 20.0), 0);
+        assert_eq!(place_of_held(&places, 0, 31.0), 1);
+        assert_eq!(place_of_held(&places, 0, 161.0), 2);
+        // The last one, to the left.
+        assert_eq!(place_of_held(&places, 2, 140.0), 2);
+        assert_eq!(place_of_held(&places, 2, 129.0), 1);
+        assert_eq!(place_of_held(&places, 2, 0.0), 0);
+        // Having changed places it does not change back by itself.
+        let after = [(0.0, 60.0), (60.0, 100.0), (160.0, 200.0)];
+        assert_eq!(place_of_held(&after, 1, 31.0), 1);
+    }
+
+    #[gpui_kit::test]
+    async fn a_tab_is_carried_to_another_place(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, VisualTestContext, point};
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        for text in ["один", "два", "три"] {
+            desk.new_page(text);
+        }
+        desk.settle();
+        let names = |desk: &mut crate::tests::Desk| {
+            desk.with(|this, _, cx| {
+                let names = this.tabs.iter().map(|tab| tab.title(cx).to_string());
+                (names.collect::<Vec<_>>(), this.active)
+            })
+        };
+        let before = names(&mut desk).0;
+        let (first, places) = desk.with(|this, _, _| {
+            (this.line.as_ref().and_then(Line::first).expect("a row"), this.places.borrow().clone())
+        });
+        let middle = |at: usize| first + places[at].1 + places[at].2 / 2.0;
+        // From the first place to that of the last one, step by step, as a hand does.
+        let (window, y, last) = (desk.window, px(50.0), before.len() - 1);
+        {
+            let mut mouse = VisualTestContext::from_window(window, desk.cx);
+            mouse.simulate_mouse_down(point(px(middle(0)), y), MouseButton::Left, Modifiers::default());
+            for step in 1..=20 {
+                let x = middle(0) + (middle(last) - middle(0)) * step as f32 / 20.0;
+                mouse.simulate_mouse_move(point(px(x), y), MouseButton::Left, Modifiers::default());
+            }
+        }
+        let mut moved = before.clone();
+        let carried = moved.remove(0);
+        moved.push(carried);
+        assert_eq!(names(&mut desk), (moved.clone(), last), "the others have made room already");
+        assert!(desk.with(|this, _, _| this.held.is_some_and(|held| held.let_go.is_none())));
+        VisualTestContext::from_window(window, desk.cx).simulate_mouse_up(
+            point(px(middle(last)), y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        desk.settle();
+        assert_eq!(names(&mut desk), (moved, last));
+        assert!(desk.with(|this, _, _| this.held.is_none_or(|held| held.let_go.is_some())));
     }
 }

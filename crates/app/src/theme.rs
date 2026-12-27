@@ -1,10 +1,14 @@
 //! The look: colours, fonts, sizes.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use bolttext_core::syntax::Token;
 use gpui_kit::{
-    App, BoxShadow, Global, Hsla, Rems, Rgba, WindowAppearance,
+    Anchor, App, BoxShadow, Global, Hsla, Rems, Rgba, Task, WindowAppearance,
     base::{ReduceMotionPreference, set_reduce_motion_preference},
     component::{Theme, ThemeMode},
     point, px, rems, rgb,
@@ -78,6 +82,8 @@ pub struct Look {
     tokens: [Hsla; 22],
     /// Grows with every change, so that what was laid out with the old look is laid out again.
     pub version: u64,
+    /// The look this one is on its way to, while the colours of the window change.
+    goal: Option<Arc<Look>>,
 }
 
 impl Global for Look {}
@@ -87,6 +93,13 @@ pub fn mix(a: Hsla, b: Hsla, share: f32) -> Hsla {
     let (a, b) = (a.to_rgb(), b.to_rgb());
     let part = |x: f32, y: f32| x * share + y * (1.0 - share);
     Rgba { r: part(a.r, b.r), g: part(a.g, b.g), b: part(a.b, b.b), a: 1.0 }.into()
+}
+
+/// From one colour to another, and from how much of the one lets the ground through to that of the other.
+fn blend(from: Hsla, to: Hsla, part: f32) -> Hsla {
+    let (a, b) = (from.to_rgb(), to.to_rgb());
+    let on = |x: f32, y: f32| x + (y - x) * part;
+    Rgba { r: on(a.r, b.r), g: on(a.g, b.g), b: on(a.b, b.b), a: on(a.a, b.a) }.into()
 }
 
 fn hex(colour: u32) -> Hsla {
@@ -171,6 +184,7 @@ impl Look {
             purple: named(s.purple),
             tokens: [ink; 22],
             version,
+            goal: None,
         };
         let mut set = |token: Token, colour: Hsla| this.tokens[token as usize] = colour;
         set(Token::Comment, on_code(s.comment));
@@ -198,14 +212,66 @@ impl Look {
         this
     }
 
+    /// On the way from one look to another: `part` of the way is behind it.
+    fn between(from: &Look, to: &Arc<Look>, part: f32, version: u64) -> Self {
+        let on = |from: Hsla, to: Hsla| blend(from, to, part);
+        let mut now = Look::clone(to);
+        (now.version, now.goal) = (version, Some(to.clone()));
+        let colours = [
+            (&mut now.paper, from.paper),
+            (&mut now.chrome, from.chrome),
+            (&mut now.raised, from.raised),
+            (&mut now.panel, from.panel),
+            (&mut now.ink, from.ink),
+            (&mut now.strong, from.strong),
+            (&mut now.soft, from.soft),
+            (&mut now.faint, from.faint),
+            (&mut now.line, from.line),
+            (&mut now.hover, from.hover),
+            (&mut now.pressed, from.pressed),
+            (&mut now.accent, from.accent),
+            (&mut now.on_accent, from.on_accent),
+            (&mut now.selection, from.selection),
+            (&mut now.here, from.here),
+            (&mut now.found, from.found),
+            (&mut now.found_now, from.found_now),
+            (&mut now.green, from.green),
+            (&mut now.red, from.red),
+            (&mut now.yellow, from.yellow),
+            (&mut now.blue, from.blue),
+            (&mut now.purple, from.purple),
+        ];
+        for (colour, from) in colours.into_iter().chain(now.tokens.iter_mut().zip(from.tokens)) {
+            *colour = on(from, *colour);
+        }
+        now
+    }
+
+    /// The look that stays: for pictures that take their time to be drawn.
+    pub fn goal(&self) -> &Look {
+        self.goal.as_deref().unwrap_or(self)
+    }
+
     pub fn token(&self, token: Token) -> Hsla {
         self.tokens[token as usize]
     }
 
+    /// The edge of what has the keys: a field that is written into, a button that Tab has come to.
+    pub fn edge(&self) -> Hsla {
+        legible(mix(self.ink, self.paper, if self.dark { 0.5 } else { 0.48 }), self.paper, 2.6)
+    }
+
     /// What floats over the window casts one.
     pub fn shadow(&self) -> Vec<BoxShadow> {
+        self.shadow_of(1.0)
+    }
+
+    /// The same for something that is only `part` of the way there. What lets the window through lets its own shadow through
+    /// too, and would look dirty with all of it.
+    pub fn shadow_of(&self, part: f32) -> Vec<BoxShadow> {
+        let ink = part * part;
         let shade = |alpha: f32, y: f32, blur: f32| BoxShadow {
-            color: hex(0).opacity(if self.dark { alpha } else { alpha * 0.32 }),
+            color: hex(0).opacity(ink * if self.dark { alpha } else { alpha * 0.32 }),
             offset: point(px(0.0), px(y)),
             blur_radius: px(blur),
             spread_radius: px(0.0),
@@ -264,21 +330,74 @@ pub fn apply(cx: &mut App) {
     // Windows has a switch of its own for this, which counts too.
     let motion = if settings.animations { ReduceMotionPreference::System } else { ReduceMotionPreference::Reduce };
     bolttext_diagrams::speak_russian(crate::i18n::is_russian());
-    let l = Look::new(source, look(cx).version + 1);
-    cx.set_global(l.clone());
     set_reduce_motion_preference(motion, cx);
-    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    let before = look(cx).clone();
+    let next = Look::new(source, before.version + 1);
+    // Another theme comes over the old one like a change of light. The first one of all is there at once.
+    let is_other = before.goal().name != next.name || before.goal().dark != next.dark;
+    if is_other && before.version > 0 && !cx.reduce_motion() && !cx.windows().is_empty() && !cfg!(test) {
+        return dissolve(before, next, zoom, cx);
+    }
+    if !is_other && before.goal.is_some() {
+        // Something else was changed on the way.
+        return dissolve(before, next, zoom, cx);
+    }
+    cx.set_global(Dissolving(None));
+    wear(next, zoom, cx);
+}
+
+/// The colours on their way to another theme.
+struct Dissolving(#[allow(dead_code)] Option<Task<()>>);
+
+impl Global for Dissolving {}
+
+fn dissolve(from: Look, to: Look, zoom: f32, cx: &mut App) {
+    let (to, since) = (Arc::new(to), Instant::now());
+    wear(Look::between(&from, &to, 0.0, from.version + 1), zoom, cx);
+    let task = cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(6)).await;
+            let part = crate::motion::dissolved(since);
+            cx.update(|cx| {
+                let version = look(cx).version + 1;
+                let now = match part < 1.0 {
+                    true => Look::between(&from, &to, part, version),
+                    false => Look { version, ..Look::clone(&to) },
+                };
+                wear(now, zoom, cx);
+            });
+            if part >= 1.0 {
+                return;
+            }
+        }
+    });
+    cx.set_global(Dissolving(Some(task)));
+}
+
+/// The whole window in these colours, from now on.
+fn wear(l: Look, zoom: f32, cx: &mut App) {
+    cx.set_global(l.clone());
+    Theme::change(if l.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |theme| {
         theme.font_family = UI.into();
         theme.mono_font_family = MONO.into();
         theme.font_size = px(REM * zoom);
-        theme.radius = px(6.0);
+        theme.radius = px(8.0);
+        // Questions, messages and cards have the corners of the list of commands.
+        theme.radius_lg = px(13.0);
+        // Where the keys are is told by a quiet edge, not by a bright frame around the control.
+        theme.focus_ring = false;
+        // Questions come and go like everything else that lies over the window.
+        theme.motion.duration_normal = crate::motion::question();
+        // At the top they would lie over the tabs, the contents and what is being looked for.
+        theme.notification.placement = Anchor::BottomRight;
+        theme.notification.margins.bottom = px(36.0 * zoom);
         let c = &mut theme.colors;
         c.background = l.paper;
         c.foreground = l.ink;
         c.border = l.line;
         c.input = mix(l.soft, l.paper, 0.28);
-        c.ring = l.accent;
+        c.ring = l.edge();
         c.caret = l.accent;
         c.selection = l.selection;
         c.muted = l.panel;
@@ -332,6 +451,30 @@ mod tests {
     }
 
     #[test]
+    fn one_theme_goes_over_into_the_next() {
+        let (light, dark) =
+            (Look::new(&SOURCES[0], 4), Arc::new(Look::new(SOURCES.iter().find(|s| s.dark).unwrap(), 5)));
+        let near = |a: Hsla, b: Hsla| {
+            let (a, b) = (a.to_rgb(), b.to_rgb());
+            [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)].iter().all(|(a, b)| (a - b).abs() < 0.004)
+        };
+        let all = |look: &Look| {
+            let mut all =
+                vec![look.paper, look.ink, look.line, look.hover, look.selection, look.found_now, look.purple];
+            all.extend(look.tokens);
+            all
+        };
+        for (part, like) in [(0.0, &light), (1.0, &*dark)] {
+            let now = Look::between(&light, &dark, part, 9);
+            assert!(all(&now).into_iter().zip(all(like)).all(|(a, b)| near(a, b)), "{part}");
+            // Pictures are drawn once, in the colours that stay.
+            assert!(now.version == 9 && now.goal().name == dark.name && now.goal().paper == dark.paper);
+        }
+        let half = Look::between(&light, &dark, 0.5, 9).paper.to_rgb().r;
+        assert!(half < light.paper.to_rgb().r && half > dark.paper.to_rgb().r);
+    }
+
+    #[test]
     fn every_theme_can_be_read() {
         for source in SOURCES {
             let l = Look::new(source, 0);
@@ -367,6 +510,7 @@ mod tests {
                 ("the selection", over(l.selection), l.paper, 1.2),
                 ("a found place", over(l.found), l.paper, 1.15),
                 ("the found place looked at", over(l.found_now), over(l.found), 1.2),
+                ("the edge of a field with the keys", l.edge(), l.paper, 2.5),
             ] {
                 let got = contrast(colour, ground);
                 assert!(got >= least, "{}: {what} {got:.2}", l.name);

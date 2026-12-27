@@ -1,10 +1,10 @@
 //! The strip at the left edge: files, finding, contents, and the settings at the bottom. It stands beside the open panel.
 //! Without the panel it is out of the way and comes when the pointer goes to the edge.
 
-use gpui_kit::{Action, Animation, AnimationExt as _, assets::IconName, component::tooltip::Tooltip, ease_out_quint};
+use gpui_kit::{Action, assets::IconName, component::tooltip::Tooltip};
 
 use super::*;
-use crate::{commands, ui::icon};
+use crate::{commands, motion::Touched as _, ui::icon};
 
 /// The state of a strip that comes and goes.
 #[derive(Default)]
@@ -37,7 +37,12 @@ impl Workspace {
     }
 
     /// What lies over the text at the left edge while there is no strip beside it.
-    pub(super) fn coming_rail(&self, shown: Shown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn coming_rail(
+        &self,
+        shown: Shown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         // A small mark tells where it is.
         let edge = div()
@@ -49,7 +54,8 @@ impl Workspace {
             .flex()
             .items_center()
             .on_hover(cx.listener(|this, over: &bool, _, cx| this.over_rail(0, *over, cx)));
-        if !self.coming.out {
+        let part = motion::share("strip-there", self.coming.out, window, cx);
+        if part == 0.0 {
             return edge
                 .w(u(16.0))
                 .child(div().ml(u(3.0)).w(u(3.0)).h(u(34.0)).rounded_full().bg(look.ink.opacity(0.14)))
@@ -62,15 +68,11 @@ impl Workspace {
             .bg(look.raised)
             .border_1()
             .border_color(look.line)
-            .rounded(u(11.0))
+            .rounded(u(CARD))
             .shadow(look.shadow())
             .child(self.rail(false, shown, cx));
-        let motion = Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint());
-        edge.pr(u(12.0))
-            .child(strip.with_animation("strip-comes", motion, |strip, part| {
-                strip.ml(u(6.0 - (RAIL + 6.0) * (1.0 - part))).opacity(part)
-            }))
-            .into_any_element()
+        let place = strip.ml(u(6.0 - (RAIL + 6.0) * (1.0 - part))).opacity(part);
+        edge.pr(u(12.0)).child(place).into_any_element()
     }
 
     /// `under_title`: it goes all the way up, and the line of the title runs over it. Otherwise it is only as tall as its
@@ -80,7 +82,9 @@ impl Workspace {
         let side = shown.sidebar.then(|| self.sidebar.read(cx).side);
         // Without headings there are no contents to show, and no button for them.
         let headings = self.contents.read(cx).has_any(cx);
+        let view = cx.entity().downgrade();
         let button = |id: &'static str, name: IconName, title: &'static str, on: bool, action: Box<dyn Action>| {
+            let view = view.clone();
             let key = commands::by_action(&*action).map(|c| commands::shown_key(c, cx)).unwrap_or_default();
             let hint: SharedString = if key.is_empty() { title.into() } else { format!("{title}  {key}").into() };
             div()
@@ -92,9 +96,17 @@ impl Workspace {
                 .justify_center()
                 .rounded(u(8.0))
                 .when(on, |button| button.bg(look.accent.opacity(0.11)))
-                .when(!on, |button| button.hover(|button| button.bg(look.hover)))
+                .when(!on, |button| button.touched(&look, 8.0))
                 .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+                .on_click(move |_, window, cx| {
+                    // The two sides of the panel open and close under the pointer; their keys only ever lead there.
+                    let side = match id {
+                        "rail-files" => sidebar::Side::Files,
+                        "rail-search" => sidebar::Side::Search,
+                        _ => return window.dispatch_action(action.boxed_clone(), cx),
+                    };
+                    let _ = view.update(cx, |this, cx| this.turn_side(side, window, cx));
+                })
                 .child(
                     icon(name, 17.0)
                         .text_color(if on { look.accent } else { look.soft })

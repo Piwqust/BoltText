@@ -59,6 +59,7 @@ pictures of it:
 ```sh
 cargo build --profile local -p bolttext          # on a Mac with --features pictures
 python tools/smoke.py target/local/bolttext --out pictures
+python tools/wake.py target/local/bolttext.exe      # Windows: the window comes up where it was, on a desktop nobody sees
 ```
 
 It takes other steps too, `--do steps.txt`. What can stand in such a file is listed at the top of

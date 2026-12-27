@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ops::Range};
+use std::{borrow::Cow, collections::HashMap, ops::Range, path::Path};
 
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
@@ -8,6 +8,7 @@ use super::{
     own::{self, part_of},
     tags::{self, Tag as Html},
 };
+use crate::{kinds::FileKind, links};
 
 pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
@@ -20,8 +21,8 @@ pub(crate) fn options() -> Options {
 }
 
 fn options_of(syntax: Syntax) -> Options {
-    let mut options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_WIKILINKS;
+    let mut options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    options.set(Options::ENABLE_WIKILINKS, syntax.wiki);
     options.set(Options::ENABLE_FOOTNOTES, syntax.footnotes);
     options.set(Options::ENABLE_MATH, syntax.math);
     options.set(Options::ENABLE_GFM, syntax.alerts);
@@ -88,7 +89,8 @@ pub fn parse_with(text: &str, syntax: Syntax) -> Doc {
     let starts = own::starts_of(text);
     let count = starts.len();
     let own = own::find(text, &starts, syntax);
-    let text: &str = &own.covered;
+    let covered = if syntax.wiki { own::doubled(&own.covered) } else { Cow::Borrowed(&*own.covered) };
+    let text: &str = &covered;
     let mut reader = Reader {
         syntax,
         text,
@@ -363,14 +365,19 @@ impl<'a> Reader<'a> {
                 let small = marks == 1 && self.syntax.sub_sup;
                 self.begin(if small { InlineKind::Sub } else { InlineKind::Strike }, range, marks);
             }
+            Tag::Link { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. } => {
+                self.call(&dest_url, has_pothole, range, 2)
+            }
+            Tag::Image { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. } => {
+                self.call(&dest_url, has_pothole, range, 3)
+            }
             Tag::Link { link_type, dest_url, .. } => {
                 self.links += 1;
                 let url = self.url(match link_type {
                     LinkType::Email => format!("mailto:{dest_url}"),
                     _ => dest_url.to_string(),
                 });
-                let marks = if matches!(link_type, LinkType::WikiLink { .. }) { 2 } else { 1 };
-                self.begin(InlineKind::Link(url), range, marks);
+                self.begin(InlineKind::Link(url), range, 1);
             }
             Tag::Image { dest_url, .. } => {
                 self.links += 1;
@@ -387,7 +394,7 @@ impl<'a> Reader<'a> {
             TagEnd::Heading(_) => {
                 self.unpaired();
                 if let (Some(title), Some(heading)) = (self.title.take(), self.doc.headings.last_mut()) {
-                    heading.title = title;
+                    heading.title = own::undoubled(&title).into_owned();
                 }
             }
             TagEnd::List(_) => self.lists -= 1,
@@ -396,6 +403,7 @@ impl<'a> Reader<'a> {
                 let Some(open) = self.open.pop() else { return };
                 if let Some(inline) = open.inline.map(|at| &mut self.doc.inlines[at]) {
                     inline.close = match inline.kind {
+                        _ if inline.close > 0 => inline.close,
                         InlineKind::Link(_) | InlineKind::Image(_) => {
                             let start = inline.range.start + inline.open.min(inline.range.len());
                             inline.range.end - open.content.clamp(start, inline.range.end)
@@ -406,6 +414,31 @@ impl<'a> Reader<'a> {
                 self.seen(&range);
             }
             _ => {}
+        }
+    }
+
+    /// `[[Note]]` or `[[Note|words]]`, and with a `!` before it a picture. `marks`: what stands before the name.
+    fn call(&mut self, name: &str, has_words: bool, range: Range<usize>, marks: usize) {
+        self.links += 1;
+        if !links::is_call(name) {
+            // `[[1, 2], [3, 4]]`: it stays what it is.
+            self.is_text(&range);
+            return self.open.push(Open { inline: None, content: range.start });
+        }
+        let words = marks + name.len() + 1;
+        let has_words = has_words && range.len() > words + 2;
+        // `[[Note|]]` has nothing to show but the name.
+        let close = if has_words || range.len() < words + 2 { 2 } else { 3 };
+        let is_picture = marks > 2 && FileKind::of(Path::new(name)) == FileKind::Image;
+        let address = links::called(name);
+        let kind = if is_picture {
+            InlineKind::Image(self.url(links::address_of(&address)))
+        } else {
+            InlineKind::Link(self.url(address))
+        };
+        self.begin(kind, range, if has_words { words } else { marks });
+        if let Some(inline) = self.open.last().and_then(|open| open.inline) {
+            self.doc.inlines[inline].close = close;
         }
     }
 

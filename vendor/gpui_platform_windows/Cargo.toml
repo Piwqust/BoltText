@@ -1,10 +1,12 @@
 # gpui_platform_windows 0.3.0 (https://crates.io/crates/gpui_platform_windows, Apache-2.0, see LICENSE-APACHE)
-# with one change: the vsync thread rests while no window wants a frame. As it came, it invalidated every
+# with these changes: the vsync thread rests while no window wants a frame. As it came, it invalidated every
 # window at every refresh of the display, hidden ones too: 143 empty WM_PAINT a second, some 5 % of a core.
 # GPUI tells when a window wants a frame (the Mac's windows are driven that way); src/frame_demand.rs says the
 # rest, `git log -- vendor/gpui_platform_windows` shows the change.
 # When GPUI does this itself, take its release and delete this folder.
-# The places marked "BoltText:" belong to the change in vendor/gpui_renderer_d3d11, see its Cargo.toml.
+# The places marked "BoltText:" belong to the change in vendor/gpui_renderer_d3d11, see its Cargo.toml, or make the start
+# shorter: the helper for dragged files is made for the first of them, and a window takes drops after its first frame.
+# Or they put a window that is made hidden in its place at once: BoltText shows it itself.
 
 [package]
 edition = "2024"

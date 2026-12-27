@@ -2,7 +2,7 @@
 
 use std::{ops::Range, panic::Location, rc::Rc, time::Instant};
 
-use bolttext_core::{buffer::Lines as _, markdown::LineKind};
+use bolttext_core::buffer::Lines as _;
 use gpui_kit::{
     App, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
     Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseDownEvent,
@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     i18n::t,
+    motion,
     settings::Settings,
     theme::{Look, look, mix},
 };
@@ -29,6 +30,8 @@ pub(super) struct EditorElement {
 struct Drawn {
     y: f32,
     layout: Rc<LineLayout>,
+    /// How far its task is on the way from not done to done, or back.
+    ticked: f32,
 }
 
 /// Everything to be painted, in points from the top left corner of the editor.
@@ -49,9 +52,12 @@ pub(super) struct Picture {
     unfinished: Vec<Rect>,
     misspelled: Vec<Rect>,
     caret: Option<Rect>,
+    /// The other ones, if there are several.
+    carets: Vec<Rect>,
     hint: Option<(f32, ShapedLine)>,
-    veils: Vec<Rect>,
-    thumb: Option<(f32, f32, bool)>,
+    veils: Vec<(Rect, f32)>,
+    /// The bar at the side: where it is, how long, and how much of the pointer it feels.
+    thumb: Option<(f32, f32, f32)>,
     ticks: Vec<f32>,
     row_height: f32,
 }
@@ -113,7 +119,10 @@ impl Element for EditorElement {
         self.point_at(hitbox, window, cx);
         self.listen(hitbox, window);
         let look = look(cx).clone();
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        // On its way beside a panel the text may stand further to the left than it is going to.
+        let slid = px(self.editor.read(cx).slid.min(0.0));
+        let seen = Bounds::from_corners(point(bounds.left() + slid, bounds.top()), bounds.bottom_right());
+        window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
             picture.paint(bounds, &look, window, cx);
             let at = |r: &Rect| picture.within(bounds, r);
             self.editor.read(cx).paint_tools(&look, &at, window, cx);
@@ -204,7 +213,7 @@ impl Editor {
             cut_code: (!settings.wrap_code).then_some(0.0),
             right_to_left: settings.right_to_left,
             hint: settings.insert_hint,
-            folded: false,
+            ..Ways::default()
         };
         let syntax = syntax_of(settings);
         (self.smooth, self.no_scrollbar) = (settings.smooth_scrolling, settings.hide_scrollbar);
@@ -220,9 +229,8 @@ impl Editor {
         let (left, room, number_width) = {
             let env = Env { system: &system, maths: &maths, look: &looks, ty: &ty, width: 0.0, margin: 0.0 };
             if live {
-                let side = (width * 0.07).clamp(20.0, 72.0);
-                let room = (width - side * 2.0).min(text_width).max(120.0).floor();
-                (((width - room) / 2.0).floor(), room, 0.0)
+                let (left, room) = super::place::column(width, text_width);
+                (left, room, 0.0)
             } else {
                 let digits = (count.ilog10() as usize + 1).max(3);
                 let numbers = if line_numbers {
@@ -239,6 +247,8 @@ impl Editor {
         // More than the signs need makes no difference.
         let margin = left.min(80.0 * ty.zoom);
         self.settle(Setting { ty: ty.clone(), room, margin, wrap, live, look: looks.version, ways }, syntax, cx);
+        self.section.source = left;
+        let left = left + self.slid;
 
         self.hold(window, cx);
         self.advance(height, window, cx);
@@ -256,7 +266,7 @@ impl Editor {
 
         let mut picture = Picture {
             left: left - self.scroll.x,
-            clip: if live { 0.0 } else { left - 6.0 },
+            clip: if live { self.slid.min(0.0) } else { left - 6.0 },
             row_height: row,
             ..Picture::default()
         };
@@ -271,6 +281,7 @@ impl Editor {
         }
         self.frame = Frame { bounds, left, lines };
         self.drawn_at = Some((self.scroll, self.version()));
+        self.find_place(cx);
 
         self.place_text(&mut picture, height, window, cx);
         if !live {
@@ -284,16 +295,26 @@ impl Editor {
                 if live { ty.text_size } else { ty.code_size },
                 looks.faint,
             );
-            let word =
-                env.word(t("Start writing, or drop a file here", "Начните писать или перетащите сюда файл"), &style);
+            // Beside the panels there may be room for the first half only.
+            let whole = t("Start writing, or drop a file here", "Начните писать или перетащите сюда файл");
+            let word = Some(env.word(whole, &style))
+                .filter(|word| f32::from(word.width()) <= room)
+                .unwrap_or_else(|| env.word(t("Start writing", "Начните писать"), &style));
             picture.hint =
                 self.frame.lines.first().map(|p| (p.y as f32 + p.layout.blocks.first().map_or(0.0, |b| b.y), word));
         }
         if focus_mode {
-            self.place_veils(&mut picture, width, height);
+            picture.veils = self.veils(width, height, window, cx);
+        } else {
+            self.light = None;
+        }
+        self.ticked.retain(|ticked| motion::gone(ticked.1, cx) < 1.0);
+        if !self.ticked.is_empty() {
+            window.request_animation_frame();
         }
         let mouse = window.mouse_position();
         let hot = self.on_scrollbar(mouse) || self.drag == Some(super::Drag::Scrollbar);
+        let hot = motion::share("thumb", hot, window, cx);
         picture.thumb = self.thumb().map(|(top, length)| (top, length, hot));
         if picture.thumb.is_some() && self.found.len() <= 2000 {
             let (total, _) = self.extent();
@@ -401,13 +422,21 @@ impl Editor {
                     picture.rows.push(((y + row as f64 * grid.row as f64) as f32, block));
                 }
             }
-            picture.lines.push(Drawn { y: y as f32, layout });
+            let ticked =
+                self.ticked.iter().find(|ticked| ticked.0 == number).map_or(1.0, |ticked| motion::gone(ticked.1, cx));
+            picture.lines.push(Drawn { y: y as f32, layout, ticked });
         }
         let selection = self.selection.range();
         // The place that was just found is selected too: its own colour says enough.
         let found_here = self.found_now.and_then(|n| self.found.get(n)) == Some(&selection);
         if !selection.is_empty() && !found_here {
             picture.selected = self.strips(&selection, true, height, window, cx);
+        }
+        let (carets, selected) = self.place_others(height, window, cx);
+        picture.selected.extend(selected);
+        if self.caret_on || self.drag.is_some() {
+            let left = picture.left;
+            picture.carets = carets.into_iter().map(|r| Rect { x: r.x + left, ..r }).collect();
         }
         if let Some(marked) = self.marked.clone() {
             let strips = self.strips(&marked, false, height, window, cx);
@@ -455,7 +484,7 @@ impl Editor {
             for placed in &self.frame.lines {
                 let colour = if placed.number == here { looks.soft } else { looks.faint };
                 let word = env.word(&(placed.number + 1).to_string(), &number_look(ty, colour));
-                let x = 18.0 + number_width - f32::from(word.width());
+                let x = 18.0 + self.slid + number_width - f32::from(word.width());
                 picture.numbers.push((x, placed.y as f32, word));
             }
         }
@@ -581,36 +610,6 @@ impl Editor {
             picture.caret = Some(Rect { x: now.0.x, y: now.0.y, w: 2.0, h: now.1 });
         }
     }
-
-    /// Dims all but the paragraph that is being written.
-    fn place_veils(&self, picture: &mut Picture, width: f32, height: f32) {
-        let here = self.caret_line();
-        let is_blank = |line: usize| match self.doc.as_ref().filter(|_| self.is_live()) {
-            Some(doc) => doc.line(line).kind == LineKind::Blank,
-            None => self.rope().line_text(line).trim().is_empty(),
-        };
-        let mut first = here;
-        while first > 0 && here - first < 400 && !is_blank(first - 1) && !is_blank(here) {
-            first -= 1;
-        }
-        let mut last = here;
-        while last + 1 < self.rope().line_count() && last - here < 400 && !is_blank(last + 1) && !is_blank(here) {
-            last += 1;
-        }
-        let lit = self.frame.lines.iter().filter(|p| (first..=last).contains(&p.number));
-        let (top, bottom) = lit.fold((f32::MAX, f32::MIN), |(top, bottom), p| {
-            (top.min(p.y as f32), bottom.max(p.y as f32 + p.layout.height))
-        });
-        if top > bottom {
-            return picture.veils.push(Rect { x: 0.0, y: 0.0, w: width, h: height });
-        }
-        if top > 0.0 {
-            picture.veils.push(Rect { x: 0.0, y: 0.0, w: width, h: top });
-        }
-        if bottom < height {
-            picture.veils.push(Rect { x: 0.0, y: bottom, w: width, h: height - bottom });
-        }
-    }
 }
 
 fn number_look(ty: &Type, colour: Hsla) -> TextLook {
@@ -647,7 +646,7 @@ impl Picture {
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
             for line in &self.lines {
                 for mark in &line.layout.marks {
-                    self.paint_mark(mark, line.y, origin, look, window, cx);
+                    self.paint_mark(mark, line, origin, look, window, cx);
                 }
             }
             for guide in &self.guides {
@@ -701,21 +700,21 @@ impl Picture {
             for line in &self.lines {
                 self.paint_bubble(line, bounds, look, window, cx);
             }
-            for veil in &self.veils {
-                window.paint_quad(fill(at(veil), look.paper.opacity(0.66)));
+            for (veil, dim) in &self.veils {
+                window.paint_quad(fill(at(veil), look.paper.opacity(*dim)));
             }
-            if let Some(caret) = &self.caret {
+            for caret in self.caret.iter().chain(self.caret.iter().flat_map(|_| &self.carets)) {
                 window.paint_quad(fill(at(caret), look.accent).corner_radii(Corners::all(px(1.0))));
             }
         });
         if let Some((top, length, hot)) = self.thumb {
-            let wide = if hot { 8.0 } else { 6.0 };
+            let wide = 6.0 + 2.0 * hot;
             let place = Rect { x: f32::from(bounds.size.width) - wide - 3.0, y: top + 3.0, w: wide, h: length - 6.0 };
             for tick in &self.ticks {
                 let place = Rect { x: f32::from(bounds.size.width) - 12.0, y: *tick, w: 9.0, h: 2.0 };
                 window.paint_quad(fill(at(&place), look.yellow.opacity(0.8)));
             }
-            let colour = look.ink.opacity(if hot { 0.34 } else { 0.16 });
+            let colour = look.ink.opacity(0.16 + 0.18 * hot);
             window.paint_quad(fill(at(&place), colour).corner_radii(Corners::all(px(wide / 2.0))));
         }
     }
@@ -853,7 +852,16 @@ impl Picture {
         }
     }
 
-    fn paint_mark(&self, mark: &Mark, y: f32, origin: Point<Pixels>, look: &Look, window: &mut Window, cx: &mut App) {
+    fn paint_mark(
+        &self,
+        mark: &Mark,
+        on: &Drawn,
+        origin: Point<Pixels>,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let y = on.y;
         let place = |r: &Rect| {
             Bounds::new(point(origin.x + px(self.left + r.x), origin.y + px(y + r.y)), size(px(r.w), px(r.h)))
         };
@@ -877,27 +885,36 @@ impl Picture {
             Mark::Tick { rect, done } => {
                 let bounds = place(rect);
                 let radius = Corners::all(px(rect.w * 0.27));
-                if !done {
+                // How much of the filled box there is: it grows out of the empty one, or gives way to it.
+                let part = if *done { on.ticked } else { 1.0 - on.ticked };
+                if part < 1.0 {
                     let edge = mix(look.soft, look.paper, 0.6);
                     let ground = gpui_kit::transparent_black();
                     let edges = gpui_kit::Edges::all(px(1.5));
-                    return window.paint_quad(gpui_kit::quad(
-                        bounds,
-                        radius,
-                        ground,
-                        edges,
-                        edge,
-                        gpui_kit::BorderStyle::Solid,
-                    ));
+                    let empty = gpui_kit::quad(bounds, radius, ground, edges, edge, gpui_kit::BorderStyle::Solid);
+                    window.paint_quad(empty);
                 }
-                window.paint_quad(fill(bounds, look.accent).corner_radii(radius));
+                if part == 0.0 {
+                    return;
+                }
+                let less = px(rect.w * 0.5 * (1.0 - part) * if *done { 0.7 } else { 0.3 });
+                let filled = fill(bounds.inset(less), look.accent.opacity(part)).corner_radii(radius);
+                window.paint_quad(filled);
+                // The tick is drawn as by hand: down first, and then up.
+                let spots = [(0.27, 0.52), (0.43, 0.68), (0.74, 0.33)];
                 let spot = |x: f32, y: f32| point(bounds.left() + px(rect.w * x), bounds.top() + px(rect.h * y));
+                let pen = if *done { ((part - 0.35) / 0.65).max(0.0) * 2.0 } else { 2.0 };
+                let along = |from: (f32, f32), to: (f32, f32), part: f32| {
+                    spot(from.0 + (to.0 - from.0) * part, from.1 + (to.1 - from.1) * part)
+                };
                 let mut path = PathBuilder::stroke(px((rect.w * 0.12).max(1.5)));
-                path.move_to(spot(0.27, 0.52));
-                path.line_to(spot(0.43, 0.68));
-                path.line_to(spot(0.74, 0.33));
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, look.on_accent);
+                path.move_to(spot(spots[0].0, spots[0].1));
+                path.line_to(along(spots[0], spots[1], pen.min(1.0)));
+                if pen > 1.0 {
+                    path.line_to(along(spots[1], spots[2], pen - 1.0));
+                }
+                if let Some(path) = path.build().ok().filter(|_| pen > 0.0) {
+                    window.paint_path(path, look.on_accent.opacity(if *done { 1.0 } else { part }));
                 }
             }
             Mark::Label { x, y: down, height, line } => {

@@ -3,7 +3,10 @@
 use gpui_kit::{Action, FontWeight, assets::IconName};
 
 use super::*;
-use crate::ui::{file_icon, icon, place_of};
+use crate::{
+    motion::Touched as _,
+    ui::{icon, place_of},
+};
 
 impl Workspace {
     pub(super) fn welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -20,96 +23,119 @@ impl Workspace {
                 .items_center()
                 .gap(u(12.0))
                 .rounded(u(8.0))
-                .hover(|line| line.bg(look.hover))
+                .touched(&look, 8.0)
                 .child(icon(name, 16.0).text_color(look.accent))
                 .child(div().flex_1().child(title))
                 .child(div().text_size(u(12.0)).text_color(look.soft).child(key))
         };
         let recent: Vec<PathBuf> = cx.global::<desk::Desk>().recent.iter().take(6).cloned().collect();
-        div().size_full().flex().items_center().justify_center().child(
-            div()
-                .w(u(440.0))
-                .flex()
-                .flex_col()
-                .text_size(u(14.0))
-                .child(
-                    div()
-                        .font_family(theme::DISPLAY)
-                        .text_size(u(34.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(look.strong)
-                        .child("BoltText"),
-                )
-                .child(
-                    div()
-                        .mb(u(26.0))
-                        .text_color(look.soft)
-                        .child(t("Any text, the way it should look.", "Любой текст, каким он должен быть.")),
-                )
-                .child(
-                    line("new-document", IconName::FilePlus, t("New document", "Новый документ"), Box::new(New), cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx))),
-                )
-                .child(
-                    line("open-file", IconName::FileText, t("Open file…", "Открыть файл…"), Box::new(Open), cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
-                )
-                .child(
-                    line(
-                        "open-folder",
-                        IconName::FolderOpen,
-                        t("Open folder…", "Открыть папку…"),
-                        Box::new(OpenFolder),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_folder(false, window, cx))),
-                )
-                .child(
-                    line(
-                        "all-commands",
-                        IconName::ListFilter,
-                        t("All commands", "Все команды"),
-                        Box::new(ShowCommands),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(Mode::Commands, window, cx))),
-                )
-                .when(!recent.is_empty(), |page| {
-                    page.child(
+        let is_new = recent.is_empty();
+        // In a low window the page is longer than the window.
+        let page = div().id("welcome").size_full().overflow_y_scroll();
+        page.child(
+            div().min_h_full().px(u(24.0)).py(u(20.0)).flex().items_center().justify_center().child(
+                div()
+                    .w(u(440.0))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .text_size(u(14.0))
+                    .child(
                         div()
-                            .mt(u(24.0))
-                            .mb(u(4.0))
-                            .text_size(u(12.0))
+                            .font_family(theme::DISPLAY)
+                            .text_size(u(34.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(look.strong)
+                            .child("BoltText"),
+                    )
+                    .child(
+                        div()
+                            .mb(u(26.0))
                             .text_color(look.soft)
-                            .child(t("Recent", "Недавние")),
+                            .child(t("Any text, the way it should look.", "Любой текст, каким он должен быть.")),
                     )
-                    .children(recent.into_iter().enumerate().map(|(n, path)| {
-                        div()
-                            .id(("recent", n))
-                            .h(u(32.0))
-                            .px(u(10.0))
-                            .mx(u(-10.0))
-                            .flex()
-                            .items_center()
-                            .gap(u(12.0))
-                            .rounded(u(8.0))
-                            .hover(|line| line.bg(look.hover))
-                            .child(icon(file_icon(FileKind::of(&path)), 15.0).text_color(look.faint))
-                            .child(div().flex_none().max_w(u(220.0)).truncate().child(name_of(&path)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(u(12.0))
-                                    .text_color(look.soft)
-                                    .child(place_of(&path)),
+                    .child(
+                        line("new-document", IconName::FilePlus, t("New tab", "Новая вкладка"), Box::new(New), cx)
+                            .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx))),
+                    )
+                    .child(
+                        line("open-file", IconName::FileText, t("Open file…", "Открыть файл…"), Box::new(Open), cx)
+                            .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
+                    )
+                    .child(
+                        line(
+                            "open-folder",
+                            IconName::FolderOpen,
+                            t("Open folder…", "Открыть папку…"),
+                            Box::new(OpenFolder),
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.choose_folder(false, window, cx))),
+                    )
+                    .child(
+                        line(
+                            "all-commands",
+                            IconName::ListFilter,
+                            t("All commands", "Все команды"),
+                            Box::new(ShowCommands),
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette(Mode::Commands, window, cx))),
+                    )
+                    .when(!recent.is_empty(), |page| {
+                        page.child(
+                            div()
+                                .mt(u(24.0))
+                                .mb(u(4.0))
+                                .text_size(u(12.0))
+                                .text_color(look.soft)
+                                .child(t("Recent", "Недавние")),
+                        )
+                        .children(recent.into_iter().enumerate().map(|(n, path)| {
+                            div()
+                                .id(("recent", n))
+                                .h(u(32.0))
+                                .px(u(10.0))
+                                .mx(u(-10.0))
+                                .flex()
+                                .items_center()
+                                .gap(u(12.0))
+                                .rounded(u(8.0))
+                                .touched(&look, 8.0)
+                                .child(icon(super::ask::icon_of_recent(&path), 15.0).text_color(look.faint))
+                                .child(div().flex_none().max_w(u(220.0)).truncate().child(name_of(&path)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        // The folder it lies in says more than the disk.
+                                        .text_ellipsis_start()
+                                        .text_size(u(12.0))
+                                        .text_color(look.soft)
+                                        .child(place_of(&path)),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open(vec![Request::new(path.clone())], window, cx)
+                                }))
+                        }))
+                    })
+                    // Whoever has opened nothing yet may want to know how it is done.
+                    .when(is_new, |page| {
+                        page.child(
+                            line(
+                                "guide",
+                                IconName::BookOpen,
+                                t("How to use BoltText", "Как пользоваться BoltText"),
+                                Box::new(ShowGuide),
+                                cx,
                             )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open(vec![Request::new(path.clone())], window, cx)
-                            }))
-                    }))
-                }),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_guide(guide::Guide::BoltText, window, cx);
+                            })),
+                        )
+                    }),
+            ),
         )
     }
 }

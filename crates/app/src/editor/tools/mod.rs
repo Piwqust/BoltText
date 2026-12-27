@@ -28,6 +28,7 @@ use gpui_kit::{
     assets::IconName, component::tooltip::Tooltip, div, ease_out_quint, point, prelude::FluentBuilder as _, px, size,
 };
 
+pub(super) use self::pick::best_first;
 use self::{carry::Carry, pick::Pick, size::Size};
 use super::{
     Editor,
@@ -35,6 +36,7 @@ use super::{
 };
 use crate::{
     commands,
+    motion::{self, Touch},
     theme::{Look, look, u},
     ui::icon,
 };
@@ -116,7 +118,7 @@ impl Tools {
 impl Editor {
     /// Tools belong to Markdown that is being written.
     fn has_tools(&self) -> bool {
-        self.is_live() && !self.file.readonly && !self.reading
+        self.is_live() && !self.file.readonly && !self.reading && !self.filling && self.others.is_empty()
     }
 
     fn open_tool(&mut self, open: Open, cx: &mut Context<Self>) {
@@ -210,6 +212,9 @@ impl Editor {
             && size.letter(text)
         {
             cx.notify();
+            return true;
+        }
+        if text == "#" && self.take_for_heading(cx) {
             return true;
         }
         if !matches!(self.tools.open, Some(Open::Pick(_))) {
@@ -468,8 +473,13 @@ fn card(look: &Look) -> Div {
 
 /// A card comes in softly. Nothing else moves.
 fn fade(number: usize, card: impl gpui_kit::Styled + IntoElement + 'static) -> impl IntoElement {
-    let soft = Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint());
-    card.with_animation(("tool", number), soft, |card, part| card.opacity(part))
+    motion::appear(("tool", number), card)
+}
+
+/// What a button or a line answers the pointer with. What throws away answers in red.
+fn answer(away: bool, look: &Look) -> Touch {
+    let inks = if away { [look.red.opacity(0.11), look.red.opacity(0.2)] } else { [look.hover, look.pressed] };
+    Touch::new(inks, 6.0)
 }
 
 fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
@@ -484,8 +494,6 @@ fn throws_away(name: &IconName) -> bool {
 
 /// A small button with a picture. `on`: what it does is in force already.
 fn button(id: impl Into<ElementId>, name: IconName, on: bool, look: &Look) -> Stateful<Div> {
-    let hover = if throws_away(&name) { look.red.opacity(0.12) } else { look.hover };
-    let pressed = look.pressed;
     div()
         .id(id)
         .size(u(28.0))
@@ -495,8 +503,7 @@ fn button(id: impl Into<ElementId>, name: IconName, on: bool, look: &Look) -> St
         .justify_center()
         .rounded(u(6.0))
         .when(on, |b| b.bg(look.accent.opacity(0.13)))
-        .hover(move |b| b.bg(hover))
-        .active(move |b| b.bg(pressed))
+        .child(answer(throws_away(&name), look))
         .child(icon(name, 15.0).text_color(if on { look.accent } else { look.ink.opacity(0.78) }))
 }
 
@@ -510,7 +517,7 @@ fn command_button(id: &'static str, on: bool, look: &Look, cx: &App) -> Stateful
 
 /// A line of a menu.
 fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: SharedString, look: &Look) -> Stateful<Div> {
-    let (hover, pressed, red) = (look.hover, look.pressed, look.red);
+    let red = look.red;
     let away = name.as_ref().is_some_and(throws_away);
     div()
         .id(id)
@@ -520,8 +527,8 @@ fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: Share
         .items_center()
         .gap(u(10.0))
         .rounded(u(6.0))
-        .hover(move |r| if away { r.bg(red.opacity(0.1)).text_color(red) } else { r.bg(hover) })
-        .active(move |r| r.bg(pressed))
+        .child(answer(away, look))
+        .when(away, |r| r.hover(move |r| r.text_color(red)))
         .when_some(name, |r, name| r.child(icon(name, 14.0).text_color(look.soft)))
         .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
         .when(!key.is_empty(), |r| {

@@ -1,10 +1,12 @@
 //! Every setting once: where it stands, its words, and how it is read and written.
 
+use bolttext_core::wish::Wish;
+
 use super::Page;
 use crate::{
     controls::Range,
     i18n::t,
-    settings::{Appearance, LastLine, PictureTo, Rail, Settings, SortBy, Startup},
+    settings::{Appearance, LastLine, PictureTo, Rail, SectionLine, Settings, SortBy, Startup},
 };
 
 /// English and Russian.
@@ -52,6 +54,8 @@ pub struct Row {
     /// "" where the name says it all.
     pub about: Words,
     pub control: Control,
+    /// Other words for it, in both languages. Never shown.
+    pub says: &'static str,
     /// Whether it means anything now.
     pub counts: fn(&Settings) -> bool,
 }
@@ -61,12 +65,59 @@ impl Row {
         t(self.name.0, self.name.1)
     }
 
-    /// In both languages: somebody may know the word from another program.
-    pub fn fits(&self, query: &str) -> bool {
+    /// How well it answers a wish. In both languages: somebody may know the word from another program.
+    pub fn rank(&self, wish: &Wish) -> Option<u32> {
         let page = self.page.words();
-        let all = [self.name.0, self.name.1, self.about.0, self.about.1, self.group.0, self.group.1, page.0, page.1];
-        let all = all.join(" ").to_lowercase();
-        query.split_whitespace().all(|word| all.contains(&word.to_lowercase()))
+        wish.rank(&[
+            (self.name.0, 100),
+            (self.name.1, 100),
+            (self.says, 66),
+            (self.group.0, 45),
+            (self.group.1, 45),
+            (self.about.0, 40),
+            (self.about.1, 40),
+            (page.0, 30),
+            (page.1, 30),
+        ])
+    }
+
+    /// Whether somebody has changed it.
+    pub fn is_changed(&self, now: &Settings) -> bool {
+        let usual = Settings::default();
+        match &self.control {
+            Control::Switch(get, _) => get(now) != get(&usual),
+            Control::Choice(_, get, _) | Control::Segments(_, get, _) => get(now) != get(&usual),
+            Control::Number(_, get, _) => get(now) != get(&usual),
+            Control::Path { get, .. } => get(now) != get(&usual),
+            Control::List(_, get, _) => get(now) != get(&usual),
+            Control::Themes => (&now.light_theme, &now.dark_theme) != (&usual.light_theme, &usual.dark_theme),
+            Control::Font { code: true } => now.code_font != usual.code_font,
+            Control::Font { code: false } => now.text_font != usual.text_font,
+            Control::Charset => now.new_charset != usual.new_charset,
+            Control::Spelling => now.spelling_languages != usual.spelling_languages,
+            Control::Css => now.export_css != usual.export_css,
+            Control::File | Control::SignIn | Control::Defaults => false,
+        }
+    }
+
+    /// What it is unless somebody changes it, for a hint. "" where that cannot be said in a word or two.
+    pub fn usual(&self) -> String {
+        let usual = Settings::default();
+        match &self.control {
+            Control::Switch(get, _) if get(&usual) => t("on", "включено").into(),
+            Control::Switch(..) => t("off", "выключено").into(),
+            Control::Choice(words, get, _) | Control::Segments(words, get, _) => {
+                words.get(get(&usual)).map_or_else(String::new, |w| t(w.0, w.1).into())
+            }
+            Control::Number(range, get, _) => {
+                let unit = if range.unit == "s" { t("s", "с") } else { range.unit };
+                format!("{} {unit}", range.write(get(&usual))).trim().into()
+            }
+            Control::Font { code: true } => usual.code_font,
+            Control::Font { code: false } => usual.text_font,
+            Control::Charset => usual.new_charset,
+            _ => String::new(),
+        }
     }
 
     /// Whether this system has it.
@@ -102,12 +153,17 @@ const fn always(_: &Settings) -> bool {
 }
 
 const fn row(page: Page, group: Words, name: Words, about: Words, control: Control) -> Row {
-    Row { page, group, name, about, control, counts: always }
+    Row { page, group, name, about, control, says: "", counts: always }
 }
 
 impl Row {
     const fn only(mut self, counts: fn(&Settings) -> bool) -> Self {
         self.counts = counts;
+        self
+    }
+
+    const fn says(mut self, words: &'static str) -> Self {
+        self.says = words;
         self
     }
 }
@@ -173,18 +229,20 @@ pub static ROWS: &[Row] = &[
             ("Русский", "Русский") => Some("ru".to_string()),
             ("English", "English") => Some("en".to_string()),
         ]),
-    ),
+    )
+    .says("translation russian english перевод русский английский"),
     row(
         Page::General,
         START,
         ("On startup", "При запуске"),
         NONE,
         one_of!(Choice startup [
-            ("Reopen last session", "Продолжить с прошлого места") => Startup::Last,
+            ("Reopen last session", "Как в прошлый раз") => Startup::Last,
             ("Open a folder", "Открыть папку") => Startup::Folder,
             ("Blank page", "Начать с чистой страницы") => Startup::Blank,
         ]),
-    ),
+    )
+    .says("session restore begin open tabs сеанс сессия восстановить вкладки открывать начало"),
     row(
         Page::General,
         START,
@@ -207,7 +265,8 @@ pub static ROWS: &[Row] = &[
             "BoltText остаётся в памяти, и следующий файл открывается сразу.",
         ),
         switch!(stay_ready),
-    ),
+    )
+    .says("background tray fast memory quit exit фон фоне трей быстро память совсем выход"),
     row(
         Page::General,
         START,
@@ -218,6 +277,7 @@ pub static ROWS: &[Row] = &[
         ),
         Control::SignIn,
     )
+    .says("autostart login boot автозапуск автозагрузка включении компьютера")
     .only(|s| s.stay_ready),
     row(
         Page::General,
@@ -225,14 +285,16 @@ pub static ROWS: &[Row] = &[
         ("Default app for files", "Программа по умолчанию"),
         ("Windows manages this list.", "Этим списком управляет Windows."),
         Control::Defaults,
-    ),
+    )
+    .says("association extension txt md json ассоциация расширения открывать двойной щелчок"),
     row(
         Page::General,
         OPENING,
         ("Open files in", "Открывать файлы"),
         NONE,
         one_of!(Segments open_for_reading [("Edit mode", "Для правки") => false, ("Reading mode", "Для чтения") => true]),
-    ),
+    )
+    .says("view only просмотр случайно"),
     row(Page::General, OPENING, ("Files in a new window", "Файлы — в новом окне"), NONE, switch!(files_in_new_window)),
     row(
         Page::General,
@@ -241,7 +303,8 @@ pub static ROWS: &[Row] = &[
         NONE,
         switch!(folders_in_new_window),
     ),
-    row(Page::General, OPENING, ("Show tabs", "Показывать вкладки"), NONE, switch!(tab_bar)),
+    row(Page::General, OPENING, ("Show tabs", "Показывать вкладки"), NONE, switch!(tab_bar))
+    .says("hide скрыть спрятать"),
     row(
         Page::General,
         OPENING,
@@ -251,8 +314,10 @@ pub static ROWS: &[Row] = &[
             "Файл из боковой панели встаёт на место предыдущего, пока вы его не правили.",
         ),
         switch!(preview_tabs),
-    ),
-    row(Page::General, PANEL, ("Show the side panel", "Показывать боковую панель"), NONE, switch!(sidebar)),
+    )
+    .says("italic temporary курсив временная"),
+    row(Page::General, PANEL, ("Show the side panel", "Показывать боковую панель"), NONE, switch!(sidebar))
+    .says("sidebar explorer files hide скрыть файлы дерево"),
     row(
         Page::General,
         PANEL,
@@ -289,8 +354,10 @@ pub static ROWS: &[Row] = &[
             "Имена и шаблоны, как в .gitignore, через запятую.",
         ),
         Control::List(("node_modules, *.tmp", "node_modules, *.tmp"), |s| &s.excluded, |s, v| s.excluded = v),
-    ),
-    row(Page::General, CONTENTS, ("Show beside the text", "Показывать рядом с текстом"), NONE, switch!(toc)),
+    )
+    .says("exclude ignore скрыть исключить"),
+    row(Page::General, CONTENTS, ("Show beside the text", "Показывать рядом с текстом"), NONE, switch!(toc))
+    .says("outline headings toc содержание заголовки структура"),
     row(
         Page::General,
         CONTENTS,
@@ -301,11 +368,24 @@ pub static ROWS: &[Row] = &[
     row(Page::General, CONTENTS, ("Wrap long headings", "Переносить длинные заголовки"), NONE, switch!(toc_wrap)),
     row(
         Page::General,
+        CONTENTS,
+        ("Current heading above the text", "Текущий заголовок над текстом"),
+        ("Stays at the top edge while you read its section.", "Остаётся у верхнего края, пока вы читаете его раздел."),
+        one_of!(Choice section_line [
+            ("When contents are hidden", "Когда нет оглавления") => SectionLine::Alone,
+            ("Always", "Всегда") => SectionLine::Always,
+            ("Never", "Никогда") => SectionLine::Never,
+        ]),
+    )
+    .says("sticky section закреплённый раздел"),
+    row(
+        Page::General,
         FILE,
         ("Settings file", "Где лежат настройки"),
         ("They can be copied to another computer.", "Их можно перенести на другой компьютер."),
         Control::File,
-    ),
+    )
+    .says("backup export transfer json перенести копия"),
     // ---- appearance
     row(
         Page::Look,
@@ -317,7 +397,8 @@ pub static ROWS: &[Row] = &[
             ("Light", "Светлые") => Appearance::Light,
             ("Dark", "Тёмные") => Appearance::Dark,
         ]),
-    ),
+    )
+    .says("dark light night mode тёмный светлый ночной режим ночь тема"),
     row(
         Page::Look,
         THEME,
@@ -327,7 +408,8 @@ pub static ROWS: &[Row] = &[
             "Одна светлая, одна тёмная. Выбираются рядом с вашим текстом.",
         ),
         Control::Themes,
-    ),
+    )
+    .says("colours colors skin dark night цвета оформление тёмная ночь фон"),
     row(
         Page::Look,
         WINDOW,
@@ -338,8 +420,10 @@ pub static ROWS: &[Row] = &[
             |s| (s.interface_zoom * 100.0).round(),
             |s, v| s.interface_zoom = v / 100.0,
         ),
-    ),
-    row(Page::Look, WINDOW, ("Hide the scrollbar", "Скрывать полосу прокрутки"), NONE, switch!(hide_scrollbar)),
+    )
+    .says("zoom scale bigger smaller larger buttons масштаб крупнее мельче больше меньше кнопки мелко"),
+    row(Page::Look, WINDOW, ("Hide the scrollbar", "Скрывать полосу прокрутки"), NONE, switch!(hide_scrollbar))
+    .says("scroll скролл ползунок"),
     row(
         Page::Look,
         WINDOW,
@@ -353,14 +437,16 @@ pub static ROWS: &[Row] = &[
             ("Always shown", "Видны всегда") => Rail::Always,
             ("Hidden", "Спрятаны") => Rail::Hidden,
         ]),
-    ),
+    )
+    .says("rail buttons strip кнопки полоса слева иконки"),
     row(
         Page::Look,
         MOTION,
         ("Animation", "Анимация"),
         ("Panels, menus and cards fade in and out.", "Панели, меню и карточки появляются мягко."),
         switch!(animations),
-    ),
+    )
+    .says("motion effects reduce lag эффекты плавность отключить"),
     row(
         Page::Look,
         MOTION,
@@ -368,33 +454,44 @@ pub static ROWS: &[Row] = &[
         ("Glides to its new place. Never lags while you select.", "Скользит к новому месту. При выделении не отстаёт."),
         switch!(caret_glide),
     )
+    .says("caret smooth каретка")
     .only(|s| s.animations),
-    row(Page::Look, MOTION, ("Smooth scrolling", "Плавная прокрутка"), NONE, switch!(smooth_scrolling)),
-    row(Page::Look, TEXT, ("Font", "Шрифт"), NONE, Control::Font { code: false }),
-    row(Page::Look, TEXT, ("Size", "Размер"), NONE, number!(text_size, 9.0, 48.0, 1.0, "px")),
-    row(Page::Look, TEXT, ("Line height", "Высота строки"), NONE, number!(line_height, 1.1, 2.6, 0.1, "")),
+    row(Page::Look, MOTION, ("Smooth scrolling", "Плавная прокрутка"), NONE, switch!(smooth_scrolling))
+    .says("wheel колесо скролл"),
+    row(Page::Look, TEXT, ("Font", "Шрифт"), NONE, Control::Font { code: false })
+    .says("typeface letters family гарнитура буквы markdown"),
+    row(Page::Look, TEXT, ("Size", "Размер"), NONE, number!(text_size, 9.0, 48.0, 1.0, "px"))
+    .says("font bigger smaller larger letters zoom шрифт крупнее мельче больше меньше буквы мелко увеличить"),
+    row(Page::Look, TEXT, ("Line height", "Высота строки"), NONE, number!(line_height, 1.1, 2.6, 0.1, ""))
+    .says("spacing interval leading интервал межстрочный расстояние"),
     row(
         Page::Look,
         TEXT,
         ("Text width", "Ширина колонки"),
         ("Shorter lines are easier to read.", "Короткие строки легче читать."),
         number!(text_width, 320.0, 4000.0, 20.0, "px"),
-    ),
-    row(Page::Look, CODE, ("Font", "Шрифт"), NONE, Control::Font { code: true }),
-    row(Page::Look, CODE, ("Size", "Размер"), NONE, number!(code_size, 8.0, 48.0, 1.0, "px")),
-    row(Page::Look, CODE, ("Wrap long lines", "Переносить длинные строки"), NONE, switch!(wrap)),
-    row(Page::Look, CODE, ("Line numbers", "Номера строк"), NONE, switch!(line_numbers)),
+    )
+    .says("column margins wider narrower поля шире уже текста"),
+    row(Page::Look, CODE, ("Font", "Шрифт"), NONE, Control::Font { code: true })
+    .says("typeface monospace family моноширинный гарнитура буквы json"),
+    row(Page::Look, CODE, ("Size", "Размер"), NONE, number!(code_size, 8.0, 48.0, 1.0, "px"))
+    .says("font bigger smaller larger letters zoom шрифт крупнее мельче больше меньше буквы мелко увеличить json txt"),
+    row(Page::Look, CODE, ("Wrap long lines", "Переносить длинные строки"), NONE, switch!(wrap))
+    .says("word break json перенос слов"),
+    row(Page::Look, CODE, ("Line numbers", "Номера строк"), NONE, switch!(line_numbers))
+    .says("gutter hide нумерация скрыть"),
     // ---- editing
     row(
         Page::Writing,
         VIEW,
-        ("Hide Markdown syntax", "Скрывать разметку Markdown"),
+        ("Formatted Markdown", "Markdown с оформлением"),
         (
             "Marks appear only where the cursor is. When off, you see the plain source.",
-            "Знаки видны только рядом с курсором. Если выключить, показывается исходный текст.",
+            "Знаки разметки видны только рядом с курсором. Если выключить, показывается исходный текст.",
         ),
         switch!(live),
-    ),
+    )
+    .says("source wysiwyg formatted preview исходник оформление знаки решётки звёздочки"),
     row(
         Page::Writing,
         VIEW,
@@ -408,7 +505,8 @@ pub static ROWS: &[Row] = &[
         ("Focus mode", "Фокус на абзаце"),
         ("All other paragraphs are dimmed.", "Остальные абзацы бледнеют."),
         switch!(focus),
-    ),
+    )
+    .says("dim concentrate сосредоточиться приглушить"),
     row(Page::Writing, VIEW, ("Right-to-left text", "Текст справа налево"), NONE, switch!(right_to_left)),
     row(Page::Writing, TYPING, ("Auto-close brackets", "Закрывать скобки автоматически"), NONE, switch!(pair_brackets)),
     row(Page::Writing, TYPING, ("Auto-close quotes", "Закрывать кавычки автоматически"), NONE, switch!(pair_quotes)),
@@ -432,7 +530,8 @@ pub static ROWS: &[Row] = &[
         ("Indent width", "Ширина отступа"),
         NONE,
         Control::Number(Range::new(1.0, 16.0, 1.0, ""), |s| s.tab_size as f32, |s, v| s.tab_size = v as usize),
-    ),
+    )
+    .says("tab spaces size пробелы размер табуляции"),
     row(
         Page::Writing,
         TAB,
@@ -459,7 +558,8 @@ pub static ROWS: &[Row] = &[
             "По словарям системы. Текст не покидает компьютер.",
         ),
         switch!(spelling),
-    ),
+    )
+    .says("typos errors grammar ошибки опечатки орфография подчёркивать красным"),
     row(
         Page::Writing,
         SPELLING,
@@ -475,7 +575,8 @@ pub static ROWS: &[Row] = &[
         ("Save automatically", "Автосохранение"),
         ("Even when off, nothing is lost: BoltText keeps drafts.", "Даже без него ничего не пропадёт: есть черновики."),
         switch!(auto_save),
-    ),
+    )
+    .says("autosave itself сохранять само автоматически"),
     row(
         Page::Files,
         SAVING,
@@ -508,7 +609,8 @@ pub static ROWS: &[Row] = &[
             ("CRLF (Windows)", "CRLF (Windows)") => Some("CRLF".to_string()),
             ("LF (Linux and Mac)", "LF (Linux и Mac)") => Some("LF".to_string()),
         ]),
-    ),
+    )
+    .says("newline eol перенос перевод строки"),
     row(Page::Files, NEW, ("Encoding", "Кодировка"), NONE, Control::Charset),
     row(
         Page::Files,
@@ -519,7 +621,8 @@ pub static ROWS: &[Row] = &[
             "Угадывает кодировку старых файлов, где она не указана. Если выключить, они читаются как UTF-8.",
         ),
         switch!(guess_charset),
-    ),
+    )
+    .says("charset cyrillic windows-1251 кракозябры иероглифы крякозябры"),
     row(Page::Files, SEARCH, ("Search hidden files", "Искать в скрытых файлах"), NONE, switch!(search_hidden)),
     row(
         Page::Files,
@@ -588,6 +691,13 @@ pub static ROWS: &[Row] = &[
         ("[^1] in the text, [^1]: below", "[^1] в тексте, [^1]: внизу"),
         switch!(footnotes),
     ),
+    row(
+        Page::Markdown,
+        MARKS,
+        ("Links to notes by name", "Ссылки на заметки по имени"),
+        ("[[Note]] and [[Note|words]], as in Obsidian", "[[Заметка]] и [[Заметка|слова]], как в Obsidian"),
+        switch!(wiki_links),
+    ),
     row(Page::Markdown, MARKS, ("Formulas", "Формулы"), ("$x^2$ and $$ … $$", "$x^2$ и $$ … $$"), switch!(math)),
     row(
         Page::Markdown,
@@ -621,7 +731,8 @@ pub static ROWS: &[Row] = &[
             ("Copy to folder", "Копировать в папку") => PictureTo::Folder,
             ("Run a program", "Запустить программу") => PictureTo::Script,
         ]),
-    ),
+    )
+    .says("paste screenshot copy изображение скриншот фото перетащить"),
     row(
         Page::Pictures,
         PICTURES,
@@ -681,7 +792,8 @@ pub static ROWS: &[Row] = &[
         ("Custom style for exported pages", "Свой стиль для экспорта"),
         ("CSS, or the path of a file with it.", "CSS или путь к файлу с ним."),
         Control::Css,
-    ),
+    )
+    .says("css pdf html design оформление"),
 ];
 
 #[cfg(test)]
@@ -756,12 +868,58 @@ mod tests {
         }
     }
 
+    /// The names of what is found, the best first.
+    fn names(query: &str) -> Vec<&'static str> {
+        let wish = Wish::new(query);
+        let mut found: Vec<(u32, &str)> = ROWS.iter().filter_map(|r| Some((r.rank(&wish)?, r.name.0))).collect();
+        found.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
+        found.into_iter().map(|(_, name)| name).collect()
+    }
+
     #[test]
     fn a_setting_is_found_in_both_languages() {
-        let names = |query: &str| ROWS.iter().filter(|r| r.fits(query)).map(|r| r.name.0).collect::<Vec<_>>();
-        assert!(names("шрифт").len() == 2 && names("FONT").len() >= 2);
-        assert_eq!(names("pandoc"), ["Pandoc"]);
-        assert_eq!(names("скоб закрыв"), ["Auto-close brackets"]);
+        assert!(names("шрифт")[..2] == ["Font", "Font"] && names("FONT")[..2] == ["Font", "Font"]);
+        assert_eq!(names("pandoc")[0], "Pandoc");
+        assert_eq!(names("скоб закрыв")[0], "Auto-close brackets");
         assert!(names("нет такого").is_empty());
+    }
+
+    /// People write what they want, not what it is called. It has to be among the first three.
+    #[test]
+    fn a_setting_is_found_by_a_wish() {
+        for (query, name) in [
+            ("крупнее буквы", "Size"),
+            ("крупнее", "Interface size"),
+            ("мелкий текст", "Size"),
+            ("масштаб", "Interface size"),
+            ("ночной режим", "Colors"),
+            ("тёмная", "Themes"),
+            ("dark mode", "Colors"),
+            ("автозапуск", "Start with Windows"),
+            ("autosave", "Save automatically"),
+            ("сохранять само", "Save automatically"),
+            ("кракозябры", "Recognize the encoding"),
+            ("опечатки", "Check spelling"),
+            ("межстрочный интервал", "Line height"),
+            ("поля шире", "Text width"),
+            ("нумерация", "Line numbers"),
+            ("иконки слева", "Icons on the left"),
+            ("работать в фоне", "Keep running after closing"),
+            ("исходник", "Formatted Markdown"),
+            ("ibhbyf jncnegf", "Indent width"),
+            ("анмация", "Animation"),
+        ] {
+            let found = names(query);
+            assert!(found.iter().take(3).any(|n| *n == name), "{query}: {:?}", &found[..found.len().min(5)]);
+        }
+    }
+
+    #[test]
+    fn what_was_changed_is_known() {
+        let usual = Settings::default();
+        assert!(ROWS.iter().all(|row| !row.is_changed(&usual)));
+        let other = other();
+        let own = |row: &&Row| !matches!(row.control, Control::File | Control::SignIn | Control::Defaults);
+        assert!(ROWS.iter().filter(own).all(|row| row.is_changed(&other)));
     }
 }

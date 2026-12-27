@@ -2,7 +2,11 @@
 
 use bolttext_core::{search::Where, syntax::Language};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    FocusableExt as _,
+    dialog::DialogEntrance,
+    input::{Input, InputEvent, InputState},
+};
 
 use super::*;
 use crate::{
@@ -22,10 +26,14 @@ pub(super) enum Weight {
 /// The same with what was written in the field.
 pub(super) type ActWithName = Rc<dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>)>;
 
+/// Why a name cannot be taken. It is found out on another thread: the disk may be asked.
+pub(super) type Refuse = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub(super) type Act = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
 impl Workspace {
-    /// Asks a question. The last answer is the one Enter gives.
+    /// Asks a question. The last answer is the one Enter gives, unless something goes for good with it: then Enter only closes the
+    /// question.
     pub(super) fn ask(
         &mut self,
         title: String,
@@ -35,8 +43,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (title, body): (SharedString, SharedString) = (title.into(), body.into());
+        // What was said before would lie over the answers.
+        window.clear_notifications(cx);
         let this = cx.entity().downgrade();
         let answers = Rc::new(answers);
+        let costly = answers.last().is_some_and(|answer| answer.1 == Weight::Danger);
+        #[cfg(test)]
+        {
+            self.question = answers.clone();
+        }
         window.open_dialog(cx, move |dialog, _, cx| {
             let look = look(cx).clone();
             // The main one stands first, as in Windows' own questions, and has the focus.
@@ -50,8 +65,10 @@ impl Workspace {
                     });
                 });
                 match weight {
-                    Weight::Main => button.primary(),
-                    Weight::Danger => button.ghost().text_color(look.red),
+                    // It is seen that this is the one: it needs no line around it when the keys are there.
+                    Weight::Main => button.primary().focus_ring(false),
+                    // The keys begin at the first one that costs nothing.
+                    Weight::Danger => button.ghost().text_color(look.red).tab_index(1),
                     Weight::Plain => button.ghost(),
                 }
             });
@@ -59,11 +76,13 @@ impl Workspace {
             let (enter, back) = ((answers.last().map(|a| a.2.clone()), this.clone()), this.clone());
             dialog
                 .title(div().text_size(u(16.0)).child(title.clone()))
-                .w(px(440.0))
+                .w(px(440.0 * cx.global::<Settings>().interface_zoom))
+                .p(u(20.0))
+                .entrance(DialogEntrance::FadeSlide)
                 .close_button(false)
                 .child(div().text_color(look.soft).text_size(u(14.0)).line_height(u(21.0)).child(body.clone()))
                 .on_ok(move |_, window, cx| {
-                    let (act, this) = (enter.0.clone(), enter.1.clone());
+                    let (act, this) = (enter.0.clone().filter(|_| !costly), enter.1.clone());
                     window.defer(cx, move |window, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.focus_page(window, cx);
@@ -92,52 +111,85 @@ impl Workspace {
         });
     }
 
+    #[cfg(test)]
+    pub fn answer(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (_, _, act) = self.question.iter().find(|answer| answer.0 == label).expect(label).clone();
+        window.close_dialog(cx);
+        self.focus_page(window, cx);
+        act(self, window, cx);
+    }
+
     /// Asks for one line of text.
     pub(super) fn ask_name(
         &mut self,
         title: &'static str,
         value: SharedString,
         selected: std::ops::Range<usize>,
-        act: ActWithName,
+        (refuse, act): (Refuse, ActWithName),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        window.clear_notifications(cx);
         let field = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        // Why the name was not taken. It stands under the field, and what was typed stays in it.
+        let refused = Rc::new(std::cell::RefCell::new(None::<SharedString>));
         let this = cx.entity().downgrade();
         let done = {
-            let field = field.clone();
+            let (field, refused) = (field.clone(), refused.clone());
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 let name = field.read(cx).value().trim().to_string();
-                window.close_dialog(cx);
-                let (this, act) = (this.clone(), act.clone());
-                window.defer(cx, move |window, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.focus_page(window, cx);
-                        if !name.is_empty() {
-                            act(this, name, window, cx);
-                        }
-                    });
-                });
+                let (this, act, refuse, refused) = (this.clone(), act.clone(), refuse.clone(), refused.clone());
+                let asked = name.clone();
+                let why = cx.background_spawn(async move { if asked.is_empty() { None } else { refuse(&asked) } });
+                window
+                    .spawn(cx, async move |cx| {
+                        let why = why.await;
+                        let _ = cx.update(|window, cx| {
+                            if why.is_some() {
+                                *refused.borrow_mut() = why.map(Into::into);
+                                return window.refresh();
+                            }
+                            window.close_dialog(cx);
+                            window.defer(cx, move |window, cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.focus_page(window, cx);
+                                    if !name.is_empty() {
+                                        act(this, name, window, cx);
+                                    }
+                                });
+                            });
+                        });
+                    })
+                    .detach();
             })
         };
         cx.subscribe_in(&field, window, {
-            let done = done.clone();
-            move |_, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            let (done, refused) = (done.clone(), refused.clone());
+            move |_, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
                     let done = done.clone();
                     window.defer(cx, move |window, cx| done(window, cx));
                 }
+                InputEvent::Change if refused.borrow_mut().take().is_some() => window.refresh(),
+                _ => {}
             }
         })
         .detach();
         let shown = field.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let done = done.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let (done, look) = (done.clone(), look(cx).clone());
+            // Its line is always there, or the buttons would jump.
+            let why = refused.borrow().clone().unwrap_or_default();
+            let why = div().h(u(18.0)).mt(u(6.0)).truncate().text_size(u(12.5)).text_color(look.red).child(why);
             dialog
                 .title(div().text_size(u(16.0)).child(title))
-                .w(px(440.0))
+                .w(px(440.0 * cx.global::<Settings>().interface_zoom))
+                .p(u(20.0))
+                .entrance(DialogEntrance::FadeSlide)
                 .close_button(false)
-                .child(Input::new(&shown))
+                .child(div().child(Input::new(&shown)).child(why))
+                // Enter is heard by the field. The question goes when the name is taken, and not before.
+                .on_ok(|_, _, _| false)
                 .footer(
                     div()
                         .flex()
@@ -147,6 +199,7 @@ impl Workspace {
                         .child(
                             Button::new("name-ok")
                                 .primary()
+                                .focus_ring(false)
                                 .label(title)
                                 .on_click(move |_, window, cx| done(window, cx)),
                         )
@@ -204,6 +257,9 @@ impl Workspace {
             })
             .detach();
         }
+        if mode == Mode::Links {
+            self.find_links_here(&palette, cx);
+        }
         self.palette = Some((palette, events));
         cx.notify();
     }
@@ -258,17 +314,29 @@ impl Workspace {
     pub(super) fn close_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((gallery, _)) = self.gallery.take() else { return };
         gallery.update(cx, |gallery, cx| gallery.undress(cx));
+        self.going = Some(gallery);
         self.focus_page(window, cx);
         cx.notify();
     }
 
     fn do_chosen(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
         match what {
-            What::Run(action) => window.defer(cx, move |window, cx| window.dispatch_action(action, cx)),
+            What::Run(action) => {
+                if let Some(command) = commands::by_action(&*action) {
+                    desk::remember_command(command.id, cx);
+                }
+                window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+            }
             What::Open(path) => self.open(vec![Request::new(path)], window, cx),
+            What::Place(request) => self.open(vec![request], window, cx),
             What::Line(line) => {
                 if let Some(editor) = self.editor() {
                     editor.clone().update(cx, |editor, cx| editor.go_to(line, 0, cx));
+                }
+            }
+            What::Heading(line) => {
+                if let Some(editor) = self.editor() {
+                    editor.clone().update(cx, |editor, cx| editor.go_to_heading(line, cx));
                 }
             }
             What::Language(language) => {
@@ -277,6 +345,7 @@ impl Workspace {
                 }
             }
             What::Charset(charset) => self.read_again(charset, window, cx),
+            What::Ending(ending) => self.set_ending(ending, cx),
             What::LastLine(rule) => settings::change(cx, |s| s.last_line = rule),
             What::Font { code, name } => {
                 settings::change(cx, |s| *(if code { &mut s.code_font } else { &mut s.text_font }) = name.to_string())
@@ -300,23 +369,33 @@ impl Workspace {
                 let now = self.now(cx);
                 let choice = |command: &commands::Command| Choice {
                     detail: commands::group_title(command.group()).into(),
+                    says: command.sayings().into(),
                     icon: Some(command.icon),
                     key: commands::shown_key(command, cx),
                     idle: !now.allows(command),
                     ..Choice::new(command.title(), What::Run(command.action()))
                 };
-                commands::COMMANDS.iter().filter(|command| command.is_here()).map(choice).collect()
+                // The place that was found is selected as well, and nobody has chosen it for a command.
+                let selected = self.editor().map(|editor| editor.read(cx));
+                let selected = selected.is_some_and(|editor| editor.has_selection() && !editor.is_at_found());
+                let lately = &cx.global::<desk::Desk>().commands;
+                commands::in_order(lately, selected).into_iter().map(choice).collect()
             }
             Mode::Files => self.open_choices(cx),
             Mode::Headings => {
                 let Some(doc) = self.editor().and_then(|e| e.read(cx).doc().cloned()) else { return Vec::new() };
                 let headings = doc.headings.iter().map(|h| Choice {
                     detail: "#".repeat(h.level as usize).into(),
-                    ..Choice::new(h.title.clone(), What::Line(h.line))
+                    ..Choice::new(h.title.clone(), What::Heading(h.line))
                 });
                 headings.collect()
             }
-            Mode::Line => Vec::new(),
+            // Only the number of the last one: the list is made from what is typed.
+            Mode::Line => {
+                let last = self.editor().map_or(0, |e| e.read(cx).rope().len_lines(ropey::LineType::LF));
+                vec![Choice::new("", What::Line(last.saturating_sub(1)))]
+            }
+            Mode::Links => Vec::new(),
             Mode::Languages => {
                 let now = self.editor().map(|e| e.read(cx).language());
                 let each = |l: Language| Choice {
@@ -333,6 +412,19 @@ impl Workspace {
             }
             Mode::Fonts => Vec::new(),
             Mode::Recent => cx.global::<desk::Desk>().recent.iter().map(|path| recent_choice(path)).collect(),
+            Mode::Endings => {
+                let now = self.editor().map(|editor| editor.read(cx).file.ending);
+                let endings = [
+                    (LineEnding::CrLf, t("As in Windows", "Как в Windows")),
+                    (LineEnding::Lf, t("As in macOS and Linux", "Как в macOS и Linux")),
+                ];
+                let each = |(ending, about): (LineEnding, &'static str)| Choice {
+                    current: Some(ending) == now,
+                    detail: about.into(),
+                    ..Choice::new(ending.name(), What::Ending(ending))
+                };
+                endings.into_iter().map(each).collect()
+            }
             Mode::LastLine => {
                 let now = cx.global::<Settings>().last_line;
                 let rules = [
@@ -382,10 +474,55 @@ pub(super) fn file_choice(path: &Path, root: Option<&Path>) -> Choice {
 
 /// A folder looks like one.
 fn recent_choice(path: &Path) -> Choice {
-    let choice = file_choice(path, None);
-    // What has no ending is asked about; the others are files without a look at the disk.
-    if path.extension().is_none() && path.is_dir() {
-        return Choice { icon: Some(gpui_kit::assets::IconName::Folder), ..choice };
+    Choice { icon: Some(icon_of_recent(path)), ..file_choice(path, None) }
+}
+
+pub(super) fn icon_of_recent(path: &Path) -> gpui_kit::assets::IconName {
+    // What has no ending is asked about; the others are files without a look at the disk. Another computer may take long to
+    // answer.
+    let is_folder = path.extension().is_none() && (bolttext_core::file::is_far(path, None) || path.is_dir());
+    if is_folder { gpui_kit::assets::IconName::Folder } else { file_icon(FileKind::of(path)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn enter_never_gives_an_answer_that_costs_something(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        let given = Rc::new(std::cell::Cell::new(0));
+        for (weight, after) in [(Weight::Danger, 0), (Weight::Main, 1)] {
+            let count = given.clone();
+            let act: Act = Rc::new(move |_, _, _| count.set(count.get() + 1));
+            desk.with(|this, window, cx| this.ask("?".into(), "", vec![("Да", weight, act)], window, cx));
+            desk.settle();
+            desk.settle();
+            desk.press("enter");
+            desk.settle();
+            assert_eq!(given.get(), after);
+            assert!(!desk.with(|_, window, cx| window.has_active_dialog(cx)), "the question is gone");
+        }
     }
-    choice
+
+    #[gpui_kit::test]
+    async fn how_lines_end_is_chosen_and_not_flipped(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "a\r\nb\r\n").unwrap();
+        let mut desk = crate::tests::open(&dir.path().join("data"), &[&file], cx).await;
+        let state = |desk: &mut crate::tests::Desk| desk.edit(|editor, _| (editor.file.ending, editor.is_changed()));
+        desk.with(|this, window, cx| this.open_palette(Mode::Endings, window, cx));
+        desk.settle();
+        // What is in force is marked, and Enter leaves it as it is.
+        desk.press("enter");
+        desk.settle();
+        assert_eq!(state(&mut desk), (LineEnding::CrLf, false));
+        desk.with(|this, window, cx| this.open_palette(Mode::Endings, window, cx));
+        desk.settle();
+        desk.press("down enter");
+        desk.settle();
+        assert_eq!(state(&mut desk), (LineEnding::Lf, true));
+    }
 }

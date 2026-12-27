@@ -34,6 +34,7 @@ mod hex;
 mod i18n;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
+mod motion;
 mod palette;
 mod picture;
 mod platform;
@@ -46,11 +47,14 @@ mod themes;
 mod ui;
 mod workspace;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use crate::{
-    desk::{Desk, Order},
-    platform as win,
+    desk::{Desk, Hold, Order},
+    platform::{self as win, Answer},
     settings::Settings,
 };
 
@@ -97,16 +101,36 @@ fn main() {
         order.leave = win::leave();
     }
     let pipe = win::pipe_name(data.as_deref());
-    if win::hand_over(&pipe, &order.lines()) || order.quit {
+    let mut answer = win::hand_over(&pipe, &order.lines());
+    if answer == Answer::Taken || order.quit {
         return tick("handed over");
     }
+    let folder = data.unwrap_or_else(win::settings_folder);
+    let started = std::time::Instant::now();
+    let hold = loop {
+        // Another program may hold the session for a while. Written anew without a look into it, it would be lost.
+        let session = folder.join("session.json");
+        match Hold::take(&folder).filter(|_| settings::is_readable(&session, Duration::from_secs(1))) {
+            Some(hold) => break hold,
+            // Somebody else has just been started, for one of several files that were opened at once. It will listen soon.
+            None if answer == Answer::Nobody && started.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(15));
+                answer = win::hand_over(&pipe, &order.lines());
+                if answer == Answer::Taken {
+                    return tick("handed over");
+                }
+            }
+            // There is one already, and nobody has asked for a second.
+            None if order.ready => return,
+            None => break Hold::apart(&folder),
+        }
+    };
     // The first thing after that: it may change what GPUI will ask the environment for.
     #[cfg(target_os = "linux")]
     if let Err(why) = win::prepare(offscreen) {
         eprintln!("{why}");
         std::process::exit(1);
     }
-    let folder = data.unwrap_or_else(win::settings_folder);
     desk::read_early(&order);
     let (tell, hear) = async_channel::unbounded::<String>();
     #[cfg(target_os = "macos")]
@@ -122,6 +146,7 @@ fn main() {
         tick("run");
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
         let settings = Settings::load(&folder);
+        let refused = answer == Answer::Refused;
         i18n::set_russian(settings.is_russian());
         cx.set_global(settings);
         theme::init(cx);
@@ -131,11 +156,13 @@ fn main() {
         workspace::bind(cx);
         let (keys, keys_are_damaged) = commands::Keys::load(&folder);
         commands::bind(keys, cx);
+        commands::follow_keyboard(cx);
         let keys_file = folder.join("keys.json");
-        cx.set_global(Desk::new(folder));
+        cx.set_global(Desk::new(hold));
+        settings::read_when_possible(cx);
         // Whatever ends the program: signing out and shutting down ask nobody.
         cx.on_app_quit(|cx| {
-            desk::write_down(cx);
+            desk::ends(cx);
             async {}
         })
         .detach();
@@ -160,12 +187,21 @@ fn main() {
             // On Linux one that only waits has no window.
             let (ready, waits) = (order.ready, order.ready && !win::CAN_HIDE);
             if let Some((window, workspace, hwnd)) = desk::begin(order, cx).await {
+                cx.update(desk::has_begun);
                 // One that only waits would say it to nobody. The next start says it.
                 if keys_are_damaged && !ready {
                     settings::lay_aside(&keys_file);
                     let said = i18n::t(
                         "There is a mistake in keys.json, so the usual keys work. Your file is kept as keys.damaged.json.",
                         "В keys.json ошибка, поэтому работают обычные клавиши. Ваш файл сохранён как keys.damaged.json.",
+                    );
+                    let _ = window
+                        .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(said, window, cx)));
+                }
+                if refused {
+                    let said = i18n::t(
+                        "Another BoltText runs as administrator, so this one works on its own. What you don’t save is kept here too.",
+                        "Другой BoltText запущен от имени администратора, поэтому этот работает сам по себе. Несохранённое он тоже сбережёт.",
                     );
                     let _ = window
                         .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(said, window, cx)));

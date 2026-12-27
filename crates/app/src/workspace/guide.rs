@@ -1,7 +1,7 @@
 //! Our own words about BoltText: two pages of help, opened as texts to read, and the card with the version.
 
 use bolttext_core::file::OpenedText;
-use gpui_kit::{FontWeight, component::Sizable as _};
+use gpui_kit::FontWeight;
 
 use super::*;
 
@@ -23,7 +23,7 @@ impl Workspace {
                 t(include_str!("../../assets/guide/markdown.en.md"), include_str!("../../assets/guide/markdown.ru.md")),
             ),
         };
-        if let Some(at) = self.tabs.iter().position(|t| t.guide == Some(title)) {
+        if let Some(at) = self.tabs.iter().position(|t| t.guide.as_deref() == Some(title)) {
             return self.show(at, window, cx);
         }
         let text = crate::win::words::guide(&text.replace("\r\n", "\n"));
@@ -32,7 +32,7 @@ impl Workspace {
             editor.set_reading(true, cx);
             editor
         });
-        let tab = Tab { guide: Some(title), ..self.new_tab(Page::Text(editor), window, cx) };
+        let tab = Tab { guide: Some(title.into()), ..self.new_tab(Page::Text(editor), window, cx) };
         let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
         self.tabs.insert(at, tab);
         self.show(at, window, cx);
@@ -43,7 +43,8 @@ impl Workspace {
         window.open_dialog(cx, move |dialog, _, cx| {
             let look = look(cx).clone();
             let this = this.clone();
-            dialog.w(px(380.0)).child(
+            let wide = px(380.0 * cx.global::<Settings>().interface_zoom);
+            dialog.w(wide).p(u(20.0)).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).child(
                 div()
                     .flex()
                     .flex_col()
@@ -70,14 +71,14 @@ impl Workspace {
                     )))
                     .child(
                         div().pt(u(10.0)).child(
-                            Button::new("about-guide")
-                                .outline()
-                                .small()
-                                .label(t("How to use BoltText", "Как пользоваться BoltText"))
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = this.update(cx, |this, cx| this.open_guide(Guide::BoltText, window, cx));
-                                }),
+                            crate::controls::small_button(
+                                "about-guide",
+                                t("How to use BoltText", "Как пользоваться BoltText"),
+                            )
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = this.update(cx, |this, cx| this.open_guide(Guide::BoltText, window, cx));
+                            }),
                         ),
                     ),
             )

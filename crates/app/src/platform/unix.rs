@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use super::Answer;
+
 /// Milliseconds since this was asked for the first time, which is the first thing the program does.
 pub fn age() -> f64 {
     static BORN: OnceLock<Instant> = OnceLock::new();
@@ -101,11 +103,16 @@ pub fn pipe_name(folder: Option<&Path>) -> String {
     runtime_folder().join(name).to_string_lossy().into_owned()
 }
 
-/// Tells the BoltText that is running what to do. False: there is none.
-pub fn hand_over(pipe: &str, text: &str) -> bool {
-    let Ok(mut stream) = UnixStream::connect(pipe) else { return false };
+/// Tells the BoltText that is running what to do.
+pub fn hand_over(pipe: &str, text: &str) -> Answer {
+    let mut stream = match UnixStream::connect(pipe) {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return Answer::Refused,
+        Err(_) => return Answer::Nobody,
+    };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-    stream.write_all(if text.is_empty() { b"\n" } else { text.as_bytes() }).is_ok()
+    let sent = stream.write_all(if text.is_empty() { b"\n" } else { text.as_bytes() });
+    if sent.is_ok() { Answer::Taken } else { Answer::Nobody }
 }
 
 /// Listens for others on a thread of its own.
@@ -143,26 +150,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pipe = dir.path().join("a.sock").display().to_string();
         let files = "/тексты/письмо маме.txt\nb.md";
-        assert!(!hand_over(&pipe, files), "nobody is there yet");
+        assert_eq!(hand_over(&pipe, files), Answer::Nobody);
         // One that was ended from outside has left its socket.
         drop(UnixListener::bind(&pipe).unwrap());
-        assert!(Path::new(&pipe).exists() && !hand_over(&pipe, files));
+        assert!(Path::new(&pipe).exists() && hand_over(&pipe, files) == Answer::Nobody);
         let (tell, hear) = mpsc::channel();
         listen(&pipe, move |files| tell.send(files).unwrap());
         for round in 0..3 {
             let sent = (0..100).any(|_| {
                 std::thread::sleep(Duration::from_millis(5));
-                hand_over(&pipe, files)
+                hand_over(&pipe, files) == Answer::Taken
             });
             assert!(sent, "round {round}");
             assert_eq!(hear.recv_timeout(Duration::from_secs(5)).unwrap(), files);
         }
-        assert!(hand_over(&pipe, ""), "without files it only comes to the front");
+        assert_eq!(hand_over(&pipe, ""), Answer::Taken, "without files it only comes to the front");
         assert!(hear.recv_timeout(Duration::from_secs(5)).unwrap().trim().is_empty());
         // A third one that wants to listen too does not take the place of the first.
         listen(&pipe, |_| panic!("not here"));
         std::thread::sleep(Duration::from_millis(50));
-        assert!(hand_over(&pipe, files));
+        assert_eq!(hand_over(&pipe, files), Answer::Taken);
         assert_eq!(hear.recv_timeout(Duration::from_secs(5)).unwrap(), files);
     }
 

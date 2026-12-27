@@ -30,7 +30,8 @@ impl Workspace {
                 },
             ))
         });
-        Some(
+        Some(motion::appear(
+            ("strip", id),
             div()
                 .flex_none()
                 .mx(u(16.0))
@@ -49,13 +50,9 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().child(strip.text.clone()))
                 .children(answer)
                 .child(
-                    Button::new("strip-close")
-                        .ghost()
-                        .xsmall()
-                        .icon(gpui_kit::component::Icon::empty().path(IconName::X.path()))
-                        .accessibility_label(t("Close", "Закрыть"))
+                    crate::controls::tool("strip-close", IconName::X, t("Close", "Закрыть"), false, cx)
                         .on_click(cx.listener(move |this, _, _, cx| this.put_strip(id, None, cx))),
                 ),
-        )
+        ))
     }
 }

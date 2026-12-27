@@ -58,7 +58,7 @@ impl Editor {
     /// Takes the selected text up if the button went down on it.
     pub(in crate::editor) fn take_text(&mut self, at: usize, point: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let range = self.selection.range();
-        if range.is_empty() || !range.contains(&at) || self.file.readonly {
+        if range.is_empty() || !range.contains(&at) || self.file.readonly || self.filling {
             return false;
         }
         self.take_up(What::Text, point, cx);

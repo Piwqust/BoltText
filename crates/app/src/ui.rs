@@ -18,10 +18,14 @@ icon_assets!(
         ALargeSmall,
         AppWindow,
         ArrowDown,
+        ArrowDownNarrowWide,
+        ArrowDownToLine,
+        ArrowDownWideNarrow,
         ArrowLeft,
         ArrowLeftRight,
         ArrowRight,
         ArrowUp,
+        ArrowUpToLine,
         Baseline,
         BetweenHorizontalEnd,
         BetweenHorizontalStart,
@@ -37,6 +41,8 @@ icon_assets!(
         ChartBar,
         ChartLine,
         Check,
+        ChevronDown,
+        ChevronUp,
         ChevronsDownUp,
         ChevronsLeftRight,
         ChevronsRightLeft,
@@ -100,6 +106,7 @@ icon_assets!(
         Lightbulb,
         Link,
         List,
+        ListChecks,
         ListFilter,
         ListOrdered,
         ListTodo,
@@ -142,6 +149,7 @@ icon_assets!(
         Search,
         Settings,
         Settings2,
+        Sheet,
         Sigma,
         SlidersHorizontal,
         Sparkles,
@@ -156,9 +164,11 @@ icon_assets!(
         Superscript,
         Table,
         TableOfContents,
+        TableProperties,
         TextAlignCenter,
         TextAlignEnd,
         TextAlignStart,
+        TextCursor,
         TextCursorInput,
         TextSearch,
         TextWrap,
@@ -174,7 +184,7 @@ icon_assets!(
         Workflow,
         X,
         ZoomIn,
-        ZoomOut
+        ZoomOut,
     ]
 );
 
@@ -208,6 +218,19 @@ pub fn logo(dark: bool) -> std::sync::Arc<gpui_kit::Image> {
 
 pub fn icon(name: IconName, size: f32) -> gpui_kit::Svg {
     svg().path(name.path()).size(u(size)).flex_none()
+}
+
+/// The arrow beside something that opens: it turns from one side to the other.
+pub fn arrow(
+    id: impl Into<gpui_kit::ElementId>,
+    open: bool,
+    size: f32,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> gpui_kit::Svg {
+    let part = crate::motion::share((id.into(), "turn"), open, window, cx);
+    let turn = gpui_kit::Transformation::rotate(gpui_kit::percentage(part * 0.25));
+    icon(IconName::ChevronRight, size).with_transformation(turn)
 }
 
 /// A hint that may be long, as a path is: it is broken into lines rather than cut off at the edge of the window.

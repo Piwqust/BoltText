@@ -1,16 +1,19 @@
-//! The contents of the text beside it: its headings as a tree that follows the caret.
+//! The contents of the text beside it: its headings as a tree. The mark in it stands at the heading one is under, that of the
+//! caret or that of what is read, and goes from one to the next.
 
 use std::collections::HashSet;
 
 use gpui_kit::{
-    CursorStyle, DragMoveEvent, FontWeight, ScrollHandle, ScrollStrategy, UniformListScrollHandle,
-    assets::IconName,
-    component::{Icon, Sizable as _},
+    CursorStyle, DragMoveEvent, FontWeight, ScrollHandle, ScrollStrategy, UniformListScrollHandle, assets::IconName,
     uniform_list,
 };
 
 use super::*;
-use crate::{glide::Glide, ui::icon};
+use crate::{
+    controls::{hint_of, tool},
+    glide::Glide,
+    motion::{Regroup, Touch},
+};
 
 const ROW: f32 = 24.0;
 
@@ -24,8 +27,10 @@ pub struct Contents {
     scroll: ScrollHandle,
     /// For the list and for that.
     glides: [Option<Glide>; 2],
-    /// The heading the caret was under when the list was drawn last.
+    /// The row of the heading that was marked when the list was drawn last.
     here: Option<usize>,
+    /// Rows on their way after something was folded.
+    regroup: Option<Regroup<usize>>,
 }
 
 /// A heading as the list shows it.
@@ -52,7 +57,21 @@ impl Contents {
 
     pub fn fold_all(&mut self, folded: bool, cx: &mut Context<Self>) {
         let count = self.editor.as_ref().and_then(|e| e.read(cx).doc().map(|d| d.headings.len())).unwrap_or(0);
-        self.folded = if folded { (0..count).collect() } else { HashSet::new() };
+        let folded = if folded { (0..count).collect() } else { HashSet::new() };
+        self.fold(folded, cx);
+    }
+
+    /// From now on these are folded. The rows make room or close the gap.
+    fn fold(&mut self, folded: HashSet<usize>, cx: &mut Context<Self>) {
+        let levels: Vec<u8> = self
+            .editor
+            .as_ref()
+            .and_then(|editor| Some(editor.read(cx).doc()?.headings.iter().map(|heading| heading.level).collect()))
+            .unwrap_or_default();
+        let was = self.shown(&levels);
+        self.folded = folded;
+        let numbers = |shown: Vec<Shown>| shown.into_iter().map(|row| row.number);
+        self.regroup = Some(Regroup::new(numbers(was), numbers(self.shown(&levels)), cx));
         cx.notify();
     }
 
@@ -73,15 +92,12 @@ impl Contents {
 }
 
 impl Render for Contents {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx).clone();
         let wrap = cx.global::<Settings>().toc_wrap;
         let Some((editor, doc, here)) = self.editor.clone().and_then(|editor| {
-            let (doc, line) = {
-                let e = editor.read(cx);
-                (e.doc()?.clone(), e.caret_line())
-            };
-            let here = doc.heading_of(line);
+            let shown = editor.read(cx);
+            let (doc, here) = (shown.doc()?.clone(), shown.place().here);
             Some((editor, doc, here))
         }) else {
             return div().into_any_element();
@@ -90,18 +106,39 @@ impl Render for Contents {
         let shown = Rc::new(self.shown(&levels));
         // Under a folded heading its parent is the one that is marked.
         let here = here.map(|here| shown.iter().rposition(|s| s.number <= here).unwrap_or(0));
+        let glide = self.glides[wrap as usize]
+            .get_or_insert_with(|| if wrap { Glide::new(&self.scroll) } else { Glide::of_list(&self.list) })
+            .clone();
         if self.here != here {
             self.here = here;
             if let Some(at) = here {
-                self.list.scroll_to_item(at, ScrollStrategy::Nearest);
+                // Two headings more than the one: one sees where it goes on.
+                let row = ROW * cx.global::<Settings>().interface_zoom;
+                if wrap {
+                    self.scroll.scroll_to_item(at);
+                } else if !glide.show(at as f32 * row, row, row * 2.0, cx) {
+                    self.list.scroll_to_item(at, ScrollStrategy::Nearest);
+                }
             }
+        }
+        // The mark goes to the next heading and does not jump there. Another text has its own.
+        let id = self.editor.as_ref().map_or(0, |editor| editor.entity_id().as_u64());
+        let mark = here.map(|at| motion::follow(("mark", id.to_string()), at as f32, window, cx));
+        // How much of the mark is at a row.
+        let share = move |at: usize| mark.map_or(0.0, |mark| (1.0 - (mark - at as f32).abs()).max(0.0));
+        if self.regroup.as_ref().is_some_and(|regroup| wrap || regroup.is_over(cx)) {
+            self.regroup = None;
+        }
+        if self.regroup.is_some() {
+            window.request_animation_frame();
         }
         let row = {
             let (shown, look, all_folded) = (shown.clone(), look.clone(), self.folded.clone());
-            move |at: usize, cx: &mut Context<Self>| {
+            move |this: &Self, at: usize, window: &mut Window, cx: &mut Context<Self>| {
                 let Shown { number, depth, parent } = shown[at];
+                let (shift, seen) = this.regroup.as_ref().map_or((0.0, 1.0), |rows| rows.place(&number, at, cx));
                 let heading = &doc.headings[number];
-                let (line, current) = (heading.line, here == Some(at));
+                let (line, current) = (heading.line, share(at));
                 let folded = all_folded.contains(&number);
                 let editor = editor.clone();
                 let title: SharedString =
@@ -110,6 +147,9 @@ impl Render for Contents {
                     .id(("heading", number))
                     .group("heading")
                     .relative()
+                    .when(shift != 0.0, |row| row.top(u(shift * ROW)))
+                    .when(seen < 1.0, |row| row.opacity(seen))
+                    .child(Touch::new([look.hover, look.pressed], 6.0).away(4.0, 0.0))
                     .when(wrap, |row| row.min_h(u(ROW)).py(u(4.0)))
                     .when(!wrap, |row| row.h(u(ROW)))
                     .w_full()
@@ -118,26 +158,11 @@ impl Render for Contents {
                     .flex()
                     .items_center()
                     .gap(u(2.0))
-                    .text_color(if current {
-                        look.accent
-                    } else if depth == 0 {
-                        look.ink
-                    } else {
-                        look.soft
-                    })
+                    .text_color(theme::mix(look.accent, if depth == 0 { look.ink } else { look.soft }, current))
                     .when(depth == 0, |row| row.font_weight(FontWeight::MEDIUM))
-                    .hover(|row| row.bg(look.hover))
-                    .when(current, |row| {
-                        row.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(u(4.0))
-                                .bottom(u(4.0))
-                                .w(px(2.0))
-                                .rounded_full()
-                                .bg(look.accent),
-                        )
+                    // Broken into lines the rows are of different heights, and there it only comes and goes.
+                    .when(wrap && current > 0.0, |row| {
+                        row.child(bar(look.accent).opacity(current).top(u(4.0)).bottom(u(4.0)))
                     })
                     .child(
                         div()
@@ -153,41 +178,45 @@ impl Render for Contents {
                                         arrow.opacity(0.0).group_hover("heading", |arrow| arrow.opacity(1.0))
                                     })
                                     .child(
-                                        icon(if folded { IconName::ChevronRight } else { IconName::ChevronDown }, 12.0)
+                                        crate::ui::arrow(("arrow", number), !folded, 12.0, window, cx)
                                             .text_color(look.faint),
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        if !this.folded.remove(&number) {
-                                            this.folded.insert(number);
+                                        let mut folded = this.folded.clone();
+                                        if !folded.remove(&number) {
+                                            folded.insert(number);
                                         }
-                                        cx.notify();
+                                        this.fold(folded, cx);
                                     }))
                             }),
                     )
                     .child(div().min_w_0().when(!wrap, |title| title.truncate()).child(title))
                     .on_click(move |_, window, cx| {
                         editor.update(cx, |editor, cx| {
-                            editor.go_to(line, 0, cx);
+                            editor.go_to_heading(line, cx);
                             window.focus(&editor.focus, cx);
                         });
                     })
                     .into_any_element()
             }
         };
-        let glide = self.glides[wrap as usize]
-            .get_or_insert_with(|| if wrap { Glide::new(&self.scroll) } else { Glide::of_list(&self.list) })
-            .clone();
+        // Where the bar of the mark is drawn, over the list.
+        let mark = mark.filter(|_| !wrap).map(|mark| {
+            let row = ROW * cx.global::<Settings>().interface_zoom;
+            let top = f32::from(self.list.0.borrow().base_handle.offset().y) + mark * row;
+            bar(look.accent).top(px(top) + u(4.0).to_pixels(window.rem_size())).h(u(ROW - 8.0))
+        });
         let list = if wrap {
-            let rows: Vec<AnyElement> = (0..shown.len().min(2000)).map(|at| row(at, cx)).collect();
+            let rows: Vec<AnyElement> = (0..shown.len().min(2000)).map(|at| row(self, at, window, cx)).collect();
             let scroll = self.scroll.clone();
             div().id("contents").size_full().track_scroll(&scroll).overflow_y_scroll().children(rows).into_any_element()
         } else {
             uniform_list(
                 "contents",
                 shown.len(),
-                cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
-                    range.map(|at| row(at, cx)).collect::<Vec<_>>()
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                    range.map(|at| row(this, at, window, cx)).collect::<Vec<_>>()
                 }),
             )
             .size_full()
@@ -204,7 +233,8 @@ impl Render for Contents {
                     .group("contents-header")
                     .h(u(30.0))
                     .flex_none()
-                    .pl(u(24.0))
+                    // Where the names of the headings begin.
+                    .pl(u(26.0))
                     .pr(u(6.0))
                     .flex()
                     .items_center()
@@ -214,24 +244,31 @@ impl Render for Contents {
                             .flex()
                             .opacity(0.0)
                             .group_hover("contents-header", |tools| tools.opacity(1.0))
-                            .child(header_tool("fold-all", IconName::ChevronsDownUp, FoldOutline))
-                            .child(header_tool("unfold-all", IconName::ChevronsUpDown, UnfoldOutline))
-                            .child(header_tool("close-contents", IconName::X, ToggleToc)),
+                            .child(header_tool("fold-all", IconName::ChevronsDownUp, FoldOutline, cx))
+                            .child(header_tool("unfold-all", IconName::ChevronsUpDown, UnfoldOutline, cx))
+                            .child(header_tool("close-contents", IconName::X, ToggleToc, cx)),
                     ),
             )
-            .child(div().relative().flex_1().min_h_0().child(list).child(glide.layer()))
+            .child(
+                div().relative().flex_1().min_h_0().overflow_hidden().child(list).children(mark).child(glide.layer()),
+            )
             .into_any_element()
     }
 }
 
-fn header_tool(id: &'static str, name: IconName, action: impl gpui_kit::Action + Clone) -> Button {
+/// The mark at the edge of a row.
+fn bar(colour: gpui_kit::Hsla) -> gpui_kit::Div {
+    div().absolute().left_0().w(px(2.0)).rounded_full().bg(colour)
+}
+
+fn header_tool(
+    id: &'static str,
+    name: IconName,
+    action: impl gpui_kit::Action + Clone,
+    cx: &App,
+) -> gpui_kit::base::Button {
     let title = crate::commands::by_action(&action).map_or("", |c| c.title());
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .icon(Icon::empty().path(name.path()))
-        .tooltip(title)
-        .accessibility_label(title)
+    tool(id, name, hint_of(title, &action, cx), false, cx)
         .on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
 }
 
@@ -246,7 +283,7 @@ impl Render for Edge {
 }
 
 impl Workspace {
-    pub(super) fn contents_column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn contents_column(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let settings = cx.global::<Settings>();
         let (width, right) = (settings.toc_width * settings.interface_zoom, settings.toc_right);
         let edge = div()

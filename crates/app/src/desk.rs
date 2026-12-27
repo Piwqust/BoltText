@@ -3,24 +3,32 @@
 //! driver; one that is only hidden is there at once. On Linux a window cannot hide: there the program waits without one,
 //! and what was open stands in the session.
 
+mod hold;
+
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc},
+    sync::Mutex,
     time::Duration,
 };
 
-use bolttext_core::file::{self, Opened};
+use bolttext_core::kinds::FileKind;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WeakEntity, WindowBounds,
-    WindowOptions, component::TitleBar, point, px, size,
+    WindowOptions,
+    component::{TitleBar, WindowExt as _, button::Button, notification::Notification},
+    point, px, size,
 };
 
+pub use self::hold::Hold;
 use crate::{
     frame, i18n,
     settings::{self, Session, Settings, Startup, WindowState},
     tick, win,
-    workspace::{Request, Workspace},
+    workspace::{
+        Request, Workspace,
+        reading::{self, Parts, Ways},
+    },
 };
 
 const SIZE: (f32, f32) = (1240.0, 820.0);
@@ -103,55 +111,87 @@ impl Order {
 }
 
 /// The file BoltText was started for, read while the window is still being made.
-static EARLY: Mutex<Option<(PathBuf, mpsc::Receiver<std::io::Result<Opened>>)>> = Mutex::new(None);
+static EARLY: Mutex<Option<(PathBuf, Parts)>> = Mutex::new(None);
 
 pub fn read_early(order: &Order) {
     // The last one is the one that will be seen.
     let Some(path) = order.files.last().map(|f| f.path.clone()) else { return };
-    let (tell, hear) = mpsc::channel();
+    if FileKind::of(&path) == FileKind::Image {
+        // It is no text, and has a page of its own.
+        return;
+    }
+    let (tell, hear) = async_channel::unbounded();
     let file = path.clone();
     std::thread::spawn(move || {
         if file.is_file() {
-            let _ = tell.send(file::open(&file, None, i18n::home().as_deref()));
+            // Nobody knows the settings yet. Whoever takes it sees to that.
+            let ways = Ways { home: i18n::home(), guess: true, ..Ways::default() };
+            reading::in_parts(&file, &ways, &tell);
         }
     });
     *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, hear));
 }
 
-/// What was read ahead, if it is this file. A small one is waited for: then the first picture of the window has the
-/// text in it.
-pub fn take_early(path: &Path) -> Option<std::io::Result<Opened>> {
+/// What is being read ahead, if it is this file.
+pub fn take_early(path: &Path) -> Option<Parts> {
     let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
-    let (_, hear) = early.take_if(|(file, _)| file == path)?;
-    let small = std::fs::metadata(path).is_ok_and(|meta| meta.len() < 1 << 20);
-    hear.recv_timeout(Duration::from_millis(if small { 60 } else { 0 })).ok()
+    early.take_if(|(file, _)| file == path).map(|(_, parts)| parts)
 }
 
 pub struct Desk {
-    folder: PathBuf,
+    hold: Hold,
     pub recent: Vec<PathBuf>,
+    /// Commands chosen from the list of all, the latest first.
+    pub commands: Vec<String>,
     /// The one used last stands last.
     windows: Vec<Open>,
     /// The windows of the last time that nobody has asked for yet, or that are not there yet.
     asleep: Vec<WindowState>,
+    /// Those of a start that ended at once. They are opened when somebody says so.
+    doubtful: Vec<WindowState>,
     drafts: usize,
     /// Drafts the session does not speak of yet: they are being written, or their tab is on its way to another window.
     held: HashSet<String>,
+    /// The drafts the session on the disk speaks of.
+    noted: HashSet<String>,
+    /// Folders whose drafts were taken in. They go when the session speaks of these.
+    emptied: Vec<PathBuf>,
     quitting: bool,
 }
 
 impl Global for Desk {}
 
 const MOST_RECENT: usize = 40;
+const MOST_COMMANDS: usize = 5;
 
 impl Desk {
-    pub fn new(folder: PathBuf) -> Self {
-        let Session { recent, windows } = Session::load(&folder);
-        Self { folder, recent, windows: Vec::new(), asleep: windows, drafts: 0, held: HashSet::new(), quitting: false }
+    pub fn new(hold: Hold) -> Self {
+        let mut session = Session::load(hold.folder());
+        let noted = session.drafts().into_iter().map(String::from).collect();
+        let (left, emptied) = if hold.is_apart() { Default::default() } else { hold::adopt(hold.folder()) };
+        // The window used last stays the last one.
+        session.windows.splice(0..0, left);
+        let Session { recent, commands, windows } = session;
+        // With nothing open there is nothing that could have been the reason.
+        let failed = hold.starts() && windows.iter().any(WindowState::is_worth_it);
+        let (doubtful, asleep) = if failed { (windows, Vec::new()) } else { (Vec::new(), windows) };
+        Self {
+            hold,
+            recent,
+            commands,
+            windows: Vec::new(),
+            asleep,
+            doubtful,
+            drafts: 0,
+            held: HashSet::new(),
+            noted,
+            emptied,
+            quitting: false,
+        }
     }
 
     pub fn folder(&self) -> &Path {
-        &self.folder
+        self.hold.folder()
     }
 
     /// A name no draft has yet. Windows gives the numbers of programs again and again, and a draft of an earlier
@@ -160,7 +200,7 @@ impl Desk {
         loop {
             self.drafts += 1;
             let name = format!("{}-{}.txt", std::process::id(), self.drafts);
-            if !self.folder.join("drafts").join(&name).exists() {
+            if !self.folder().join("drafts").join(&name).exists() {
                 self.held.insert(name.clone());
                 return name;
             }
@@ -181,28 +221,29 @@ impl Desk {
     fn save(&mut self) -> bool {
         let open = self.windows.iter().map(|w| &w.state);
         let mut windows: Vec<WindowState> =
-            self.asleep.iter().chain(open).filter(|w| w.is_worth_it()).cloned().collect();
+            self.doubtful.iter().chain(&self.asleep).chain(open).filter(|w| w.is_worth_it()).cloned().collect();
         if windows.is_empty() {
             // Nothing is open, but the window has its place on the screen.
             windows.extend(self.windows.last().map(|w| &w.state).or(self.asleep.last()).cloned());
         }
-        let session = Session { recent: self.recent.clone(), windows };
-        if !session.save(&self.folder) {
-            // The old one still counts, and so do its drafts.
-            return false;
-        }
+        let session = Session { recent: self.recent.clone(), commands: self.commands.clone(), windows };
+        let saved = session.save(self.folder());
         let used = session.drafts();
-        self.held.retain(|name| !used.contains(name.as_str()));
-        // Drafts nobody needs any more.
-        for entry in std::fs::read_dir(self.folder.join("drafts")).into_iter().flatten().flatten() {
+        if saved {
+            self.held.retain(|name| !used.contains(name.as_str()));
+            self.noted = used.iter().map(|name| name.to_string()).collect();
+            self.emptied.drain(..).for_each(|folder| drop(std::fs::remove_dir_all(folder)));
+        }
+        // Drafts nobody needs any more. Where the session could not be written the old one still counts, and so do its drafts.
+        for entry in std::fs::read_dir(self.folder().join("drafts")).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             // One that is being written has its name with something around it until it is whole.
             let held = self.held.iter().any(|held| name.contains(held.as_str()));
-            if !held && !used.contains(name.as_str()) {
+            if !held && !used.contains(name.as_str()) && !self.noted.contains(&name) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
-        true
+        saved
     }
 
     fn at(&self, window: AnyWindowHandle) -> Option<usize> {
@@ -220,6 +261,14 @@ pub fn remember(path: &Path, cx: &mut App) {
     if !win::is_hidden() && !cfg!(test) {
         win::add_to_recent(path, cx);
     }
+}
+
+/// Chosen from the list of all commands: it stands first there from now on. It is written down with the next change.
+pub fn remember_command(id: &str, cx: &mut App) {
+    let commands = &mut cx.global_mut::<Desk>().commands;
+    commands.retain(|c| c != id);
+    commands.insert(0, id.to_string());
+    commands.truncate(MOST_COMMANDS);
 }
 
 pub fn forget(path: Option<&Path>, cx: &mut App) {
@@ -294,6 +343,52 @@ pub async fn begin(order: Order, cx: &mut AsyncApp) -> Option<(AnyWindowHandle, 
         open_asleep(state, Vec::new(), cx).await;
     }
     open_asleep(last, order.files, cx).await
+}
+
+/// The program has lived through its first moments. If it had not the last time, the person is asked about what was open then.
+pub fn has_begun(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(8)).await;
+        cx.update(|cx| cx.global::<Desk>().hold.has_started());
+    })
+    .detach();
+    if cx.global::<Desk>().doubtful.is_empty() {
+        return;
+    }
+    let Some(window) = cx.global::<Desk>().windows.last().map(|open| open.window) else { return };
+    let _ = window.update(cx, |_, window, cx| {
+        let said = i18n::t(
+            "BoltText ended right after its last start, so the tabs were not opened. Nothing is lost.",
+            "В прошлый раз BoltText закрылся сразу после запуска, поэтому вкладки не открыты. Ничего не потеряно.",
+        );
+        let notice = Notification::new().message(said).autohide(false).action(|_, _, cx| {
+            Button::new("open-doubtful").label(i18n::t("Open the tabs", "Открыть вкладки")).on_click(cx.listener(
+                |notice, _, window, cx| {
+                    notice.dismiss(window, cx);
+                    cx.spawn(async move |_, cx| {
+                        let states = cx.update(|cx| {
+                            let desk = cx.global_mut::<Desk>();
+                            let states = std::mem::take(&mut desk.doubtful);
+                            // Until each is there the session goes on speaking of it.
+                            desk.asleep.splice(0..0, states.iter().cloned());
+                            states
+                        });
+                        for state in states {
+                            open_asleep(state, Vec::new(), cx).await;
+                        }
+                    })
+                    .detach();
+                },
+            ))
+        });
+        window.push_notification(notice, cx);
+    });
+}
+
+/// Somebody wants the program to end.
+pub fn ends(cx: &mut App) {
+    write_down(cx);
+    cx.global::<Desk>().hold.has_started();
 }
 
 /// Opens the first of the windows that are asleep. Until it is there the session goes on speaking of it.
@@ -377,6 +472,8 @@ pub async fn open_window(
     let hwnd = hwnd.ok()?;
     if offscreen {
         win::park(hwnd, SIZE);
+        // Only a check does that, and it takes longer than all of the frame.
+        tick("parked");
     }
     if seen {
         // A small file is there already. It does not wait for the screen to ask for a frame.
@@ -416,7 +513,8 @@ pub(crate) fn closing(handle: AnyWindowHandle, window: &mut gpui_kit::Window, cx
     if !workspace.update(cx, |workspace, cx| workspace.may_go(window, cx)) {
         return false;
     }
-    if !cx.global::<Settings>().stay_ready {
+    // One that is on its own could not be found by the next file: it does not wait for it.
+    if !cx.global::<Settings>().stay_ready || cx.global::<Desk>().hold.is_apart() {
         // All is written down already.
         cx.global_mut::<Desk>().quitting = true;
         window.defer(cx, |_, cx| cx.quit());
@@ -530,6 +628,7 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if let Some((last, more)) = asleep.split_last().filter(|_| hidden) {
         // It was only ready until now: here is what was open last time.
         let (last, files) = (last.clone(), order.files);
+        let wide = last.place.is_some_and(|(_, wide)| wide);
         cx.update(|cx| {
             let desk = cx.global_mut::<Desk>();
             desk.asleep.pop();
@@ -540,7 +639,7 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
         let _ = window.update(cx, |_, window, cx| {
             workspace.update(cx, |workspace, cx| workspace.begin_again(last, files, window, cx))
         });
-        wake(window, hwnd, workspace, cx).await;
+        wake(window, hwnd, workspace, wide, cx).await;
         for state in more {
             open_asleep(state.clone(), Vec::new(), cx).await;
         }
@@ -548,18 +647,21 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     }
     let _ = window.update(cx, |_, window, cx| {
         workspace.update(cx, |workspace, cx| {
+            // A menu would lie over what is opened now.
+            workspace.leave_menus(window, cx);
             if hidden { workspace.come_back(order.files, window, cx) } else { workspace.open(order.files, window, cx) }
         })
     });
     if hidden {
-        wake(window, hwnd, workspace, cx).await;
+        // One that was seen before knows by itself how large it was.
+        wake(window, hwnd, workspace, false, cx).await;
     } else {
         bring_up(window, hwnd, leave, cx);
     }
 }
 
-/// Shows a hidden window as soon as there is something to see in it.
-async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Workspace>, cx: &mut AsyncApp) {
+/// Shows a hidden window as soon as there is something to see in it. `wide`: it is to fill the screen.
+async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Workspace>, wide: bool, cx: &mut AsyncApp) {
     // A small file is read in no time. A large one is not waited for.
     for _ in 0..60 {
         let opening = cx.update(|cx| workspace.upgrade().is_some_and(|w| w.read(cx).is_opening()));
@@ -579,7 +681,14 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
     if win::is_hidden() {
         win::park(hwnd, SIZE)
     } else {
-        bring_up(window, hwnd, None, cx)
+        bring_up(window, hwnd, None, cx);
+        // Windows makes no hidden window as large as the screen.
+        #[cfg(windows)]
+        if wide {
+            win::fill_screen(hwnd);
+        }
+        #[cfg(not(windows))]
+        let _ = wide;
     }
     // A covered window gets no frames of its own accord, so there is nothing to wait for: it is drawn here and now.
     let _ = window.update(cx, |_, window, _| window.refresh());

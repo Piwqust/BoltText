@@ -628,22 +628,50 @@ impl Editor {
         let leaf = blocks.last().filter(|b| !b.kind.holds());
         let fits = here[prefix..].trim().is_empty()
             && leaf.is_none_or(|b| matches!(b.kind, BlockKind::Paragraph | BlockKind::Define));
-        let (range, lead, before) = if fits {
-            let lead = doc.lead(line, &here);
-            let own = doc.line(line).item.is_some();
-            let tight = !own && line > 0 && !self.is_empty_line(line - 1);
-            let before = if tight { format!("{}\n{lead}", lead.trim_end()) } else { lead.clone() };
-            // The marker of an item stays where it is.
-            let from = if own { prefix } else { 0 };
-            (self.start_of(line) + from..self.end_of(line), lead, if own { String::new() } else { before })
-        } else {
-            let last = leaf.map_or(line, |b| b.lines.end - 1);
-            let first = leaf.map_or(line, |b| b.lines.start);
-            let lead = doc.lead(first, &self.text_at(first));
-            let end = self.end_of(last);
-            let before = format!("\n{}\n{lead}", lead.trim_end());
-            (end..end, lead, before)
+        if fits {
+            return self.put_over(&doc, line..line + 1, text, caret, cx);
+        }
+        let last = leaf.map_or(line, |b| b.lines.end - 1);
+        let first = leaf.map_or(line, |b| b.lines.start);
+        let lead = doc.lead(first, &self.text_at(first));
+        let end = self.end_of(last);
+        self.put_apart(end..end, &format!("\n{}\n{lead}", lead.trim_end()), &lead, text, caret, cx);
+    }
+
+    /// Puts a block in place of whole lines, into the quote or the item they stand in.
+    pub(super) fn put_over(
+        &mut self,
+        doc: &Doc,
+        lines: Range<usize>,
+        text: &str,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let line = lines.start;
+        let here = self.text_at(line);
+        let lead = doc.lead(line, &here);
+        let own = doc.line(line).item.is_some();
+        let tight = !own && line > 0 && !self.is_empty_line(line - 1);
+        let before = match (own, tight) {
+            (true, _) => String::new(),
+            (_, true) => format!("{}\n{lead}", lead.trim_end()),
+            _ => lead.clone(),
         };
+        // The marker of an item stays where it is.
+        let from = if own { (doc.line(line).prefix as usize).min(here.len()) } else { 0 };
+        self.put_apart(self.start_of(line) + from..self.end_of(lines.end - 1), &before, &lead, text, caret, cx);
+    }
+
+    /// Puts a block in place of a part, with `before` in front of it, `lead` at each of its lines and an empty line after it.
+    fn put_apart(
+        &mut self,
+        range: Range<usize>,
+        before: &str,
+        lead: &str,
+        text: &str,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) {
         let next = self.rope().line_of(range.end) + 1;
         let after = if self.is_empty_line(next) { String::new() } else { format!("\n{}", lead.trim_end()) };
         let place = |at: usize| at + text[..at].matches('\n').count() * lead.len();
@@ -846,9 +874,11 @@ impl Editor {
             self.linked_tasks(&doc, line, !done, &mut set);
         }
         let mut edits = Edits::default();
+        self.ticked.clear();
         for (line, done) in set {
             let Some((at, was)) = doc.line(line).item.and_then(|i| i.task) else { continue };
             if was != done {
+                self.ticked.push((line, std::time::Instant::now()));
                 let at = self.start_of(line) + at as usize + 1;
                 edits.change(at..at + 1, if done { "x" } else { " " });
             }

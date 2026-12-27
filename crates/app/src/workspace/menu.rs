@@ -1,14 +1,12 @@
 //! What the commands of the window do, and the menus: the large one, that of a text and that of a tab.
 
-use gpui_kit::{
-    Animation, AnimationExt as _, Div, KeyBinding, Stateful, assets::IconName, component::menu::PopupMenuItem,
-    ease_out_quint,
-};
+use gpui_kit::{Div, KeyBinding, Stateful, assets::IconName, component::menu::PopupMenuItem};
 
 use super::*;
 use crate::{
     commands::{self, Entry, Place},
     editor::spelling::suggestions,
+    motion::Over,
     settings::Appearance,
     ui::{icon, place_of},
     win,
@@ -57,7 +55,7 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         RenameFile => |this, window, cx| this.rename_file(window, cx),
         RevealFile => |this, window, cx| if let Some(path) = this.active_path(cx) { cx.reveal_path(&path) },
         RevealInSidebar => |this, window, cx| if let Some(path) = this.active_path(cx) {
-            this.show_side(sidebar::Side::Files, window, cx);
+            this.go_to_side(sidebar::Side::Files, window, cx);
             this.sidebar.update(cx, |sidebar, cx| sidebar.reveal(&path, cx));
         },
         CopyPath => |this, window, cx| if let Some(path) = this.active_path(cx) {
@@ -86,8 +84,9 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         Replace => |this, window, cx| this.open_find(true, window, cx),
         FindNext => |this, window, cx| this.find_next(true, window, cx),
         FindPrevious => |this, window, cx| this.find_next(false, window, cx),
-        ShowSearch => |this, window, cx| this.show_side(sidebar::Side::Search, window, cx),
-        Dismiss => |this, window, cx| if this.find.is_some() {
+        ShowSearch => |this, window, cx| this.go_to_side(sidebar::Side::Search, window, cx),
+        Dismiss => |this, window, cx| if this.leave_menus(window, cx) {
+        } else if this.find.is_some() || this.is_marking_found(cx) {
             this.close_find(window, cx)
         } else if this.gallery.is_some() {
             this.close_gallery(window, cx)
@@ -122,7 +121,7 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         ToggleTypewriter => |this, window, cx| settings::change(cx, |s| s.typewriter = !s.typewriter),
         ToggleFocusMode => |this, window, cx| settings::change(cx, |s| s.focus = !s.focus),
         ToggleSidebar => |this, window, cx| { this.toggle_sidebar(cx); this.focus_page(window, cx) },
-        ShowFiles => |this, window, cx| this.show_side(sidebar::Side::Files, window, cx),
+        ShowFiles => |this, window, cx| this.go_to_side(sidebar::Side::Files, window, cx),
         ToggleTabBar => |this, window, cx| settings::change(cx, |s| s.tab_bar = !s.tab_bar),
         ToggleToc => |this, window, cx| settings::change(cx, |s| s.toc = !s.toc),
         ReloadImages => |this, window, cx| this.reload_pictures(window, cx),
@@ -149,7 +148,10 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         ReopenTab => |this, window, cx| if let Some(path) = this.closed.pop() { this.open(vec![Request::new(path)], window, cx) },
         GoToLine => |this, window, cx| this.open_palette(Mode::Line, window, cx),
         GoToHeading => |this, window, cx| this.open_palette(Mode::Headings, window, cx),
+        ShowLinksHere => |this, window, cx| if this.active_path(cx).is_some() { this.open_palette(Mode::Links, window, cx) },
         PickLanguage => |this, window, cx| this.open_palette(Mode::Languages, window, cx),
+        LayOutJson => |this, window, cx| this.tidy_json(true, window, cx),
+        JsonInOneLine => |this, window, cx| this.tidy_json(false, window, cx),
         PickCharset => |this, window, cx| this.open_palette(Mode::Charsets, window, cx),
         PickLastLine => |this, window, cx| this.open_palette(Mode::LastLine, window, cx),
         PickTextFont => |this, window, cx| this.pick_font(false, window, cx),
@@ -176,12 +178,34 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
     )
 }
 
+/// The menu of the right button that is on the screen. The kit opens it, and nobody else would know of it.
+#[derive(Default)]
+struct OnScreen(Option<gpui_kit::WeakEntity<PopupMenu>>);
+
+impl gpui_kit::Global for OnScreen {}
+
+/// Remembers a menu of the right button until it closes.
+pub(super) fn note_open(menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let this = cx.weak_entity();
+    cx.set_global(OnScreen(Some(this)));
+    cx.subscribe_self(|_, _: &gpui_kit::DismissEvent, cx| cx.set_global(OnScreen(None))).detach();
+    menu
+}
+
+/// A key that is meant for the program and not for the menu: letters, arrows and Enter walk through that.
+fn is_for_the_program(key: &gpui_kit::Keystroke) -> bool {
+    let function = key.key.len() > 1 && key.key.starts_with('f') && key.key[1..].parse::<u8>().is_ok();
+    // Shift+F10 opens the menu itself.
+    key.modifiers.control || key.modifiers.alt || key.modifiers.platform || function && !key.modifiers.shift
+}
+
 /// What there is to work with just now. One rule for the large menu, for that of the right button and for the list of
 /// commands.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Now {
     text: bool,
     markdown: bool,
+    json: bool,
     /// The text may be changed.
     writing: bool,
     selected: bool,
@@ -202,7 +226,8 @@ impl Now {
         Self {
             text: true,
             markdown: editor.is_markdown(),
-            writing: !editor.reading && !editor.file.readonly,
+            json: editor.language().name() == "JSON",
+            writing: !editor.reading && !editor.file.readonly && !editor.is_filling(),
             selected: editor.has_selection(),
             undo: editor.can_undo(),
             redo: editor.can_redo(),
@@ -224,7 +249,7 @@ impl Now {
             "edit.redo" => self.redo,
             "edit.cut" => self.writing && self.selected,
             "edit.copy" | "edit.copy-rich" | "edit.copy-html" => self.selected,
-            "edit.select-all" | "edit.select-word" | "edit.select-line" => true,
+            "edit.select-all" | "edit.select-word" | "edit.select-line" | "edit.copy-table" => true,
             "view.fold" | "view.fold-all" | "view.unfold-all" => true,
             "edit.replace" => self.writing,
             // Everything else that is done in a text changes it.
@@ -235,8 +260,10 @@ impl Now {
             "text.language" | "text.encoding" | "text.crlf" | "text.lf" => self.text,
             "view.source" | "view.reload-images" | "go.heading" => self.markdown,
             "view.fold-outline" | "view.unfold-outline" => self.markdown,
+            // A log is laid out in another tab, which can be done where one only reads too.
+            "text.json-apart" | "text.json-line" => self.json,
             "file.reload" => self.text && self.file,
-            "file.move" | "file.rename" | "file.reveal" => self.file,
+            "file.move" | "file.rename" | "file.reveal" | "go.links" => self.file,
             "file.reveal-in-sidebar" | "file.copy-path" => self.file,
             "file.save-all" => self.unsaved,
             "file.close-folder" => self.folder,
@@ -307,14 +334,17 @@ pub(super) fn row(
     })
 }
 
+/// How much of the last row is seen in a menu that goes on: more than half, or its letters would hide under the edge.
+const LAST: f32 = 0.7;
+
 /// How high a menu may be. One that does not fit ends in the middle of a row: so one sees that it goes on. `rows`: a
 /// line between two rows is `false`. `rem`: the size of the letters all sizes of a menu are counted in.
 fn height_of(rows: impl Iterator<Item = bool>, most: f32, rem: f32) -> f32 {
     let (mut y, mut cut) = (0.25 * rem, most);
     for is_row in rows {
         let height = if is_row { 1.625 * rem } else { 2.0 + 0.25 * rem };
-        if is_row && y + height / 2.0 <= most {
-            cut = y + height / 2.0;
+        if is_row && y + height * LAST <= most {
+            cut = y + height * LAST;
         }
         y += height + 0.125 * rem;
     }
@@ -493,6 +523,7 @@ pub(super) fn editor_menu(
             .iter()
             .fold(menu, |menu, id| put(menu, id, cx))
     } else {
+        let menu = if now.json { put(put(menu, "text.json-apart", cx), "", cx) } else { menu };
         ["edit.comment", "edit.copy-line-down", "edit.delete-line", ""].iter().fold(menu, |menu, id| put(menu, id, cx))
     };
     ["edit.find", "edit.select-all"].iter().fold(menu, |menu, id| put(menu, id, cx))
@@ -563,13 +594,21 @@ fn next_zoom(zoom: f32, up: bool) -> f32 {
     (next / 10.0).clamp(0.75, 2.0)
 }
 
-/// Comes in softly.
-pub(super) fn appear(id: &'static str, content: impl IntoElement) -> impl IntoElement {
-    div().child(content).with_animation(
-        id,
-        Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()),
-        |el, part| el.opacity(part).mt(px(-6.0 * (1.0 - part))),
-    )
+/// The corners of a card over the window.
+pub const CARD: f32 = 13.0;
+
+/// What lies over the window comes down a little as it gets clear, and what leaves goes back only half as far. Nothing can be
+/// pressed in it any more then.
+pub(super) fn floating(part: f32, leaves: bool, content: impl IntoElement) -> Div {
+    let way = if leaves { 3.0 } else { 7.0 };
+    div()
+        .relative()
+        .min_w_0()
+        .rounded(u(CARD))
+        .opacity(part)
+        .top(px(-way * (1.0 - part)))
+        .child(content)
+        .when(leaves, |gone| gone.child(div().absolute().inset_0().occlude()))
 }
 
 impl Workspace {
@@ -663,9 +702,13 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn open_menu_layer(&self, _: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let menu = self.menu.clone()?;
-        let place = div().absolute().top(u(TITLE)).left(u(8.0)).child(appear("main-menu", menu));
+    pub(super) fn open_menu_layer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let Over { what, part, leaves } = motion::over("main-menu", self.menu.clone(), window, cx)?;
+        let place = div().absolute().top(u(TITLE)).left(u(8.0)).child(floating(part, leaves, what));
         Some(gpui_kit::deferred(place).with_priority(2))
     }
 
@@ -723,7 +766,7 @@ impl Workspace {
         settings::change(cx, |s| s.live = live);
     }
 
-    fn set_ending(&mut self, ending: LineEnding, cx: &mut Context<Self>) {
+    pub(super) fn set_ending(&mut self, ending: LineEnding, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor() {
             editor.clone().update(cx, |editor, cx| editor.set_written(None, Some(ending), cx));
         }
@@ -731,18 +774,30 @@ impl Workspace {
 
     /// Closes or opens the panel. The keys go to the text: a field that is not drawn would swallow them.
     pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_moved += 1;
         // The icons that came to the edge are beside the panel now, or were until now.
         self.coming = Default::default();
         settings::change(cx, |s| s.sidebar = !s.sidebar);
         cx.notify();
     }
 
-    pub(super) fn show_side(&mut self, side: sidebar::Side, window: &mut Window, cx: &mut Context<Self>) {
-        let open = cx.global::<Settings>().sidebar;
-        if open && self.sidebar.read(cx).side == side && !self.sidebar.read(cx).focus.contains_focused(window, cx) {
-            // The same button again closes the panel.
+    /// An icon at the edge: it opens that side of the panel, and the same icon again closes it. The keys stay in the text,
+    /// unless there is a field to write into.
+    pub(super) fn turn_side(&mut self, side: sidebar::Side, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.global::<Settings>().sidebar && self.sidebar.read(cx).side == side {
             self.toggle_sidebar(cx);
+            return self.focus_page(window, cx);
+        }
+        self.go_to_side(side, window, cx);
+        if side == sidebar::Side::Files {
+            self.focus_page(window, cx);
+        }
+    }
+
+    /// A key: that side is there afterwards, and the keys are in it. From the files the same key leads back.
+    pub(super) fn go_to_side(&mut self, side: sidebar::Side, window: &mut Window, cx: &mut Context<Self>) {
+        let open = cx.global::<Settings>().sidebar;
+        let sidebar = self.sidebar.read(cx);
+        if open && side == sidebar::Side::Files && sidebar.side == side && sidebar.focus.contains_focused(window, cx) {
             return self.focus_page(window, cx);
         }
         if !open {
@@ -758,7 +813,7 @@ impl Workspace {
         let find = match &self.find {
             Some(find) => find.clone(),
             None => {
-                let find = cx.new(|cx| FindBar::new(editor.clone(), window, cx));
+                let find = cx.new(|cx| FindBar::new(editor.clone(), self.last_find.as_ref(), window, cx));
                 cx.subscribe_in(&find, window, |this, _, _: &find_bar::Closed, window, cx| this.close_find(window, cx))
                     .detach();
                 self.find = Some(find.clone());
@@ -769,8 +824,19 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The places found are still marked, though the field is closed.
+    fn is_marking_found(&self, cx: &App) -> bool {
+        self.editor().is_some_and(|editor| !editor.read(cx).query.text.is_empty())
+    }
+
     pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find.take().is_some() {
+        if let Some(find) = self.find.take() {
+            find.update(cx, |find, _| find.leave());
+            self.last_find = find.read(cx).query(cx).or(self.last_find.take());
+        } else if !self.is_marking_found(cx) {
+            return;
+        }
+        {
             for tab in &self.tabs {
                 if let Page::Text(editor) = &tab.page {
                     editor.update(cx, |editor, cx| editor.stop_finding(cx));
@@ -782,13 +848,41 @@ impl Workspace {
     }
 
     fn find_next(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // Nothing is being looked for yet: here is where one says what.
-        if self.find.is_none() {
+        let Some(editor) = self.editor().cloned() else { return };
+        // What was looked for last is looked for again, without the field in the way.
+        if let Some(query) = self.last_find.clone().filter(|_| self.find.is_none() && !self.is_marking_found(cx)) {
+            return editor.update(cx, |editor, cx| editor.find_from_caret(query, forward, cx));
+        }
+        if self.find.is_none() && !self.is_marking_found(cx) {
+            // Nothing is being looked for yet: here is where one says what.
             return self.open_find(false, window, cx);
         }
-        if let Some(editor) = self.editor() {
-            editor.clone().update(cx, |editor, cx| editor.find_next(forward, cx));
+        editor.update(cx, |editor, cx| editor.find_next(forward, cx));
+    }
+
+    /// Closes any menu there is: something else is about to happen. Whether there was one.
+    pub(crate) fn leave_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let right = cx.try_global::<OnScreen>().and_then(|menu| menu.0.as_ref()?.upgrade());
+        if let Some(menu) = &right {
+            cx.set_global(OnScreen(None));
+            menu.update(cx, |_, cx| cx.emit(gpui_kit::DismissEvent));
         }
+        let had = self.menu.take().is_some() || right.is_some();
+        if had {
+            self.focus_page(window, cx);
+            cx.notify();
+        }
+        had
+    }
+
+    /// A shortcut that is pressed while a menu is open is meant for the program.
+    pub(super) fn hear_keys(window: &Window, cx: &mut Context<Self>) -> Subscription {
+        let (ours, this) = (window.window_handle(), cx.entity().downgrade());
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == ours && is_for_the_program(&event.keystroke) {
+                let _ = this.update(cx, |this, cx| this.leave_menus(window, cx));
+            }
+        })
     }
 }
 
@@ -802,9 +896,9 @@ mod tests {
         // Ten rows of 26 points with 2 between them and 4 around them.
         assert_eq!(height_of(rows(10), 400.0, 16.0), 400.0);
         let high = height_of(rows(10), 200.0, 16.0);
-        assert!((160.0..=200.0).contains(&high) && ((high - 4.0) % 28.0 - 13.0).abs() < 0.01, "{high}");
+        assert!((160.0..=200.0).contains(&high) && ((high - 4.0) % 28.0 - 26.0 * LAST).abs() < 0.01, "{high}");
         // A line is no place to end.
-        assert_eq!(height_of([true, false, true].into_iter(), 36.0, 16.0), 17.0);
+        assert_eq!(height_of([true, false, true].into_iter(), 36.0, 16.0), 4.0 + 26.0 * LAST);
     }
 
     #[test]

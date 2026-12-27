@@ -3,7 +3,7 @@
 //! - `title`, `rail`, `tabs`, `status`, `strip`: the frame around the text
 //! - `sidebar`, `toc`: the panel with files and finding, the contents of the text
 //! - `menu`, `ask`: menus, questions, the palette
-//! - `files`, `keeping`, `export`: opening, saving, what is written down for the next time
+//! - `files`, `reading`, `keeping`, `export`: opening, saving, what is written down for the next time
 
 mod ask;
 mod export;
@@ -12,22 +12,26 @@ mod find_bar;
 pub mod gallery;
 mod guide;
 mod keeping;
+mod links;
 mod menu;
 mod rail;
+pub mod reading;
 mod sidebar;
 mod status;
 mod strip;
 mod tabs;
+mod tidy;
 mod title;
 mod toc;
 mod welcome;
 
 use std::{
     collections::HashMap,
+    hash::{Hash as _, Hasher as _},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bolttext_core::{
@@ -35,24 +39,25 @@ use bolttext_core::{
     file::{Opened, SaveError, Stamp},
     html,
     kinds::FileKind,
+    links as addresses,
+    search::Query,
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    actions,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId, ExternalPaths, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
         menu::{ContextMenuExt as _, PopupMenu},
         notification::Notification,
     },
-    div, ease_out_quint, img,
+    div, img,
     prelude::FluentBuilder as _,
     px,
 };
 
-pub use self::menu::bind;
+pub use self::menu::{CARD, bind};
 use self::{
     ask::{Act, Weight},
     find_bar::FindBar,
@@ -66,9 +71,10 @@ use crate::{
     editor::{Editor, EditorEvent},
     hex::HexView,
     i18n::{self, quoted, t},
+    motion,
     palette::{Choice, Mode, Palette, PaletteEvent, What},
     picture::{self, PictureView},
-    settings::{self, Appearance, OpenFile, Rail, Settings, WindowState},
+    settings::{self, Appearance, OpenFile, Rail, SectionLine, Settings, WindowState},
     theme::{self, look, u},
     ui::name_of,
 };
@@ -155,7 +161,10 @@ actions!(
         Tab10,
         GoToLine,
         GoToHeading,
+        ShowLinksHere,
         PickLanguage,
+        LayOutJson,
+        JsonInOneLine,
         PickCharset,
         EndingCrlf,
         EndingLf,
@@ -193,12 +202,14 @@ pub struct Tab {
     /// Only looked at: the next file chosen in the panel takes its place.
     preview: bool,
     /// Our own words about BoltText: nothing to keep.
-    guide: Option<&'static str>,
+    guide: Option<SharedString>,
     strip: Option<Strip>,
     /// Saves by itself after a while.
     saving: Option<Task<()>>,
     /// Its file went from the disk while the text was as it stood there: the version of the text then.
     lost: Option<u64>,
+    /// When it came into the row, if somebody sees that.
+    born: Option<Instant>,
 }
 
 impl Tab {
@@ -211,21 +222,21 @@ impl Tab {
     }
 
     fn title(&self, cx: &App) -> SharedString {
-        if let Some(title) = self.guide {
-            return title.into();
+        if let Some(title) = &self.guide {
+            return title.clone();
         }
         if let Some(path) = self.path(cx) {
             return name_of(&path);
         }
         let Page::Text(editor) = &self.page else { return SharedString::default() };
-        // A page without a file is called by its first line.
+        // A page without a file is called by its first words.
         let editor = editor.read(cx);
-        let first = editor.rope().slice(..editor.rope().floor_char_boundary(editor.rope().len().min(400))).to_string();
-        let line = first
-            .lines()
-            .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "#*_>`-".contains(c)))
-            .find(|l| !l.is_empty());
-        line.map_or_else(|| t("Untitled", "Без названия").into(), |l| l.chars().take(32).collect::<String>().into())
+        let first = editor.rope().slice(..editor.rope().floor_char_boundary(editor.rope().len().min(600))).to_string();
+        let words = first.lines().map(|line| if editor.is_markdown() { words_of(line) } else { line.trim().into() });
+        match words.into_iter().find(|words| words.chars().any(char::is_alphanumeric)) {
+            Some(words) => words.chars().take(32).collect::<String>().trim_end().to_string().into(),
+            None => t("Untitled", "Без названия").into(),
+        }
     }
 
     fn is_changed(&self, cx: &App) -> bool {
@@ -273,18 +284,25 @@ pub struct Workspace {
     focus: FocusHandle,
     tabs: Vec<Tab>,
     active: usize,
+    /// The tab that is being carried along the row, and where the tabs stand.
+    held: Option<tabs::Held>,
+    places: motion::Places,
+    line: Option<motion::Line>,
     next_id: usize,
     closed: Vec<PathBuf>,
     pub sidebar: Entity<Sidebar>,
-    sidebar_moved: usize,
     coming: rail::Coming,
     contents: Entity<Contents>,
     find: Option<Entity<FindBar>>,
+    /// What was looked for last.
+    last_find: Option<Query>,
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<Entity<PopupMenu>>,
     /// A picture of the text that is looked at alone.
     viewer: Option<(Entity<PictureView>, Subscription)>,
     gallery: Option<(Entity<Gallery>, Subscription)>,
+    /// The themes on their way out.
+    going: Option<Entity<Gallery>>,
     /// What the session says about this window.
     state: WindowState,
     /// What was open last time and is not read yet, by its place among the tabs.
@@ -293,15 +311,26 @@ pub struct Workspace {
     keeping: Option<Task<()>>,
     /// Its texts were let go: what the session says about it is true, not what is here.
     asleep: bool,
+    /// It has not heard yet what is to be opened in it.
+    is_new: bool,
+    /// Since when somebody looks at it. What it has opened by itself then stands in its place at once.
+    since: Instant,
     /// Drafts can't be written, and the person has been told.
     without_drafts: bool,
     /// The person has said that what cannot be kept may be lost.
     may_lose: bool,
     /// Texts on their way to the disk, and how each is to be saved once more after that.
     writing: HashMap<EntityId, Option<files::Saving>>,
+    /// The answers to what was asked last.
+    #[cfg(test)]
+    question: Rc<Vec<(&'static str, Weight, Act)>>,
+    /// Files and folders that are getting another name just now.
+    moving: Vec<PathBuf>,
     /// Stamps a question was already asked about.
     asked: HashMap<PathBuf, Option<Stamp>>,
     on_top: bool,
+    /// What the system was told last that this window is called.
+    called: std::cell::RefCell<String>,
     /// What the counter in the title counts, and the card under it.
     counts: title::Counts,
     _watch: Task<()>,
@@ -322,12 +351,16 @@ impl Workspace {
                     settings::follow_file(cx);
                     this.look_at_disk(window, cx);
                     this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
+                    if let Some(editor) = this.editor() {
+                        editor.update(cx, |editor, cx| editor.come_back(cx));
+                    }
                 } else {
                     this.keep_soon(cx);
                 }
                 cx.notify();
             }),
         ];
+        subscriptions.push(Self::hear_keys(window, cx));
         subscriptions.push(cx.observe_window_bounds(window, |this, window, cx| {
             let bounds = window.window_bounds();
             let maximized = matches!(bounds, gpui_kit::WindowBounds::Maximized(_));
@@ -343,6 +376,9 @@ impl Workspace {
                     if window.is_window_active() {
                         this.look_at_disk(window, cx);
                         this.sidebar.update(cx, |sidebar, cx| sidebar.look_again(cx));
+                        if let Some(editor) = this.editor() {
+                            editor.update(cx, |editor, cx| editor.look_at_links(cx));
+                        }
                     }
                 });
                 if going.is_err() {
@@ -355,31 +391,46 @@ impl Workspace {
             focus: cx.focus_handle(),
             tabs: Vec::new(),
             active: 0,
+            held: None,
+            places: Default::default(),
+            line: None,
             next_id: 1,
             closed: Vec::new(),
             sidebar,
-            sidebar_moved: 0,
             coming: rail::Coming::default(),
             contents,
             find: None,
+            last_find: None,
             palette: None,
             menu: None,
             viewer: None,
             gallery: None,
+            going: None,
             state,
             pending: Vec::new(),
             opening: None,
             keeping: None,
             asleep: false,
+            is_new: true,
+            since: Instant::now(),
             without_drafts: false,
             may_lose: false,
             writing: HashMap::new(),
+            moving: Vec::new(),
+            #[cfg(test)]
+            question: Rc::default(),
             asked: HashMap::new(),
             on_top: false,
+            called: Default::default(),
             counts: title::Counts::default(),
             _watch: watch,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// It has been open for a moment, and what changes in it now is seen.
+    fn is_in_use(&self) -> bool {
+        self.since.elapsed() > Duration::from_millis(700)
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -399,6 +450,11 @@ impl Workspace {
 
     pub fn is_opening(&self) -> bool {
         self.opening.is_some()
+    }
+
+    /// Only the beginning of the file in front is here so far.
+    pub fn is_filling(&self, cx: &App) -> bool {
+        self.editor().is_some_and(|editor| editor.read(cx).is_filling())
     }
 
     pub fn say(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
@@ -428,7 +484,10 @@ impl Workspace {
                 if edited
                     && let Some(at) = self.tabs.iter().position(|t| matches!(&t.page, Page::Text(e) if e == editor))
                 {
-                    self.tabs[at].preview &= !self.tabs[at].is_changed(cx);
+                    if editor.read(cx).is_changed() {
+                        // Somebody writes in it: from now on these are his words, and nothing of them is to be lost.
+                        (self.tabs[at].preview, self.tabs[at].guide) = (false, None);
+                    }
                     self.save_later(at, window, cx);
                     self.keep_soon(cx);
                 }
@@ -467,17 +526,22 @@ impl Workspace {
         if is_for_browser(&address) {
             return cx.open_url(&address);
         }
-        let (file, heading) =
-            address.split_once('#').map_or((address.as_str(), None), |(f, h)| (f, Some(h.to_string())));
+        let note = addresses::call(&address).map(|(name, heading)| (name, heading.map(html::anchor)));
+        let (file, heading) = note.clone().unwrap_or_else(|| {
+            address.split_once('#').map_or((address.as_str(), None), |(f, h)| (f, Some(html::plain(h))))
+        });
         if file.is_empty() {
-            let wanted = bolttext_core::html::plain(&heading.unwrap_or_default());
-            let line = editor.read(cx).doc().and_then(|doc| {
-                line_of(doc.headings.iter().map(|heading| (heading.title.as_str(), heading.line)), &wanted)
-            });
+            let line = editor
+                .read(cx)
+                .doc()
+                .and_then(|doc| addresses::place(doc, editor.read(cx).rope(), &heading.unwrap_or_default()));
             if let Some(line) = line {
                 editor.update(cx, |editor, cx| editor.go_to(line, 0, cx));
             }
             return;
+        }
+        if note.is_some() {
+            return self.go_to_note(file, heading, window, cx);
         }
         let nowhere = format!("{}: {file}", t("There is no such file", "Такого файла нет"));
         let Some(path) = editor.read(cx).local(file).filter(|path| !is_device(path)) else {
@@ -485,7 +549,7 @@ impl Workspace {
         };
         let here = editor.read(cx).file.path.as_deref().and_then(computer_of);
         match computer_of(&path).filter(|there| here.as_ref() != Some(there)) {
-            None => self.go_to_file(path, nowhere, window, cx),
+            None => self.go_to_file(path, heading, nowhere, true, window, cx),
             Some(there) => {
                 // Windows would tell that computer who is asking, just to see whether the file is there.
                 let name = quoted(&there);
@@ -499,43 +563,45 @@ impl Workspace {
                     )
                 );
                 let act: Act = Rc::new(move |this, window, cx| {
-                    this.go_to_file(path.clone(), nowhere.clone(), window, cx);
+                    this.go_to_file(path.clone(), heading.clone(), nowhere.clone(), false, window, cx);
                 });
                 self.ask(title, body, vec![(t("Open", "Открыть"), Weight::Danger, act)], window, cx);
             }
         }
     }
-
-    /// The disk is asked on another thread: it may be far away.
-    fn go_to_file(&mut self, path: PathBuf, nowhere: String, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
-            let asked = path.clone();
-            let (there, folder) = cx.background_spawn(async move { (asked.exists(), asked.is_dir()) }).await;
-            let _ = this.update_in(cx, |this, window, cx| match there {
-                false => this.say(nowhere, window, cx),
-                true if folder => cx.reveal_path(&path),
-                true => this.open(vec![Request::new(path)], window, cx),
-            });
-        })
-        .detach();
-    }
 }
 
-/// The line of the heading a link names as GitHub does, and as an exported page does. The second of one name is `name-1`.
-fn line_of<'a>(headings: impl IntoIterator<Item = (&'a str, usize)>, wanted: &str) -> Option<usize> {
-    let wanted = wanted.to_lowercase();
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    headings.into_iter().find_map(|(title, line)| {
-        let name = html::anchor(title);
-        let mut own = name.clone();
-        while seen.contains_key(&own) {
-            let again = seen.entry(name.clone()).or_default();
-            *again += 1;
-            own = format!("{name}-{again}");
+/// The words of a line of Markdown without its marks: what one would read aloud.
+fn words_of(line: &str) -> String {
+    let mut rest = line.trim_start().trim_start_matches(['#', '>', ' ']);
+    // The sign of an item, and the box of a task.
+    if let Some(after) = rest.strip_prefix(['-', '*', '+']).filter(|after| after.starts_with(' ')) {
+        rest = after.trim_start();
+    }
+    for sign in ["[ ] ", "[x] ", "[X] "] {
+        rest = rest.strip_prefix(sign).unwrap_or(rest);
+    }
+    let mut words = String::with_capacity(rest.len());
+    let mut signs = rest.chars().peekable();
+    while let Some(sign) = signs.next() {
+        match sign {
+            // The words of a link stay, its address goes.
+            ']' if signs.peek() == Some(&'(') => {
+                let mut depth = 0;
+                for inside in signs.by_ref() {
+                    depth += (inside == '(') as i32 - (inside == ')') as i32;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            '|' => words.push(' '),
+            '*' | '`' | '[' | ']' | '~' | '=' => {}
+            '!' if signs.peek() == Some(&'[') => {}
+            _ => words.push(sign),
         }
-        seen.insert(own.clone(), 0);
-        (own == wanted).then_some(line)
-    })
+    }
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether an address goes to the program of the person that opens addresses. Only these kinds do: others may start
@@ -607,12 +673,56 @@ mod tests {
         assert!(shown(&mut desk, 2.0), "it is only out of the way");
     }
 
+    #[gpui_kit::test]
+    async fn what_is_beside_the_text_takes_its_part_of_the_window(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        desk.new_page("# A\n\n# B\n");
+        desk.settle();
+        desk.with(|this, window, cx| {
+            let width = f32::from(crate::frame::room(window).width);
+            let of = |panel, themes, contents| this.divide(panel, themes, contents, window, cx);
+            let (alone, panel, themes) = (of(false, false, true), of(true, false, true), of(false, true, true));
+            assert_eq!((alone.left, alone.right), (0.0, width));
+            assert_eq!((panel.left, panel.right), (RAIL + Settings::default().sidebar_width, width));
+            assert_eq!((themes.left, themes.right), (0.0, width - gallery::size(width).1));
+            assert!(panel.text > alone.text && themes.text <= alone.text);
+            // At the first moment all of it is where it was, and in the end where it belongs.
+            let slide = Slide::default().add(alone, panel, 1.0);
+            assert_eq!((panel.left + slide.left, panel.text + slide.text), (alone.left, alone.text));
+            assert_eq!(slide.right, 0.0, "what stands at the other side stays there");
+            assert_eq!(Slide::default().add(alone, panel, 0.0).text, 0.0);
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn a_shortcut_closes_the_menu_that_is_open(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = crate::tests::open(dir.path(), &[], cx).await;
+        desk.new_page("текст");
+        desk.with(|this, window, cx| this.open_menu(window, cx));
+        desk.settle();
+        assert!(desk.with(|this, _, _| this.menu.is_some()));
+        desk.press("ctrl-f");
+        desk.settle();
+        assert!(desk.with(|this, _, _| this.menu.is_none() && this.find.is_some()));
+    }
+
     #[test]
-    fn a_link_finds_the_heading_it_names() {
-        let headings = [("A", 0), ("Два слова", 2), ("A", 4), ("A-1", 6), ("A", 8)];
-        let line = |wanted: &str| line_of(headings, wanted);
-        assert_eq!((line("a"), line("a-1"), line("a-1-1"), line("a-2")), (Some(0), Some(4), Some(6), Some(8)));
-        assert_eq!((line("два-слова"), line("A"), line("a-3"), line("")), (Some(2), Some(0), None, None));
+    fn a_page_is_called_by_its_words() {
+        for (line, words) in [
+            ("# Заголовок", "Заголовок"),
+            ("- [ ] купить *хлеб*", "купить хлеб"),
+            ("[сайт](https://example.com/a_(b)) и ещё", "сайт и ещё"),
+            ("| Имя | Возраст |", "Имя Возраст"),
+            ("|  |  |", ""),
+            ("![Холмы](a.svg)", "Холмы"),
+            ("2 * 2 = 4", "2 2 4"),
+            ("snake_case остаётся", "snake_case остаётся"),
+            ("> **Важно:** `код`", "Важно: код"),
+        ] {
+            assert_eq!(words_of(line), words, "{line}");
+        }
     }
 
     #[test]
@@ -655,11 +765,16 @@ impl Workspace {
                     .id("text")
                     .size_full()
                     .child(editor.clone())
-                    .context_menu(move |menu, window, cx| menu::editor_menu(menu, &shown, window, cx))
+                    .context_menu(move |menu, window, cx| {
+                        let menu = menu::note_open(menu, cx);
+                        menu::editor_menu(menu, &shown, window, cx)
+                    })
                     .into_any_element()
             }
             Some(Page::Bytes(view)) => view.clone().into_any_element(),
             Some(Page::Picture(view)) => view.clone().into_any_element(),
+            // GPUI draws every new window once before it hears what is to be opened in it. Nobody sees that.
+            None if self.is_new => div().into_any_element(),
             None if !self.pending.is_empty() || self.opening.is_some() => div().into_any_element(),
             None => self.welcome(cx).into_any_element(),
         }
@@ -668,6 +783,8 @@ impl Workspace {
 
 /// The height of the line with the title. The panel at the left begins under it.
 const TITLE: f32 = 34.0;
+/// The row of tabs.
+const TABS: f32 = 31.0;
 /// The line at the bottom.
 const STATUS: f32 = 25.0;
 /// The strip with the large icons.
@@ -682,6 +799,40 @@ struct Shown {
     contents: bool,
 }
 
+/// How the window is divided, in points of the screen.
+#[derive(Clone, Copy)]
+struct Division {
+    /// Where the sheet with the text begins and where it ends. The panel is at its left, the themes are at its right.
+    left: f32,
+    right: f32,
+    /// The contents stand in it, too.
+    contents: bool,
+    /// What is left for the page itself.
+    room: f32,
+    /// Where the column of text begins, from the left edge of the window.
+    text: f32,
+}
+
+/// How far things are drawn from where they belong, while something beside them comes or goes.
+#[derive(Clone, Copy, Default)]
+struct Slide {
+    /// What stands at the left edge of the sheet, and at the right.
+    left: f32,
+    right: f32,
+    text: f32,
+}
+
+impl Slide {
+    /// `was`: how the window is divided without what is coming, or with what is going; `part`: how much of that is left.
+    fn add(self, was: Division, now: Division, part: f32) -> Self {
+        Self {
+            left: self.left + (was.left - now.left) * part,
+            right: self.right + (was.right - now.right) * part,
+            text: self.text + (was.text - now.text) * part,
+        }
+    }
+}
+
 impl Workspace {
     /// The panel makes room for the themes: they are to be judged by the text.
     fn has_sidebar(&self, window: &Window, cx: &App) -> bool {
@@ -690,6 +841,35 @@ impl Workspace {
         let left = width - RAIL - settings.sidebar_width - gallery::size(width).1;
         settings.sidebar && (self.gallery.is_none() || left >= LEAST)
     }
+
+    /// How the window is divided with the panel, the themes and the contents, or without them.
+    fn divide(&self, panel: bool, themes: bool, contents: bool, window: &Window, cx: &App) -> Division {
+        let settings = cx.global::<Settings>();
+        let zoom = settings.interface_zoom;
+        let width = f32::from(crate::frame::room(window).width);
+        // The strip of icons stands beside the panel, and by itself only for those who want it there.
+        let strip = if panel || settings.rail == Rail::Always { RAIL * zoom } else { 0.0 };
+        let left = strip + if panel { settings.sidebar_width * zoom } else { 0.0 };
+        // The themes stand beside the text too: it is what they are judged by. Where they would leave too little of it they
+        // lie over it.
+        let beside = width - if themes { gallery::size(width / zoom).1 * zoom } else { 0.0 };
+        let right = if beside - left >= LEAST * zoom { beside } else { width };
+        // The contents give way before the text has to.
+        let column = settings.toc_width * zoom;
+        let contents = contents && self.contents.read(cx).has_any(cx) && right - left - column > 480.0;
+        let room = right - left - if contents { column } else { 0.0 };
+        let page = left + if contents && !settings.toc_right { column } else { 0.0 };
+        let text = match self.active_tab().map(|tab| &tab.page) {
+            Some(Page::Text(editor)) if editor.read(cx).is_live() => {
+                crate::editor::place::column(room, settings.text_width * zoom).0
+            }
+            // Code begins at the edge.
+            Some(Page::Text(_)) => 0.0,
+            // Everything else stands in the middle.
+            _ => room / 2.0,
+        };
+        Division { left, right, contents, room, text: page + text }
+    }
 }
 
 impl Render for Workspace {
@@ -697,70 +877,128 @@ impl Render for Workspace {
         let look = look(cx).clone();
         let settings = cx.global::<Settings>().clone();
         let zoom = settings.interface_zoom;
-        let (open, width) = (self.has_sidebar(window, cx), settings.sidebar_width * zoom);
-        // The strip of icons stands beside the panel, and by itself only for those who want it there.
+        let (open, themes, toc) = (self.has_sidebar(window, cx), self.gallery.is_some(), settings.toc);
+        let now = self.divide(open, themes, toc, window, cx);
+        // How much of each is there. The text is laid out once, for the room it is going to have, and what is on its way
+        // only moves the finished picture of it.
+        let panel = motion::panel("panel-there", open, window, cx);
+        let gallery = motion::panel("themes-there", themes, window, cx);
+        let column = motion::panel("contents-there", toc, window, cx);
+        let rest = |there: bool, part: f32| if there { 1.0 - part } else { part };
+        let slide = Slide::default()
+            .add(self.divide(!open, themes, toc, window, cx), now, rest(open, panel))
+            .add(self.divide(open, !themes, toc, window, cx), now, rest(themes, gallery))
+            .add(self.divide(open, themes, !toc, window, cx), now, rest(toc, column));
+        let is_moving = slide.text.abs() > 0.5;
+        let find = motion::over("find", self.find.clone(), window, cx);
+        if let Some(editor) = self.editor().cloned() {
+            // Whoever looks at one paragraph only does not want to know what it belongs to.
+            let heading = !settings.focus
+                && match settings.section_line {
+                    SectionLine::Alone => !now.contents,
+                    SectionLine::Always => true,
+                    SectionLine::Never => false,
+                };
+            // The text makes room for the field as it comes, and takes it back as it goes.
+            let bar = find.as_ref().map_or(0.0, |find| (find.what.read(cx).height() * zoom * find.part).round());
+            editor.update(cx, |editor, _| {
+                editor.slide(if is_moving { slide.text.round() } else { 0.0 });
+                editor.show_section(heading, now.room);
+                editor.make_room_for_bar(bar);
+            });
+        }
         let beside = open || settings.rail == Rail::Always;
-        let strip = if beside { RAIL * zoom } else { 0.0 };
-        // The text is laid out once for the room it is going to have, and not for every step of the panel.
-        let window_width = f32::from(crate::frame::room(window).width);
-        // The themes stand beside the text too: it is what they are judged by.
-        let gallery =
-            self.gallery.as_ref().map(|(gallery, _)| (gallery.clone(), gallery::size(window_width / zoom).1 * zoom));
-        let room = window_width - strip - if open { width } else { 0.0 };
-        // Where they would leave too little of it they lie over it.
-        let beside_themes = room - gallery.as_ref().map_or(0.0, |g| g.1);
-        let room = if beside_themes >= LEAST * zoom { beside_themes } else { room };
-        // The contents give way before the text has to.
-        let contents = settings.toc && self.contents.read(cx).has_any(cx) && room - settings.toc_width * zoom > 480.0;
-        let shown = Shown { sidebar: open, contents };
-        let contents = contents.then(|| self.contents_column(cx).into_any_element());
+        let shown = Shown { sidebar: open, contents: now.contents };
+        let contents = now.contents.then(|| {
+            let shift = if settings.toc_right { slide.right } else { slide.left };
+            let column = self.contents_column(cx).left(px(shift)).opacity(column);
+            // On their way they lie over a text that is on its way, too.
+            column.when(is_moving, |column| column.bg(look.paper)).into_any_element()
+        });
         let (left, right) = if settings.toc_right { (None, contents) } else { (contents, None) };
         let root = div()
             .id("bolttext")
             .size_full()
             .relative()
             .overflow_hidden()
-            .flex()
             .bg(look.paper)
             .text_color(look.ink)
             .track_focus(&self.focus)
             .key_context("BoltText");
+        let is_text = self.editor().is_some();
         let page = self.page(cx);
+        // What lies over the window, or is on its way out.
+        let viewer = motion::over("viewer", self.viewer.as_ref().map(|viewer| viewer.0.clone()), window, cx);
+        let palette = motion::over("palette", self.palette.as_ref().map(|palette| palette.0.clone()), window, cx);
+        // The row of tabs makes the text begin further down. The text goes there; it does not jump.
+        let row = motion::panel("tab-row-there", self.has_tab_row(cx), window, cx);
+        let row = if self.is_in_use() { row } else { f32::from(self.has_tab_row(cx) as u8) };
+        let lift = u(TABS).to_pixels(window.rem_size()) * if self.has_tab_row(cx) { row - 1.0 } else { row };
+        let room = (now.right - now.left) / zoom;
+        if let Some(find) = &self.find {
+            find.update(cx, |find, _| find.set_room(now.room / zoom));
+        }
         let sheet = div()
-            .relative()
-            .flex_none()
-            .w(px(room))
+            .absolute()
+            .top_0()
+            .left(px(now.left))
+            .w(px(now.right - now.left))
             .h_full()
             .flex()
             .flex_col()
             .pt(u(TITLE))
             .bg(look.paper)
-            .when(beside, |sheet| sheet.border_l_1().border_color(look.line))
-            .children(self.tab_row(window, cx))
+            .children(self.tab_row(slide.left, room, window, cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .children(left)
+                    // On its way under the row of tabs the text goes neither over that nor over the line at the bottom.
+                    .when(lift != px(0.0) && !is_moving, |place| place.overflow_hidden())
                     .child(
                         div()
+                            .size_full()
                             .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_hidden()
-                            .drag_over::<ExternalPaths>(move |style, _, _, cx| style.bg(theme::look(cx).hover))
-                            .child(page)
-                            .children(
-                                self.find.clone().map(|find| div().absolute().top(u(10.0)).right(u(20.0)).child(find)),
-                            ),
-                    )
-                    .children(right),
+                            .top(lift)
+                            .flex()
+                            .children(left)
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    // A text on its way may still stand where the panel is going to be.
+                                    .when(!is_moving, |page| page.overflow_hidden())
+                                    .drag_over::<ExternalPaths>(move |style, _, _, cx| style.bg(theme::look(cx).hover))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .size_full()
+                                            .when(is_moving && !is_text, |page| page.left(px(slide.text)))
+                                            .child(page),
+                                    )
+                                    .children(find.map(|find| {
+                                        // In a narrow window it takes what there is.
+                                        let edge = u(if room < 480.0 { 10.0 } else { 20.0 });
+                                        let place =
+                                            div().absolute().top(u(10.0)).left(edge).right(edge).flex().justify_end();
+                                        let bar = menu::floating(find.part, find.leaves, find.what);
+                                        let bar = bar.shadow(look.shadow_of(find.part));
+                                        place.child(div().w(u(430.0)).max_w_full().child(bar))
+                                    })),
+                            )
+                            .children(right),
+                    ),
             )
             .children(self.strip(cx))
-            .child(self.status_bar(cx))
-            .when(open, |sheet| sheet.child(self.sidebar_edge(cx)));
+            .child(self.status_bar(room, slide, cx));
+        // They are still seen while they go.
+        if themes || gallery == 0.0 {
+            self.going = None;
+        }
+        let shown_themes = self.gallery.as_ref().map(|(gallery, _)| gallery.clone()).or_else(|| self.going.clone());
+        let gallery_width = gallery::size(f32::from(crate::frame::room(window).width) / zoom).1 * zoom;
         menu::listen(root, cx)
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 if event.modifiers.secondary(cx) && this.editor().is_some() {
@@ -770,29 +1008,33 @@ impl Render for Workspace {
                 }
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths.paths(), window, cx)))
-            .child(self.side_of_window(shown, &settings, cx))
             .child(sheet)
-            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(shown, cx)))
-            .children(
-                self.viewer
-                    .as_ref()
-                    .map(|(view, _)| div().absolute().top(u(TITLE)).left_0().right_0().bottom_0().child(view.clone())),
-            )
-            .children(gallery.map(|(gallery, width)| {
-                let motion = Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint());
-                div().absolute().top_0().bottom_0().child(gallery).with_animation(
-                    "gallery-comes",
-                    motion,
-                    move |panel, part| panel.right(px(-width * (1.0 - part))),
-                )
+            .children(self.side_of_window(panel, shown, &settings, cx))
+            .when(open, |root| root.child(self.sidebar_edge(now.left, cx)))
+            .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(shown, window, cx)))
+            .children(viewer.map(|viewer| {
+                let over = div().absolute().top(u(TITLE)).left_0().right_0().bottom_0().opacity(viewer.part);
+                let gone = viewer.leaves.then(|| div().absolute().inset_0().occlude());
+                over.child(viewer.what).children(gone)
+            }))
+            .children(shown_themes.map(|themes_panel| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(-gallery_width * (1.0 - gallery)))
+                    .child(themes_panel)
+                    // Nothing can be chosen from what goes away.
+                    .when(!themes, |going| going.child(div().absolute().inset_0().occlude()))
             }))
             .child(self.title_bar(window, cx))
-            .children(self.open_menu_layer(cx))
-            .children(self.palette.as_ref().map(|p| p.0.clone()).map(|palette| {
+            .children(self.open_menu_layer(window, cx))
+            .children(palette.map(|palette| {
                 div()
                     .absolute()
                     .inset_0()
-                    .occlude()
+                    // The window can be used again while it goes.
+                    .when(!palette.leaves, |layer| layer.occlude())
                     .flex()
                     .justify_center()
                     .items_start()
@@ -802,7 +1044,9 @@ impl Render for Workspace {
                         gpui_kit::MouseButton::Left,
                         cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
                     )
-                    .child(menu::appear("palette", palette))
+                    .child(div().w(u(620.0)).max_w_full().child(
+                        menu::floating(palette.part, palette.leaves, palette.what).shadow(look.shadow_of(palette.part)),
+                    ))
             }))
     }
 }

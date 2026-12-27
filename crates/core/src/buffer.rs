@@ -11,6 +11,8 @@ use std::{
 use ropey::{LineType, Rope};
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use crate::encoding::{Charset, LineEnding};
+
 const LF: LineType = LineType::LF;
 
 /// Typing goes back in pieces: a pause this long begins a new one.
@@ -84,8 +86,20 @@ struct Step {
     edits: Vec<Edit>,
     before: Selection,
     after: Selection,
+    /// The other carets before and after it, if there were several.
+    others: [Vec<Selection>; 2],
+    /// How the file was written before and after it, if that has changed with the text.
+    written: Option<[(Charset, LineEnding); 2]>,
     doing: Doing,
     at: Instant,
+}
+
+/// Several carets at once.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Carets {
+    /// The one that stays when there is to be only one.
+    pub main: Selection,
+    pub others: Vec<Selection>,
 }
 
 #[derive(Default)]
@@ -108,6 +122,11 @@ impl Buffer {
 
     pub fn rope(&self) -> &Rope {
         &self.rope
+    }
+
+    /// Another text in place of this one, of which nothing was edited yet. It is as it stands on the disk.
+    pub fn fill(&mut self, rope: Rope) {
+        *self = Self { version: self.version + 1, ..Self::new(rope) };
     }
 
     /// Grows with every change.
@@ -223,7 +242,9 @@ impl Buffer {
     }
 
     fn keep(&mut self, edits: Vec<Edit>, before: Selection, after: Selection, doing: Doing) {
-        self.undo.push(Step { id: self.next_id, edits, before, after, doing, at: Instant::now() });
+        let others = Default::default();
+        let written = None;
+        self.undo.push(Step { id: self.next_id, edits, before, after, others, written, doing, at: Instant::now() });
         self.next_id += 1;
         self.sealed = false;
     }
@@ -239,11 +260,46 @@ impl Buffer {
         match self.undo.last_mut() {
             Some(step) => {
                 let edits = std::mem::take(&mut step.edits).into_iter().chain(last.edits).collect();
-                *step = Step { before: step.before, edits, ..last };
+                let [before, _] = std::mem::take(&mut step.others);
+                let [_, after] = last.others;
+                let written = match (step.written, last.written) {
+                    (Some([before, _]), Some([_, after])) => Some([before, after]),
+                    (first, second) => first.or(second),
+                };
+                *step = Step { before: step.before, edits, others: [before, after], written, ..last };
             }
             None => self.undo.push(last),
         }
         self.sealed = true;
+    }
+
+    /// Makes one step of all that came after the first `steps`: something was done at several carets, one after another.
+    pub fn join_from(&mut self, steps: usize, before: Carets, after: Carets) {
+        let mut done = self.undo.split_off(steps.min(self.undo.len()));
+        let Some(last) = done.pop() else { return };
+        let edits = done.into_iter().flat_map(|step| step.edits).chain(last.edits).collect();
+        let others = [before.others, after.others];
+        self.undo.push(Step { edits, before: before.main, after: after.main, others, ..last });
+        self.sealed = true;
+    }
+
+    /// With the last step the file is written another way, too: another program has changed it.
+    pub fn write_with_step(&mut self, before: (Charset, LineEnding), after: (Charset, LineEnding)) {
+        if let Some(step) = self.undo.last_mut() {
+            step.written = Some([before, after]);
+        }
+    }
+
+    /// How the file is to be written now that a step was taken back (`back`), or done again. Nothing: as before.
+    pub fn written(&self, back: bool) -> Option<(Charset, LineEnding)> {
+        let step = if back { self.redo.last() } else { self.undo.last() };
+        step?.written.map(|written| written[!back as usize])
+    }
+
+    /// The other carets that belong to the step that was just taken back (`back`), or done again.
+    pub fn others(&self, back: bool) -> Vec<Selection> {
+        let step = if back { self.redo.last().map(|s| &s.others[0]) } else { self.undo.last().map(|s| &s.others[1]) };
+        step.cloned().unwrap_or_default()
     }
 
     pub fn undo(&mut self) -> Option<(Selection, Vec<Change>)> {
@@ -497,6 +553,27 @@ mod tests {
         assert_eq!(buffer.rope().to_string(), "a-b-c");
         buffer.redo();
         assert_eq!(buffer.rope().to_string(), "a\nb==c");
+    }
+
+    #[test]
+    fn what_was_done_at_several_carets_is_one_step() {
+        let mut buffer = Buffer::new(Rope::from_str("a b"));
+        let at = Selection::caret;
+        buffer.edit(0..0, "x", at(0), at(1), Doing::Typing);
+        buffer.seal();
+        buffer.edit(1..1, "-", at(1), at(2), Doing::Typing);
+        buffer.edit(4..4, "-", at(4), at(5), Doing::Typing);
+        let (before, after) =
+            (Carets { main: at(3), others: vec![at(1)] }, Carets { main: at(5), others: vec![at(2)] });
+        buffer.join_from(1, before.clone(), after.clone());
+        assert_eq!((buffer.rope().to_string(), buffer.steps()), ("x-a -b".into(), 2));
+        assert_eq!(buffer.undo().unwrap().0, before.main);
+        assert_eq!((buffer.rope().to_string(), buffer.others(true)), ("xa b".into(), before.others));
+        assert_eq!(buffer.redo().unwrap().0, after.main);
+        assert_eq!((buffer.rope().to_string(), buffer.others(false)), ("x-a -b".into(), after.others));
+        buffer.undo();
+        buffer.undo();
+        assert_eq!((buffer.rope().to_string(), buffer.others(true)), ("a b".into(), vec![]));
     }
 
     #[test]

@@ -1,11 +1,7 @@
 //! Choosing a theme: every one of them as a small page beside the text, and the window tries on the one under the
 //! pointer, so that it is judged by one's own text.
 
-use gpui_kit::{
-    EventEmitter, FontWeight, KeyBinding, ScrollHandle, actions,
-    assets::IconName,
-    component::{Icon, Sizable as _, switch::Switch},
-};
+use gpui_kit::{EventEmitter, FontWeight, KeyBinding, ScrollHandle, actions, assets::IconName};
 
 use super::*;
 use crate::{
@@ -162,6 +158,19 @@ impl Gallery {
         self.try_on(Some(next), Duration::ZERO, cx);
     }
 
+    /// The card the window goes back to when the pointer leaves them all: the one that is chosen in this half. None if the
+    /// window wears that one anyway.
+    fn home(&self, cx: &App) -> Option<usize> {
+        use gpui_kit::WindowAppearance as System;
+        let is_dark = match self.settled.0 {
+            Appearance::Dark => true,
+            Appearance::Light => false,
+            Appearance::System => matches!(cx.window_appearance(), System::Dark | System::VibrantDark),
+        };
+        let chosen = || self.shown().position(|(_, look)| look.name == self.settled_on());
+        (is_dark != self.dark).then(chosen).flatten()
+    }
+
     pub fn show_half(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.dark = dark;
         self.scroll.set_offset(Default::default());
@@ -183,22 +192,17 @@ impl Gallery {
                 if *over {
                     this.try_on(Some(at), REST, cx);
                 } else if this.at == Some(at) {
-                    this.try_on(None, REST, cx);
+                    let home = this.home(cx);
+                    this.try_on(home, REST, cx);
                 }
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.take(at, cx)))
             .child(
                 div()
-                    .p(u(3.0))
+                    .p(u(5.0))
                     .rounded(u(12.0))
-                    .border_2()
-                    .border_color(if settled {
-                        look.accent
-                    } else if on {
-                        look.ink.opacity(0.22)
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
+                    // The mark on the card says which it is. A frame around it would shout.
+                    .when(on, |card| card.bg(look.pressed))
                     .child(page),
             )
     }
@@ -227,6 +231,8 @@ pub fn sheet(title: &'static str, theirs: &Look, settled: bool, cx: &App) -> gpu
                 .flex_col()
                 .items_center()
                 .gap(u(5.0))
+                // What is cut off is cut off straight: the strip has the corners of the sheet itself.
+                .rounded_l(u(7.0))
                 .bg(theirs.chrome)
                 .border_r_1()
                 .border_color(theirs.line)
@@ -255,7 +261,19 @@ pub fn sheet(title: &'static str, theirs: &Look, settled: bool, cx: &App) -> gpu
                         .items_center()
                         .justify_between()
                         .child(div().min_w_0().truncate().child(title))
-                        .when(settled, |line| line.child(icon(IconName::Check, 13.0).text_color(theirs.accent))),
+                        .when(settled, |line| {
+                            line.child(
+                                div()
+                                    .size(u(18.0))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(theirs.accent)
+                                    .child(icon(IconName::Check, 12.0).text_color(theirs.on_accent)),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -331,6 +349,15 @@ impl Render for Gallery {
             let _ = view.update(cx, |this, cx| this.show_half(n == 1, cx));
         };
         let halves = vec![t("Light", "Светлые").into(), t("Dark", "Тёмные").into()];
+        let this = cx.entity().downgrade();
+        let flip = move |on: bool, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                let now = if this.dark { Appearance::Dark } else { Appearance::Light };
+                let mut worn = this.settled.clone();
+                worn.0 = if on { Appearance::System } else { now };
+                this.settle(worn, cx);
+            });
+        };
         div()
             .id("gallery")
             .key_context("Gallery")
@@ -367,12 +394,7 @@ impl Render for Gallery {
                     .child(controls::segments("half", self.dark as usize, halves, half, cx))
                     .child(div().flex_1())
                     .child(
-                        Button::new("close-gallery")
-                            .ghost()
-                            .small()
-                            .icon(Icon::empty().path(IconName::X.path()))
-                            .tooltip(t("Close", "Закрыть"))
-                            .accessibility_label(t("Close", "Закрыть"))
+                        controls::tool("close-gallery", IconName::X, t("Close (Esc)", "Закрыть (Esc)"), false, cx)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
                     ),
             )
@@ -419,14 +441,42 @@ impl Render for Gallery {
                     } else {
                         t("Follow system", "Как в системе")
                     }))
-                    .child(Switch::new("as-windows").small().checked(system).on_click(cx.listener(
-                        |this, on: &bool, _, cx| {
-                            let now = if this.dark { Appearance::Dark } else { Appearance::Light };
-                            let mut worn = this.settled.clone();
-                            worn.0 = if *on { Appearance::System } else { now };
-                            this.settle(worn, cx);
-                        },
-                    ))),
+                    .child(controls::switch("as-windows", system, flip, window, cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn the_window_stays_in_the_half_that_is_shown(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Settings::default());
+            cx.global_mut::<Settings>().appearance = Appearance::Light;
+            theme::init(cx);
+            theme::apply(cx);
+        });
+        let gallery = cx.update(|cx| cx.new(Gallery::new));
+        let later = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            cx.update(|cx| look(cx).dark)
+        };
+        assert_eq!(gallery.read_with(cx, |gallery, cx| gallery.home(cx)), None);
+        gallery.update(cx, |gallery, cx| gallery.show_half(true, cx));
+        assert!(later(cx), "the window goes along");
+        // The pointer has been on a card and leaves it.
+        gallery.update(cx, |gallery, cx| {
+            gallery.try_on(Some(3), REST, cx);
+            let home = gallery.home(cx);
+            gallery.try_on(home, REST, cx);
+        });
+        assert!(later(cx), "and does not flash back into the light");
+        gallery.update(cx, |gallery, cx| gallery.undress(cx));
+        assert!(!later(cx), "nothing was chosen");
     }
 }

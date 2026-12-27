@@ -1,12 +1,24 @@
 //! One field that finds everything: commands, files, headings, themes, languages.
 
-use std::{ops::Range, path::PathBuf};
+use std::{
+    ops::Range,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use bolttext_core::{Charset, search::fuzzy, syntax::Language};
+use bolttext_core::{
+    Charset, LineEnding,
+    search::{fuzzy, has_letters, letters},
+    syntax::Language,
+    wish::{Described, Wish, other_keyboard},
+};
 use gpui_kit::{
     Action, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyBinding,
     ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, UniformListScrollHandle, Window, actions,
+    Subscription, Task, UniformListScrollHandle, Window, actions,
     assets::IconName,
     component::input::{Input, InputEvent, InputState},
     div,
@@ -16,10 +28,15 @@ use gpui_kit::{
 
 use crate::{
     glide::Glide,
-    i18n::t,
+    i18n::{grouped, t},
+    settings::Settings,
     theme::{look, u},
     ui::{icon, marked},
+    workspace::Request,
 };
+
+/// The height of one choice.
+const ROW: f32 = 36.0;
 
 actions!(palette, [Next, Previous, NextPage, PreviousPage, Choose, Close]);
 
@@ -41,11 +58,19 @@ pub fn bind(cx: &mut gpui_kit::App) {
 pub enum What {
     Run(Box<dyn Action>),
     Open(PathBuf),
+    /// A place in a file.
+    Place(Request),
     Line(usize),
+    /// By the line it stands in.
+    Heading(usize),
     Language(Language),
     Charset(Charset),
     LastLine(crate::settings::LastLine),
-    Font { code: bool, name: SharedString },
+    Ending(LineEnding),
+    Font {
+        code: bool,
+        name: SharedString,
+    },
 }
 
 impl Clone for What {
@@ -53,10 +78,13 @@ impl Clone for What {
         match self {
             Self::Run(action) => Self::Run(action.boxed_clone()),
             Self::Open(path) => Self::Open(path.clone()),
+            Self::Place(request) => Self::Place(request.clone()),
             Self::Line(line) => Self::Line(*line),
+            Self::Heading(line) => Self::Heading(*line),
             Self::Language(language) => Self::Language(*language),
             Self::Charset(charset) => Self::Charset(*charset),
             Self::LastLine(rule) => Self::LastLine(*rule),
+            Self::Ending(ending) => Self::Ending(*ending),
             Self::Font { code, name } => Self::Font { code: *code, name: name.clone() },
         }
     }
@@ -66,6 +94,8 @@ impl Clone for What {
 pub struct Choice {
     pub title: SharedString,
     pub detail: SharedString,
+    /// Never shown: other words it is found by.
+    pub says: SharedString,
     pub icon: Option<IconName>,
     pub key: SharedString,
     pub current: bool,
@@ -79,12 +109,17 @@ impl Choice {
         Self {
             title: title.into(),
             detail: SharedString::default(),
+            says: SharedString::default(),
             icon: None,
             key: SharedString::default(),
             current: false,
             idle: false,
             what,
         }
+    }
+
+    fn described(&self) -> Described {
+        Described::new(&[(&self.title, 100), (&self.key, 90), (&self.says, 66), (&self.detail, 40)])
     }
 }
 
@@ -94,10 +129,13 @@ pub enum Mode {
     Files,
     Recent,
     LastLine,
+    /// What links to the file in front.
+    Links,
     Headings,
     Line,
     Languages,
     Charsets,
+    Endings,
     Fonts,
 }
 
@@ -110,15 +148,38 @@ pub enum PaletteEvent {
 
 impl EventEmitter<PaletteEvent> for Palette {}
 
+/// The work that still finds something for an open list. It ends with the list.
+pub struct Filling {
+    stop: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Filling {
+    pub fn new(stop: Arc<AtomicBool>, task: Task<()>) -> Self {
+        Self { stop, _task: task }
+    }
+}
+
+impl Drop for Filling {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct Palette {
     pub mode: Mode,
     input: Entity<InputState>,
     all: Vec<Choice>,
+    /// The words the commands are found by.
+    described: Vec<Described>,
     /// What fits the field: the number of the choice and the letters that fit.
     shown: Vec<(usize, Vec<usize>)>,
     selected: usize,
     list: UniformListScrollHandle,
     glide: Glide,
+    /// The last line of the text, where one goes to a line.
+    last: usize,
+    filling: Option<Filling>,
     _input: Subscription,
 }
 
@@ -130,13 +191,20 @@ impl Palette {
                 t("Find a file (> commands, # headings, : line)", "Найти файл (> команды, # заголовки, : строка)")
             }
             Mode::Recent => t("Recent files and folders", "Недавние файлы и папки"),
-            Mode::LastLine => t("How should the file end?", "Чем заканчивать файл?"),
+            Mode::LastLine => t("End of file", "Конец файла"),
+            Mode::Links => t("What links here", "Что ссылается сюда"),
             Mode::Headings => t("Go to a heading", "Перейти к заголовку"),
             Mode::Line => t("Line number", "Номер строки"),
             Mode::Languages => t("Choose a file type", "Выберите тип файла"),
             Mode::Charsets => t("Reopen with encoding", "Открыть заново в другой кодировке"),
+            Mode::Endings => t("Line endings", "Концы строк"),
             Mode::Fonts => t("Choose a font", "Выбрать шрифт"),
         };
+        let last = match all.first() {
+            Some(Choice { what: What::Line(last), .. }) if mode == Mode::Line => *last,
+            _ => 0,
+        };
+        let hint = if mode == Mode::Line { format!("{hint}: 1–{}", grouped(last + 1)) } else { hint.to_string() };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         input.update(cx, |input, cx| input.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
@@ -145,14 +213,18 @@ impl Palette {
             }
         });
         let list = UniformListScrollHandle::new();
+        let described = if mode == Mode::Commands { all.iter().map(Choice::described).collect() } else { Vec::new() };
         let mut this = Self {
             mode,
             input,
             all,
+            described,
             shown: Vec::new(),
             selected: 0,
             glide: Glide::of_list(&list),
             list,
+            last,
+            filling: None,
             _input: subscription,
         };
         this.filter(cx);
@@ -165,6 +237,16 @@ impl Palette {
     pub fn set_choices(&mut self, all: Vec<Choice>, cx: &mut Context<Self>) {
         self.all = all;
         self.filter(cx);
+    }
+
+    pub fn fill(&mut self, filling: Filling) {
+        self.filling = Some(filling);
+    }
+
+    /// Nothing more is coming.
+    pub fn filled(&mut self, cx: &mut Context<Self>) {
+        self.filling = None;
+        cx.notify();
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
@@ -180,35 +262,35 @@ impl Palette {
             return cx.emit(PaletteEvent::Switch(mode));
         }
         if self.mode == Mode::Line {
+            // A number that is too large means the end.
             let number = text.trim().trim_start_matches(':').parse::<usize>().ok().filter(|n| *n > 0);
-            self.all = number
-                .map(|n| Choice::new(format!("{} {n}", t("Line", "Строка")), What::Line(n - 1)))
-                .into_iter()
-                .collect();
+            let choice = |n: usize| {
+                let line = (n - 1).min(self.last);
+                let title = format!("{} {}", t("Line", "Строка"), grouped(line + 1));
+                let detail = if n - 1 > self.last { t("the last one", "последняя") } else { "" };
+                Choice { detail: detail.into(), ..Choice::new(title, What::Line(line)) }
+            };
+            self.all = number.map(choice).into_iter().collect();
             self.shown = (0..self.all.len()).map(|n| (n, Vec::new())).collect();
             self.selected = 0;
             return cx.notify();
         }
         let query = text.trim();
-        if query.is_empty() {
-            self.shown = (0..self.all.len()).map(|n| (n, Vec::new())).collect();
+        self.shown = if query.is_empty() {
+            // What can do nothing now is only in the way until somebody asks for it.
+            (0..self.all.len()).filter(|n| !self.all[*n].idle).map(|n| (n, Vec::new())).collect()
         } else {
-            let mut found: Vec<(i32, usize, Vec<usize>)> = self
-                .all
-                .iter()
-                .enumerate()
-                .filter_map(|(n, choice)| {
-                    // A file is also found by its folder, a command by its other name.
-                    let by_title = fuzzy(&choice.title, query);
-                    by_title.map(|(score, places)| (score + 40, n, places)).or_else(|| {
-                        let both = format!("{} {}", choice.detail, choice.title);
-                        fuzzy(&both, query).map(|(score, _)| (score, n, Vec::new()))
-                    })
-                })
-                .collect();
+            let mut found =
+                if self.mode == Mode::Commands { by_wish(&self.all, &self.described, query) } else { Vec::new() };
+            // By the letters, as names are found that one knows; at last by the same keys of the other keyboard.
+            for text in [query, &other_keyboard(query)] {
+                if found.is_empty() {
+                    found = by_letters(&self.all, text);
+                }
+            }
             found.sort_by_key(|(score, n, _)| (self.all[*n].idle, -score, *n));
-            self.shown = found.into_iter().map(|(_, n, places)| (n, places)).collect();
-        }
+            found.into_iter().map(|(_, n, places)| (n, places)).collect()
+        };
         // The first one that can do something.
         self.selected = self.shown.iter().position(|(n, _)| !self.all[*n].idle).unwrap_or(0);
         self.list.scroll_to_item(0, ScrollStrategy::Top);
@@ -247,7 +329,7 @@ impl Palette {
                     div().px(u(6.0)).child(
                         div()
                             .id(("choice", *n))
-                            .h(u(36.0))
+                            .h(u(ROW))
                             .px(u(10.0))
                             .flex()
                             .items_center()
@@ -255,7 +337,16 @@ impl Palette {
                             .rounded(u(7.0))
                             .text_color(if choice.idle { look.faint } else { look.ink })
                             .when(selected, |row| row.bg(look.pressed))
-                            .when(!selected && !choice.idle, |row| row.hover(|row| row.bg(look.hover)))
+                            // One light for the keys and the pointer: it goes to where the pointer is moved. A list that is
+                            // scrolled under a resting pointer leaves it where it is.
+                            .when(!selected && !choice.idle, |row| {
+                                row.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                    if !cx.has_active_drag() && this.selected != at {
+                                        this.selected = at;
+                                        cx.notify();
+                                    }
+                                }))
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
                             .when_some(choice.icon, |row, name| {
                                 let ink = if selected { look.accent } else { look.soft };
@@ -292,14 +383,54 @@ impl Palette {
     }
 }
 
+/// What was found: how well it fits, its number, and the letters of its title that fit.
+type Found = Vec<(i32, usize, Vec<usize>)>;
+
+/// By what the words mean.
+fn by_wish(all: &[Choice], described: &[Described], query: &str) -> Found {
+    let wish = Wish::new(query);
+    let ranks = described.iter().enumerate().filter_map(|(n, thing)| Some((n, wish.rank_among(thing)?)));
+    let mut found: Found = ranks.map(|(n, rank)| (rank as i32, n, wish.marks(&all[n].title))).collect();
+    Wish::keep_good(&mut found, |one| one.0 as u32);
+    found
+}
+
+/// By letters in their order, whatever is between them. A file is also found by its folder.
+fn by_letters(all: &[Choice], query: &str) -> Found {
+    let wanted = letters(query);
+    let each = |(n, choice): (usize, &Choice)| {
+        if !has_letters(&[&choice.detail, &choice.title], &wanted) {
+            return None;
+        }
+        let by_title = fuzzy(&choice.title, query);
+        by_title.map(|(score, places)| (score + 40, n, places)).or_else(|| {
+            let both = format!("{} {}", choice.detail, choice.title);
+            fuzzy(&both, query).map(|(score, _)| (score, n, Vec::new()))
+        })
+    };
+    all.iter().enumerate().filter_map(each).collect()
+}
+
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx).clone();
         let count = self.shown.len();
-        let height = (count.min(10) as f32) * 36.0;
+        // Ten rows, or as many as a low window has room for under the field.
+        let high = f32::from(crate::frame::room(window).height) / cx.global::<Settings>().interface_zoom;
+        let most = ((high - 150.0) / ROW).floor().clamp(3.0, 10.0);
+        let height = (count as f32).min(most) * ROW;
         let nothing = match self.mode {
+            Mode::Line
+                if self.all.is_empty() && !self.input.read(cx).value().trim().trim_start_matches(':').is_empty() =>
+            {
+                Some(t("A number is wanted here", "Здесь нужен номер строки"))
+            }
             Mode::Line => None,
             Mode::Headings if self.all.is_empty() => Some(t("There are no headings here", "Здесь нет заголовков")),
+            Mode::Links if self.all.is_empty() && self.filling.is_some() => Some(t("Looking…", "Ищу…")),
+            Mode::Links if self.all.is_empty() => {
+                Some(t("No other note links to this file", "В других заметках нет ссылок на этот файл"))
+            }
             _ if count == 0 => Some(t("Nothing found", "Ничего не нашлось")),
             _ => None,
         };
@@ -312,13 +443,11 @@ impl Render for Palette {
             .on_action(cx.listener(|this, _: &Choose, _, cx| this.choose(this.selected, cx)))
             .on_action(cx.listener(|_, _: &Close, _, cx| cx.emit(PaletteEvent::Closed)))
             .occlude()
-            .w(u(620.0))
-            .max_w_full()
-            .rounded(u(13.0))
+            .w_full()
+            .rounded(u(crate::workspace::CARD))
             .bg(look.raised)
             .border_1()
             .border_color(look.line)
-            .shadow(look.shadow())
             .text_size(u(14.0))
             .child(
                 div()

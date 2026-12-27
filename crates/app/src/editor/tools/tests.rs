@@ -204,7 +204,7 @@ async fn tables_are_changed_with_the_mouse(cx: &mut TestAppContext) {
     assert_eq!(desk.undo(), text);
     desk.hover(head.center());
     let bar = desk.card();
-    desk.click(of_bar(bar, 5, 2));
+    desk.click(of_bar(bar, 7, 3));
     assert!(desk.plain().starts_with("| а   | в   |\n"), "{}", desk.plain());
     assert_eq!(desk.undo(), text);
     // The menu of a row.
@@ -214,6 +214,117 @@ async fn tables_are_changed_with_the_mouse(cx: &mut TestAppContext) {
     desk.click(point(menu.center().x, menu.bottom() - px(20.0)));
     assert_eq!(desk.plain(), "| а   | б   | в   |\n| --- | --- | --- |\n| 4   | 5   | 6   |\n\nконец");
     assert_eq!(desk.undo(), text);
+}
+
+#[gpui_kit::test]
+async fn a_table_is_sorted_by_a_column(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "до\n\n> | что | цена |\n> | :-- | --: |\n> | **чай** | 1 200,50 ₽ |\n> | [Еда](x) | `900` ₽ |\n> | ёлка |\n> | вода \\| сок | -3 |";
+    let sorted = |rows: [&str; 4]| {
+        let head = "до\n\n> | что         |       цена |\n> | :---------- | ---------: |\n> ";
+        format!("{head}{}", rows.join("\n> "))
+    };
+    let (tea, tree, food, water) = (
+        "| **чай**     | 1 200,50 ₽ |",
+        "| ёлка        |            |",
+        "| [Еда](x)    |    `900` ₽ |",
+        "| вода \\| сок |         -3 |",
+    );
+    let head = |desk: &mut Desk<'_>, column: usize| {
+        let part = table::Part { line: 2, row: Some(0), column: Some(column) };
+        desk.ask(|e, window, cx| e.part_box(&part, window, cx)).expect("a cell").center()
+    };
+    for (column, button, rows) in [
+        (1, 3, [water, food, tea, tree]),
+        (1, 4, [tea, food, water, tree]),
+        (0, 3, [water, food, tree, tea]),
+        (0, 4, [tea, tree, food, water]),
+    ] {
+        desk.new_page(text);
+        // The caret goes with its row.
+        let caret = text.find("чай").unwrap();
+        desk.edit(|e, cx| e.choose(caret, caret, cx));
+        let at = head(&mut desk, column);
+        desk.hover(at);
+        let bar = desk.card();
+        let steps = desk.edit(|e, _| e.steps());
+        desk.click(of_bar(bar, button, 1));
+        assert_eq!(desk.plain(), sorted(rows), "column {column}, button {button}");
+        assert!(desk.edit(|e, _| e.rope().to_string()[..e.caret()].ends_with("**чай**")));
+        // Once more there is nothing to do.
+        let bar = desk.card();
+        desk.click(of_bar(bar, button, 1));
+        assert_eq!(desk.edit(|e, _| e.steps()), steps + 1);
+        assert_eq!(desk.undo(), text);
+    }
+    // A caret somewhere else stays there. The menu of a column has the same.
+    desk.new_page(&format!("{text}\n\nконец"));
+    let at = head(&mut desk, 1);
+    let bottom = desk.ask(|e, window, cx| {
+        e.part_box(&table::Part { line: 2, row: None, column: Some(1) }, window, cx).expect("a column").bottom()
+    });
+    desk.hover(at);
+    desk.click(point(at.x, bottom));
+    let menu = desk.card();
+    desk.click(point(menu.center().x, menu.top() + px(6.0 + 30.0 * 1.5)));
+    desk.write("!");
+    assert_eq!(desk.plain(), format!("{}\n\nконец!", sorted([tea, food, water, tree])));
+}
+
+/// The bar of a column lies over the text, so that the mouse is not in the text while it is there.
+#[gpui_kit::test]
+async fn a_bar_goes_with_the_mouse_that_leaves_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("text\n\n| a | b |\n| - | - |\n| 1 | 2 |");
+    let part = table::Part { line: 2, row: Some(0), column: Some(1) };
+    let at = desk.ask(|e, window, cx| e.part_box(&part, window, cx)).expect("a cell").center();
+    desk.hover(at);
+    let bar = desk.card();
+    desk.hover(bar.center());
+    assert!(!desk.ask(|e, _, _| e.tools.cards.is_empty()));
+    let title = desk.ask(|e, _, _| e.frame.bounds.origin) - point(px(0.0), px(5.0));
+    desk.hover(title);
+    assert!(desk.ask(|e, _, _| e.tools.cards.is_empty()));
+}
+
+/// While only the beginning of a file is there, or where one may only read, nothing of this writes.
+#[gpui_kit::test]
+async fn a_text_that_cannot_be_written_stays_as_it_is(cx: &mut TestAppContext) {
+    use crate::editor::tables::Change;
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text = "| a |\n| - |\n| 2 |\n| 1 |\n\n- [x] a\n- [ ] b\n\na,b\nc,d\n\n";
+    for way in 0..3 {
+        desk.new_page(text);
+        let act = |desk: &mut Desk<'_>| {
+            desk.edit(|e, cx| {
+                e.change_table(0, Change::Sort(0, false), cx);
+                e.sink_finished(5, cx);
+                for at in [text.find("1").unwrap(), text.len()] {
+                    e.choose(at, at, cx);
+                    e.paste_item(ClipboardItem::new_string("x\ty\nz\tw".into()), false, cx);
+                }
+                let at = text.find("a,b").unwrap();
+                e.choose(at, at, cx);
+                e.table_from_text(cx);
+            });
+        };
+        let set = |desk: &mut Desk<'_>, on: bool| {
+            desk.edit(|e, _| match way {
+                0 => e.filling = on,
+                1 => e.reading = on,
+                _ => e.file.readonly = on,
+            });
+        };
+        set(&mut desk, true);
+        act(&mut desk);
+        assert_eq!(desk.plain(), text, "way {way}");
+        set(&mut desk, false);
+        act(&mut desk);
+        assert_ne!(desk.plain(), text);
+    }
 }
 
 #[gpui_kit::test]
@@ -648,6 +759,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
     let start = "# Начало\n\nТекст с **жирным** и `кодом`.\n\n| a | b |\n| - | -: |\n| c | d | e |\n\n## Дальше\n\n- [x] дело\n  - ещё\n\n> цитата\n\n```rust\nfn main() {}\n```\n\n![нет](a.png)\n\n$$\nx\n$$\n";
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;
+    let another = "другой\n\n| а |\n|---|\n\n# текст";
     for seed in crate::tests::seeds(4) {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = |sides: usize| {
@@ -671,7 +783,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
                 )
             };
             let (one, other) = (place(), place());
-            match dice(12) {
+            match dice(13) {
                 0..=2 => {
                     let text = TEXTS[dice(TEXTS.len())];
                     history.1.push(format!("{text:?}"));
@@ -692,7 +804,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
                     desk.drag(one, other);
                 }
                 9 => {
-                    let (row, column, what, table) = (dice(5), dice(5), dice(7), dice(20));
+                    let (row, column, what, table) = (dice(5), dice(5), dice(8), dice(20));
                     let change = match what {
                         0 => Change::Stand(column, Stand::Center),
                         1 => Change::NewRow(row),
@@ -700,6 +812,7 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
                         3 => Change::DeleteRow(row),
                         4 => Change::DeleteColumn(column),
                         5 => Change::MoveRow(row, column),
+                        6 => Change::Sort(column, row % 2 == 0),
                         _ => Change::MoveColumn(column, row),
                     };
                     history.1.push(format!("{change:?} {table}"));
@@ -720,12 +833,23 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
                         line.into_iter().for_each(|line| e.toggle_fold(line, cx));
                     });
                 }
+                11 => {
+                    let what = dice(5);
+                    history.1.push(format!("columns {what}"));
+                    desk.edit(|e, cx| match what {
+                        0 => e.paste_item(ClipboardItem::new_string("x\t5\n\"a\nb\"\t\n|\tж\n".into()), false, cx),
+                        1 => e.paste_item(ClipboardItem::new_string("1\t2".into()), false, cx),
+                        2 => e.sink_finished(e.caret_line(), cx),
+                        3 => e.table_from_text(cx),
+                        _ => e.copy_table(cx),
+                    });
+                }
                 _ => {
                     let what = dice(10);
                     history.1.push(format!("change {what}"));
                     match what {
                         0 => desk.edit(|e, cx| e.set_live(!e.is_live(), cx)),
-                        1 => drop(desk.new_page("другой\n\n| а |\n|---|\n\n# текст")),
+                        1 => drop(desk.new_page(another)),
                         2 | 3 => drop(desk.press("ctrl-shift-tab")),
                         _ => desk.cx.update(|cx| {
                             settings::change(cx, |s| match what {
@@ -758,11 +882,30 @@ async fn random_hands_break_nothing(cx: &mut TestAppContext) {
                 let text = rope.to_string();
                 let steps = e.buffer.steps();
                 (0..steps).for_each(|_| _ = e.buffer.undo());
-                assert_eq!(e.rope().to_string(), "", "everything is taken back");
+                assert!([start, another].contains(&&*e.rope().to_string()), "everything is taken back");
                 (0..steps).for_each(|_| _ = e.buffer.redo());
                 assert_eq!(e.rope().to_string(), text, "and made again");
             });
         }
     }
     crate::editor::PARSED_AT_ONCE.set(300 * 1024);
+}
+
+/// What is known about a large text is not copied for a line break: that would take longer than all the rest of it.
+#[gpui_kit::test]
+async fn enter_does_not_copy_what_is_known_about_the_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    for text in ["раз два\n\nтри", "- раз\n- два", "# раз"] {
+        desk.new_page(text);
+        crate::editor::PARSED_AT_ONCE.set(0);
+        desk.press("end left");
+        let same = desk.edit(|e, cx| {
+            let before = e.doc().map(std::sync::Arc::as_ptr);
+            e.enter(cx);
+            before == e.doc().map(std::sync::Arc::as_ptr)
+        });
+        crate::editor::PARSED_AT_ONCE.set(300 * 1024);
+        assert!(same, "{text}");
+    }
 }

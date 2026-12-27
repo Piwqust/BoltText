@@ -3,13 +3,17 @@
 //!
 //! ```text
 //! size 1280 820 · open path · do ToggleLive · theme Midnight dark · set text_size 18
-//! hit x y (what Windows sees there) · click x y [count] [ctrl|shift] [right] · move x y · drag x1 y1 x2 y2 · wheel x y lines [ms until the next step]
-//! press x y · pull x y · release x y (the parts of a drag, for a picture of it)
+//! hit x y (what Windows sees there) · click x y [count] [ctrl|shift] [right] · move x y [ms] · drag x1 y1 x2 y2 · wheel x y lines [ms until the next step]
+//! press x y · pull x y [ms] · release x y (the parts of a drag, for a picture of it)
 //! window last (the steps after it go to the window opened last) · window main
-//! key ctrl-f · type some text · wait 300 · shot file.bmp · frames 120 (scrolls and tells how long a frame took)
+//! key ctrl-f [ms until the next step] · type some text · wait 300 · shot file.bmp
+//! film 8 file (that many pictures as quickly as they come: file-1.bmp and so on, for looking at what moves)
+//! slow 10 (whatever moves takes ten times as long)
+//! frames 120 (scrolls and tells how long a frame took)
 //! ```
 //!
-//! The scripts are the same on every system: `ctrl` is ⌘ on a Mac. Pictures need `--features pictures` there, and on Linux a
+//! The scripts are the same on every system: `ctrl` is ⌘ on a Mac, where the menus stand at the top of the screen and are in no
+//! picture. Pictures need `--features pictures` there, and on Linux a
 //! desktop that draws into memory, see `tools/smoke.py`.
 
 use std::{
@@ -65,7 +69,16 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     while cx.update(|cx| workspace.read(cx).is_opening()) {
                         cx.background_executor().timer(Duration::from_millis(1)).await;
                     }
-                    println!("opened after {} ms", start.elapsed().as_millis());
+                    let opened = start.elapsed().as_millis();
+                    let _ = window.update(cx, |_, window, cx| window.draw(cx).clear(cx));
+                    let drawn = start.elapsed().as_millis();
+                    while cx.update(|cx| workspace.read(cx).is_filling(cx)) {
+                        cx.background_executor().timer(Duration::from_millis(1)).await;
+                    }
+                    println!(
+                        "opened after {opened} ms, drawn after {drawn}, whole after {}",
+                        start.elapsed().as_millis()
+                    );
                     rest = 350;
                 }
                 // Somebody else writes into a file.
@@ -106,6 +119,10 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                             "toc" => s.toc = on,
                             "toc_right" => s.toc_right = on,
                             "russian" => s.language = Some(if on { "ru" } else { "en" }.into()),
+                            "section" => {
+                                s.section_line =
+                                    if on { settings::SectionLine::Always } else { settings::SectionLine::Never }
+                            }
                             "spelling" => s.spelling = on,
                             "stay_ready" => s.stay_ready = on,
                             other => println!("what is “{other}”?"),
@@ -122,7 +139,25 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     let done = win::picture(hwnd, file);
                     println!("shot {name}: {done}");
                 }
-                "move" => send(window, moved(at(1), None, modifiers), cx),
+                "slow" => crate::motion::slow_down(number(1) as u32),
+                "film" => {
+                    let (start, name) = (Instant::now(), line.splitn(3, ' ').nth(2).expect("a file"));
+                    for n in 1..=number(1) as usize {
+                        next_frame(window, cx);
+                        let file = format!("{name}-{n}.bmp");
+                        #[cfg(target_os = "macos")]
+                        let _ = window.update(cx, |_, window, cx| win::picture_of(window, file.as_ref(), cx));
+                        #[cfg(not(target_os = "macos"))]
+                        win::picture(hwnd, file.as_ref());
+                        println!("{file}: {} ms", start.elapsed().as_millis());
+                        cx.background_executor().timer(Duration::from_millis(1)).await;
+                    }
+                    rest = 0;
+                }
+                "move" => {
+                    send(window, moved(at(1), None, modifiers), cx);
+                    rest = words.get(3).map_or(rest, |_| number(3) as u64);
+                }
                 // What Windows is told about a place: a button of the window, its title, or the inside.
                 "hit" => {
                     send(window, moved(at(1), None, modifiers), cx);
@@ -153,7 +188,10 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     send(window, moved(at(1), None, modifiers), cx);
                     send(window, down(at(1), MouseButton::Left, 1, modifiers), cx);
                 }
-                "pull" => send(window, moved(at(1), Some(MouseButton::Left), modifiers), cx),
+                "pull" => {
+                    send(window, moved(at(1), Some(MouseButton::Left), modifiers), cx);
+                    rest = words.get(3).map_or(rest, |_| number(3) as u64);
+                }
                 "release" => send(window, up(at(1), MouseButton::Left, 1, modifiers), cx),
                 "wheel" => {
                     send(window, wheel(at(1), ScrollDelta::Lines(point(0.0, number(3))), modifiers), cx);
@@ -163,6 +201,7 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     let key = if mac { crate::commands::same_on_mac(words[1]) } else { words[1].to_string() };
                     let stroke = Keystroke::parse_with_os(&key, crate::commands::system()).expect("a key");
                     let _ = window.update(cx, move |_, window, cx| window.dispatch_keystroke(stroke, cx));
+                    rest = words.get(2).map_or(rest, |_| number(2) as u64);
                 }
                 "type" => {
                     for letter in line["type ".len()..].chars() {
@@ -176,12 +215,36 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                 "keys" => keys(number(1) as usize, words.get(2).unwrap_or(&"a"), window, cx).await,
                 other => println!("what is “{other}”?"),
             }
-            cx.background_executor().timer(Duration::from_millis(rest)).await;
+            live_on(window, rest, cx).await;
         }
         let _ = first.update(cx, |_, _, cx| workspace.update(cx, |workspace, cx| workspace.finish(cx)));
         cx.update(|cx| cx.quit());
     })
     .detach();
+}
+
+/// Waits, and the window lives on meanwhile. A Mac draws nothing that cannot be seen: there the frames are asked for by hand,
+/// or whatever moves would stand still between two pictures.
+async fn live_on(window: AnyWindowHandle, milliseconds: u64, cx: &mut AsyncApp) {
+    let end = Instant::now() + Duration::from_millis(milliseconds);
+    if cfg!(all(target_os = "macos", feature = "pictures")) {
+        while Instant::now() < end {
+            next_frame(window, cx);
+            cx.background_executor().timer(Duration::from_millis(8)).await;
+        }
+    } else {
+        cx.background_executor().timer(Duration::from_millis(milliseconds)).await;
+    }
+}
+
+/// What the screen does sixty times a second, for a window that has none.
+fn next_frame(window: AnyWindowHandle, cx: &mut AsyncApp) {
+    #[cfg(all(target_os = "macos", feature = "pictures"))]
+    let _ = window.update(cx, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let _ = (window, cx);
 }
 
 /// How long a frame takes to be laid out and painted, scrolling a little before each.

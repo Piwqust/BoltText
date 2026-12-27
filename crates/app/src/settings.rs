@@ -53,6 +53,17 @@ pub enum Rail {
     Hidden,
 }
 
+/// The heading of the section one is in, over the text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SectionLine {
+    /// While no contents stand beside the text: they say the same.
+    #[default]
+    Alone,
+    Always,
+    Never,
+}
+
 /// The line break at the very end of a file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -87,11 +98,14 @@ macro_rules! settings {
             /// The file as it was when it was read or written last.
             #[serde(skip)]
             stamp: Option<Stamp>,
+            /// The file is there, but nobody could look into it yet. Until then nothing is written over it.
+            #[serde(skip)]
+            unread: bool,
         }
 
         impl Default for Settings {
             fn default() -> Self {
-                Self { $($name: $value,)* folder: PathBuf::new(), stamp: None }
+                Self { $($name: $value,)* folder: PathBuf::new(), stamp: None, unread: false }
             }
         }
     };
@@ -122,6 +136,7 @@ settings! {
     toc_right: bool = true;
     toc_width: f32 = 220.0;
     toc_wrap: bool = false;
+    section_line: SectionLine = SectionLine::Alone;
     sort_by: SortBy = SortBy::Name;
     sort_descending: bool = false;
     /// Files the side panel does not show, as in `.gitignore`.
@@ -205,6 +220,8 @@ settings! {
     math: bool = true;
     alerts: bool = true;
     html: bool = true;
+    /// `[[Note]]`, `[[Note|words]]`
+    wiki_links: bool = true;
     diagrams: bool = true;
 
     // ---- pictures and export
@@ -223,8 +240,9 @@ impl Settings {
     pub fn load(folder: &Path) -> Self {
         let file = folder.join("settings.json");
         let stamp = Stamp::of(&file).ok();
-        let mut this: Self = read_kindly(&file);
-        (this.folder, this.stamp) = (folder.to_path_buf(), stamp);
+        let unread = !is_readable(&file, SHORTLY);
+        let mut this: Self = if unread { Self::default() } else { read_kindly(&file) };
+        (this.folder, this.stamp, this.unread) = (folder.to_path_buf(), stamp.filter(|_| !unread), unread);
         // A file written by hand may hold anything.
         this.text_size = this.text_size.clamp(9.0, 48.0);
         this.code_size = this.code_size.clamp(8.0, 48.0);
@@ -281,6 +299,14 @@ impl Global for Writing {}
 
 /// Writes the settings down if they have changed.
 pub fn keep(cx: &mut App) {
+    if cx.global::<Settings>().unread {
+        // What stands in the file is worth more than what was chosen since without it.
+        return;
+    }
+    if cx.global::<Settings>().folder().as_os_str().is_empty() {
+        // Settings that were never read from anywhere, as in a test, belong nowhere.
+        return;
+    }
     if cx.has_global::<Writing>() && cx.global_mut::<Writing>().0.take().is_some() {
         let settings = cx.global::<Settings>();
         let file = settings.file();
@@ -290,6 +316,22 @@ pub fn keep(cx: &mut App) {
         write(&file, settings);
         cx.global_mut::<Settings>().stamp = Stamp::of(&file).ok();
     }
+}
+
+/// Another program held the file while this one started: it is read as soon as that lets go.
+pub fn read_when_possible(cx: &mut App) {
+    if !cx.global::<Settings>().unread {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while cx.update(|cx| {
+            follow_file(cx);
+            cx.global::<Settings>().unread
+        }) {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+        }
+    })
+    .detach();
 }
 
 /// Somebody may have written into the file by hand: what stands there is in force from now on.
@@ -309,12 +351,52 @@ pub fn follow_file(cx: &mut App) {
     theme::apply(cx);
 }
 
+/// Paths as they stand in the session. A name may have letters no text has: an old archive on Linux is full of them. One
+/// such name must not keep the whole session from being written.
+mod any_path {
+    use std::path::PathBuf;
+
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    use crate::platform::{path_of, word_of};
+
+    pub mod list {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(paths: &[PathBuf], to: S) -> Result<S::Ok, S::Error> {
+            to.collect_seq(paths.iter().map(|path| word_of(path)))
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<PathBuf>, D::Error> {
+            Ok(Vec::<String>::deserialize(from)?.iter().map(|word| path_of(word)).collect())
+        }
+    }
+
+    pub mod maybe {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(path: &Option<PathBuf>, to: S) -> Result<S::Ok, S::Error> {
+            match path {
+                Some(path) => to.serialize_some(&word_of(path)),
+                None => to.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<PathBuf>, D::Error> {
+            Ok(Option::<String>::deserialize(from)?.map(|word| path_of(&word)))
+        }
+    }
+}
+
 /// What was open when the program was closed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
     /// Files and folders, the latest first.
+    #[serde(with = "any_path::list")]
     pub recent: Vec<PathBuf>,
+    /// The names of commands chosen from the list of all, the latest first.
+    pub commands: Vec<String>,
     /// The one used last stands last.
     pub windows: Vec<WindowState>,
 }
@@ -322,6 +404,7 @@ pub struct Session {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowState {
+    #[serde(with = "any_path::list")]
     pub folders: Vec<PathBuf>,
     pub files: Vec<OpenFile>,
     pub active: usize,
@@ -340,6 +423,7 @@ impl WindowState {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenFile {
+    #[serde(with = "any_path::maybe")]
     pub path: Option<PathBuf>,
     pub draft: Option<String>,
     /// The file as it was when the draft was begun, see `mark_of`.
@@ -364,18 +448,36 @@ pub fn mark_of(stamp: Stamp) -> String {
 
 impl Session {
     pub fn load(folder: &Path) -> Self {
-        Self::read(folder).unwrap_or_else(|| {
-            // Nothing tells any more what lay where. The texts themselves are still there.
-            let window = WindowState { files: all_drafts(folder), ..WindowState::default() };
-            Self { windows: vec![window].into_iter().filter(WindowState::is_worth_it).collect(), ..Self::default() }
-        })
+        // When nothing tells any more what lay where, the texts themselves are still there. So is one that was written when
+        // the program ended before the session could speak of it. An older one only waits to be thrown away.
+        let read = Self::read(folder);
+        let since = read.as_ref().filter(|(_, whole)| *whole).and_then(|_| written(&folder.join("session.json")));
+        let mut this = read.unwrap_or_default().0;
+        let known = this.drafts();
+        let strays: Vec<OpenFile> = all_drafts(folder, since)
+            .into_iter()
+            .filter(|f| !known.contains(f.draft.as_deref().unwrap_or("")))
+            .collect();
+        if !strays.is_empty() {
+            match this.windows.last_mut() {
+                Some(window) => window.files.extend(strays),
+                None => this.windows.push(WindowState { files: strays, ..WindowState::default() }),
+            }
+        }
+        this
     }
 
-    /// Nothing: there is no session, or it cannot be read.
-    fn read(folder: &Path) -> Option<Self> {
+    /// The session, and whether all of it could be understood. Nothing: there is none, or it cannot be read.
+    fn read(folder: &Path) -> Option<(Self, bool)> {
         let value = read::<serde_json::Value>(&folder.join("session.json"))?;
         if value.get("windows").is_some() {
-            return serde_json::from_value(value).ok();
+            return Some(match serde_json::from_value(value.clone()) {
+                Ok(whole) => (whole, true),
+                Err(_) => {
+                    lay_aside(&folder.join("session.json"));
+                    (Self::by_parts(&value), false)
+                }
+            });
         }
         // BoltText 0.1 had one window.
         #[derive(Default, Deserialize)]
@@ -394,7 +496,25 @@ impl Session {
             active: first.active,
             place: first.window,
         };
-        Some(Self { recent: first.recent, windows: vec![window] })
+        Some((Self { recent: first.recent, windows: vec![window], ..Self::default() }, true))
+    }
+
+    /// All that makes sense of one that does not as a whole, such as that of a later BoltText.
+    fn by_parts(value: &serde_json::Value) -> Self {
+        fn list<T: DeserializeOwned>(value: Option<&serde_json::Value>) -> Vec<T> {
+            let all = value.and_then(|v| v.as_array()).into_iter().flatten();
+            all.filter_map(|one| serde_json::from_value(one.clone()).ok()).collect()
+        }
+        let windows = value.get("windows").and_then(|v| v.as_array()).into_iter().flatten().map(|window| WindowState {
+            folders: list::<String>(window.get("folders")).iter().map(|f| crate::platform::path_of(f)).collect(),
+            files: list(window.get("files")),
+            ..WindowState::default()
+        });
+        Self {
+            recent: list::<String>(value.get("recent")).iter().map(|f| crate::platform::path_of(f)).collect(),
+            commands: list(value.get("commands")),
+            windows: windows.collect(),
+        }
     }
 
     /// The names of the drafts it speaks of.
@@ -408,14 +528,19 @@ impl Session {
     }
 }
 
-/// Every draft there is, the oldest first, as pages without a name.
-fn all_drafts(folder: &Path) -> Vec<OpenFile> {
+fn written(file: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).ok()?.modified().ok()
+}
+
+/// Every draft there is that was written after `since`, the oldest first, as pages without a name.
+fn all_drafts(folder: &Path, since: Option<std::time::SystemTime>) -> Vec<OpenFile> {
     let entries = std::fs::read_dir(folder.join("drafts")).into_iter().flatten().flatten();
     let mut found: Vec<_> = entries
         .filter_map(|entry| {
             let (name, meta) = (entry.file_name().to_string_lossy().into_owned(), entry.metadata().ok()?);
             // One that begins with a dot was not written to its end.
-            (meta.is_file() && meta.len() > 0 && !name.starts_with('.')).then(|| (meta.modified().ok(), name))
+            let whole = meta.is_file() && meta.len() > 0 && !name.starts_with('.');
+            (whole && meta.modified().ok() > since).then(|| (meta.modified().ok(), name))
         })
         .collect();
     found.sort();
@@ -425,16 +550,28 @@ fn all_drafts(folder: &Path) -> Vec<OpenFile> {
 /// The bytes of a file of ours. Another program, one that looks for viruses for instance, may hold it for a moment:
 /// that is no reason to believe there is nothing in it.
 pub fn read_patiently(file: &Path) -> std::io::Result<Vec<u8>> {
-    let mut tries = 0;
+    read_for(file, SHORTLY)
+}
+
+/// So long one may wait for a file of ours before there is a window.
+const SHORTLY: Duration = Duration::from_millis(200);
+
+/// The same with another patience.
+pub fn read_for(file: &Path, patience: Duration) -> std::io::Result<Vec<u8>> {
+    let start = std::time::Instant::now();
     loop {
         match std::fs::read(file) {
-            Err(error) if error.kind() != ErrorKind::NotFound && tries < 10 => {
-                tries += 1;
+            Err(error) if error.kind() != ErrorKind::NotFound && start.elapsed() < patience => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             done => return done,
         }
     }
+}
+
+/// Whether one can look into a file, or it is not there at all.
+pub fn is_readable(file: &Path, patience: Duration) -> bool {
+    read_for(file, patience).map_or_else(|error| error.kind() == ErrorKind::NotFound, |_| true)
 }
 
 fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
@@ -536,6 +673,75 @@ mod tests {
             let drafts: Vec<_> = session.windows.iter().flat_map(|w| &w.files).map(|f| f.draft.as_deref()).collect();
             assert_eq!(drafts, [Some("1-1.txt")], "{damaged:?}");
         }
+    }
+
+    #[test]
+    fn a_draft_the_session_does_not_speak_of_yet_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("drafts")).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        std::fs::write(dir.path().join("drafts/1-1.txt"), "давно не нужен").unwrap();
+        let file = std::fs::File::options().write(true).open(dir.path().join("drafts/1-1.txt")).unwrap();
+        file.set_modified(old).unwrap();
+        assert!(Session::default().save(dir.path()));
+        assert!(Session::load(dir.path()).windows.is_empty(), "what the session has outlived is not wanted");
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(dir.path().join("drafts/1-2.txt"), "последнее").unwrap();
+        assert_eq!(Session::load(dir.path()).drafts(), HashSet::from(["1-2.txt"]));
+    }
+
+    #[test]
+    fn one_odd_entry_does_not_cost_the_whole_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = r#"{ "recent": ["C:/x.txt", 7], "windows": [{ "folders": ["C:/a"], "place": "left",
+            "files": [{ "path": "C:/a/b.md", "caret": "end" }, { "path": "C:/a/c.md", "caret": 3 }] }] }"#;
+        std::fs::write(dir.path().join("session.json"), text).unwrap();
+        let session = Session::load(dir.path());
+        assert_eq!((session.recent.len(), session.windows[0].folders.len()), (1, 1));
+        assert_eq!(session.windows[0].files.len(), 1);
+        assert!(dir.path().join("session.damaged.json").exists(), "what was not understood is kept");
+    }
+
+    /// Such names come out of old archives.
+    #[test]
+    fn a_name_that_is_no_text_is_kept_too() {
+        #[cfg(windows)]
+        let name: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0x41, 0xD800, 0x2E, 0x6D]);
+        #[cfg(unix)]
+        let name: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0x41, 0xFF, 0x2E, 0x6D]);
+        let path = std::env::temp_dir().join(name);
+        let dir = tempfile::tempdir().unwrap();
+        let file = OpenFile { path: Some(path.clone()), ..OpenFile::default() };
+        let window = WindowState { files: vec![file], ..WindowState::default() };
+        let session = Session { recent: vec![path.clone()], windows: vec![window], ..Session::default() };
+        assert!(session.save(dir.path()));
+        if cfg!(unix) {
+            assert_eq!(Session::load(dir.path()).recent, [path]);
+        }
+    }
+
+    #[cfg(windows)]
+    #[gpui_kit::test]
+    fn settings_nobody_can_read_yet_are_not_written_over(cx: &mut gpui_kit::TestAppContext) {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, r#"{ "text_size": 21 }"#).unwrap();
+        let held = std::fs::File::options().read(true).share_mode(0).open(&file).unwrap();
+        let settings = Settings::load(dir.path());
+        assert!(settings.unread && settings.text_size == 17.0);
+        cx.update(|cx| {
+            crate::theme::init(cx);
+            cx.set_global(settings);
+            adjust(cx, |s| s.wrap = false);
+            keep(cx);
+        });
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{ "text_size": 21 }"#);
+        cx.update(|cx| {
+            follow_file(cx);
+            assert_eq!((cx.global::<Settings>().text_size, cx.global::<Settings>().unread), (21.0, false));
+        });
     }
 
     #[test]

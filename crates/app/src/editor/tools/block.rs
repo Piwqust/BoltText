@@ -144,7 +144,7 @@ impl Editor {
         let Some((kind, id)) = self.kind_of(&doc, &lines) else { return };
         let Some(command) = commands::by_id(id) else { return };
         let open = matches!(self.tools.open, Some(Open::Menu(_)));
-        let (hover, line) = (look.hover, lines.start);
+        let line = lines.start;
         let grip = kind != BlockKind::Meta;
         let taken = lines.clone();
         let handle = div()
@@ -156,8 +156,7 @@ impl Editor {
             .items_center()
             .justify_center()
             .rounded(px(5.0))
-            .when(open, |h| h.bg(look.pressed))
-            .hover(move |h| h.bg(hover))
+            .map(|h| if open { h.bg(look.pressed) } else { h.child(answer(false, look)) })
             .when(grip, |h| h.cursor_grab())
             .child(
                 div()
@@ -341,6 +340,30 @@ impl Editor {
                         // The command copies what is selected.
                         e.with_block(&lines, true, cx);
                         window.dispatch_action(Box::new(keys::CopyHtml), cx);
+                    },
+                ))
+            })
+            .when(matches!(kind, BlockKind::Table(_)), |c| {
+                c.child(item(
+                    "copy-table",
+                    IconName::Sheet,
+                    t("Copy as CSV", "Копировать как CSV"),
+                    none(),
+                    |e, lines, _, cx| {
+                        e.with_block(&lines, false, cx);
+                        e.copy_table(cx);
+                    },
+                ))
+            })
+            .when(now == "paragraph.task-list", |c| {
+                c.child(item(
+                    "finished-down",
+                    IconName::ListChecks,
+                    t("Move finished tasks down", "Опустить выполненные"),
+                    none(),
+                    |e, lines, _, cx| {
+                        e.with_block(&lines, false, cx);
+                        e.sink_finished(lines.start, cx);
                     },
                 ))
             })

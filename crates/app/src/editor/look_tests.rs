@@ -534,3 +534,61 @@ async fn folding_goes_along_with_writing(cx: &mut TestAppContext) {
     }
     super::PARSED_AT_ONCE.set(300 * 1024);
 }
+
+#[gpui_kit::test]
+async fn one_knows_which_section_one_is_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.choose(|s| s.smooth_scrolling = false);
+    let chapters = (0..5).map(|n| format!("# Глава {n}\n\n{}", "Абзац.\n\n".repeat(40)));
+    desk.new_page(&chapters.collect::<String>()).press("ctrl-home");
+    let scroll = |desk: &mut Desk, by: f64| {
+        desk.look(|e, window, cx| e.scroll_by(by, window, cx));
+        desk.look(|e, _, _| (e.place().here, e.place().above))
+    };
+    assert_eq!(scroll(&mut desk, 0.0), (Some(0), None), "the heading can be seen itself");
+    // The heading goes up, the caret with it.
+    assert_eq!(scroll(&mut desk, 400.0), (Some(0), Some(0)));
+    let long = desk.look(|e, _, _| e.heights.above(82) - e.heights.above(0));
+    assert_eq!(scroll(&mut desk, long), (Some(1), Some(1)));
+    // The end of the text never comes to the top. Its last heading is read all the same.
+    assert_eq!(scroll(&mut desk, 1e6).0, Some(4));
+    // A heading that was chosen stands near the top with its section under it.
+    desk.look(|e, _, cx| e.go_to_heading(82 * 2, cx));
+    let y = desk.look(|e, _, _| e.frame.lines.iter().find(|p| p.number == 82 * 2).map(|p| p.y));
+    assert!(y.is_some_and(|y| (0.0..80.0).contains(&y)), "{y:?}");
+    assert_eq!(scroll(&mut desk, 0.0), (Some(2), None));
+    // Nothing lies over the paragraph that is being written.
+    desk.press("down down down down");
+    let y = desk.look(|e, _, _| e.frame.lines.iter().find(|p| p.number == e.caret_line()).unwrap().y);
+    assert_eq!(scroll(&mut desk, y - 5.0), (Some(2), None));
+    desk.look(|e, _, cx| e.set_reading(true, cx));
+    assert_eq!(scroll(&mut desk, 0.0), (Some(2), Some(2)), "who only reads writes nowhere");
+}
+
+#[gpui_kit::test]
+async fn all_but_one_paragraph_is_dim(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.choose(|s| (s.focus, s.animations) = (true, false));
+    desk.new_page("раз\nдва\n\nтри\n\nчетыре").press("ctrl-home");
+    // Where it is bright: from which line to which.
+    let bright = |desk: &mut Desk| {
+        desk.look(|e, window, cx| {
+            let strips = e.veils(500.0, 400.0, window, cx);
+            assert!(strips.windows(2).all(|two| (two[0].0.y + two[0].0.h - two[1].0.y).abs() < 0.01), "no gaps");
+            let (light, _) = strips.iter().find(|(_, dim)| *dim == 0.0).expect("a bright one");
+            let middle = |p: &&super::Placed| {
+                let middle = (p.y + p.layout.height as f64 / 2.0) as f32;
+                (light.y..light.y + light.h).contains(&middle)
+            };
+            let lines: Vec<usize> = e.frame.lines.iter().filter(middle).map(|p| p.number).collect();
+            lines
+        })
+    };
+    assert_eq!(bright(&mut desk), [0, 1]);
+    desk.press("ctrl-end");
+    assert_eq!(bright(&mut desk), [5]);
+    desk.press("enter");
+    assert_eq!(bright(&mut desk), [7]);
+}

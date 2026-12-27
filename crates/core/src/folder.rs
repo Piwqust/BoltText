@@ -97,7 +97,7 @@ fn list_into(
 }
 
 /// Names in the order people expect: "2" before "10".
-fn natural(name: &str) -> Vec<(u8, u64, String)> {
+pub(crate) fn natural(name: &str) -> Vec<(u8, u64, String)> {
     let mut parts = Vec::new();
     let lower = name.to_lowercase();
     let mut rest = lower.as_str();
@@ -189,13 +189,26 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     copy_into(from, to, &mut Vec::new())
 }
 
+/// All of it is on the disk when this comes back: whoever moves a file to a stick throws the first one away then, and may
+/// pull the stick out.
+fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    let length = fs::copy(from, to)?;
+    let written = fs::File::options().write(true).open(to).and_then(|file| file.sync_all());
+    match written {
+        // A file that nobody may write into cannot be asked. It is there.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+        done => done?,
+    }
+    if fs::metadata(to)?.len() != length { Err(io::ErrorKind::WriteZero.into()) } else { Ok(()) }
+}
+
 /// `above` are the folders this one stands in, by their real names.
 fn copy_into(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> io::Result<()> {
     if !from.is_dir() {
         if to.exists() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        return fs::copy(from, to).map(|_| ()).inspect_err(|_| drop(fs::remove_file(to)));
+        return copy_file(from, to).inspect_err(|_| drop(fs::remove_file(to)));
     }
     let real = fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
     if above.contains(&real) {

@@ -2,9 +2,11 @@
 //!
 //! The text is worked through in chunks of a few dozen lines. What the parser knew at the beginning of
 //! every chunk is kept, so after an edit only the chunk that was touched is parsed again, and the ones
-//! after it only for as long as what the parser knows there comes out different from before.
+//! after it only for as long as what the parser knows there comes out different from before. Where somebody
+//! writes, the same is known of every line: mostly one line is parsed for a letter.
 
 mod language;
+mod piece;
 mod token;
 
 use std::{
@@ -17,6 +19,7 @@ use ropey::Rope;
 use syntect::parsing::{ParseState, ScopeStack};
 
 pub use language::{Language, warm_up};
+pub use piece::Piece;
 pub use token::Token;
 
 use crate::buffer::{Change, Lines as _};
@@ -30,6 +33,8 @@ const LONG_LINE: usize = 6 * 1024;
 const FAR: usize = 4000;
 /// How long a piece of background work lasts before its results are shown.
 const SLICE: Duration = Duration::from_millis(120);
+/// In so many chunks it is known line by line what the parser knew.
+const WRITTEN_IN: usize = 16;
 
 /// A part of a line with a colour, in bytes from the beginning of the line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,6 +81,11 @@ impl Reader {
 
     fn known(&self) -> Known {
         Known::new(self.state.clone(), self.stack.clone())
+    }
+
+    /// Whether it knows just this.
+    fn is_at(&self, known: &Known) -> bool {
+        known.0.0 == self.state && known.0.1 == self.stack
     }
 
     fn read_line(&mut self, rope: &Rope, line: usize) -> LineSpans {
@@ -134,11 +144,31 @@ struct Chunk {
     /// Guessed from the chunk alone, without what stands before it.
     rough: bool,
     spans: Option<Vec<LineSpans>>,
+    /// What the parser knew at the beginning of each line, where somebody writes; nothing for a line that is new. Otherwise
+    /// empty.
+    known: Vec<Option<Known>>,
+    /// The lines that were written in since then.
+    touched: Option<Range<usize>>,
 }
 
 impl Chunk {
     fn new(lines: usize) -> Self {
-        Self { lines, start: None, stale: true, rough: false, spans: None }
+        Self { lines, start: None, stale: true, rough: false, spans: None, known: Vec::new(), touched: None }
+    }
+
+    /// Somebody has written in this line and put lines after it, or taken them away.
+    fn touch(&mut self, line: usize, removed: usize, inserted: usize) {
+        if self.known.len() > line + removed {
+            self.known.splice(line + 1..line + 1 + removed, std::iter::repeat_n(None, inserted));
+        } else {
+            self.known.clear();
+        }
+        let moved = |at: usize| if at > line + removed { at + inserted - removed } else { line + 1 };
+        let new = line..line + inserted + 1;
+        self.touched = Some(match self.touched.take() {
+            Some(old) => old.start.min(new.start)..moved(old.end).max(new.end),
+            None => new,
+        });
     }
 }
 
@@ -227,6 +257,7 @@ impl Highlighter {
         let last = self.chunk_of(change.line + change.lines_removed);
         let line = change.line - self.firsts[first];
         if last > first {
+            self.chunks[first].known.clear();
             // Chunks the edit goes across become one.
             let gone: Vec<Chunk> = self.chunks.drain(first + 1..=last).collect();
             let chunk = &mut self.chunks[first];
@@ -243,6 +274,7 @@ impl Highlighter {
         }
         let chunk = &mut self.chunks[first];
         chunk.stale = true;
+        chunk.touch(line, change.lines_removed, change.lines_inserted);
         chunk.lines = chunk.lines + change.lines_inserted - change.lines_removed;
         if let Some(spans) = &mut chunk.spans
             && change.lines_inserted + change.lines_removed > 0
@@ -255,6 +287,7 @@ impl Highlighter {
         if chunk.lines > CHUNK * 4 {
             let mut rest = chunk.lines - CHUNK;
             chunk.lines = CHUNK;
+            chunk.known.clear();
             let mut spans = chunk.spans.as_mut().map(|s| s.split_off(CHUNK.min(s.len())));
             let mut parts = Vec::new();
             while rest > 0 {
@@ -302,17 +335,62 @@ impl Highlighter {
             if Instant::now() >= until {
                 break;
             }
+            if let Some(end) = self.parse_touched(at, rope, &known) {
+                if let Some(end) = end {
+                    self.hand_on(at + 1, end);
+                }
+                parsed = true;
+                at += 1;
+                continue;
+            }
             let mut reader = Reader::new(&known);
             // One chunk of very long lines may take many times as long as there is: that is for the other thread too.
             let last = until + budget;
-            let read = |line| (Instant::now() < last).then(|| reader.read_line(rope, line));
+            let written_in = self.chunks[at].touched.is_some();
+            let mut lines = Vec::new();
+            let read = |line| {
+                if written_in {
+                    lines.push(Some(reader.known()));
+                }
+                (Instant::now() < last).then(|| reader.read_line(rope, line))
+            };
             let spans: Option<Vec<LineSpans>> = self.lines_of(at).map(read).collect();
             let Some(spans) = spans else { break };
             self.put(Parsed { chunk: at, spans: Some(spans), end: reader.known() });
+            if written_in {
+                if self.chunks.iter().filter(|chunk| !chunk.known.is_empty()).count() >= WRITTEN_IN {
+                    self.chunks.iter_mut().for_each(|chunk| chunk.known = Vec::new());
+                }
+                self.chunks[at].known = lines;
+            }
             parsed = true;
             at += 1;
         }
         (parsed, Some(self.job(rope, at, visible)))
+    }
+
+    /// Parses only the lines of a chunk that were written in, and those after them until the parser knows what it knew there
+    /// before. `None`: that cannot be done here. Otherwise what it knows at the end, if that may be something else now.
+    fn parse_touched(&mut self, at: usize, rope: &Rope, start: &Known) -> Option<Option<Known>> {
+        let first = self.firsts[at];
+        let chunk = &mut self.chunks[at];
+        let touched = chunk.touched.clone()?;
+        let spans = chunk.spans.as_mut().filter(|spans| spans.len() == chunk.lines)?;
+        if chunk.known.len() != chunk.lines || chunk.known[0].as_ref() != Some(start) {
+            return None;
+        }
+        let mut reader = Reader::new(chunk.known[touched.start].as_ref()?);
+        let mut same = false;
+        for line in touched.start..chunk.lines {
+            if line >= touched.end && chunk.known[line].as_ref().is_some_and(|known| reader.is_at(known)) {
+                same = true;
+                break;
+            }
+            chunk.known[line] = Some(reader.known());
+            spans[line] = reader.read_line(rope, first + line);
+        }
+        (chunk.stale, chunk.touched) = (false, None);
+        Some((!same).then(|| reader.known()))
     }
 
     fn job(&self, rope: &Rope, from: usize, visible: Range<usize>) -> Job {
@@ -337,11 +415,16 @@ impl Highlighter {
         chunk.rough = false;
         // Without new colours the old ones go all the same: they are those of the text before the edit.
         chunk.spans = parsed.spans;
-        if let Some(after) = self.chunks.get_mut(next)
-            && after.start.as_ref() != Some(&parsed.end)
+        (chunk.known, chunk.touched) = (Vec::new(), None);
+        self.hand_on(next, parsed.end);
+    }
+
+    /// What the parser knows where this chunk begins.
+    fn hand_on(&mut self, chunk: usize, known: Known) {
+        if let Some(chunk) = self.chunks.get_mut(chunk)
+            && chunk.start.as_ref() != Some(&known)
         {
-            after.start = Some(parsed.end);
-            after.stale = true;
+            (chunk.start, chunk.stale) = (Some(known), true);
         }
     }
 
@@ -435,6 +518,38 @@ mod tests {
         assert!(highlighter.spans(CHUNK * 5).is_empty(), "they are not kept for the whole file");
         settled(&mut highlighter, &rope, CHUNK * 5..CHUNK * 6);
         assert!(!highlighter.spans(CHUNK * 5).is_empty());
+    }
+
+    /// Line by line it comes to the same as from the beginning, whatever is written: remarks and texts over many lines too.
+    #[test]
+    fn colours_where_one_writes_are_those_of_the_whole() {
+        let pieces = ["/*", "*/", "\"", "\n", "\n\n\n", "a", "fn x() {", "}", "// b", "r#\"", "\"#", " ", "1"];
+        for seed in 1..=12 {
+            let mut dice = chance(seed);
+            let mut buffer = Buffer::new(Rope::from_str(&"let a = \"b\"; // c\n/* d */ fn e() {}\n".repeat(90)));
+            let mut highlighter = Highlighter::new(Language::by_word("rust"), buffer.rope().line_count());
+            let mut at = dice(buffer.rope().len());
+            for _ in 0..120 {
+                if dice(4) == 0 {
+                    at = dice(buffer.rope().len());
+                }
+                at = buffer.rope().floor_char_boundary(at.min(buffer.rope().len()));
+                let (caret, piece) = (Selection::caret(at), pieces[dice(pieces.len())]);
+                let gone = if dice(3) == 0 { dice(60) } else { 0 };
+                let to = buffer.rope().ceil_char_boundary((at + gone).min(buffer.rope().len()));
+                highlighter.edited(&buffer.edit(at..to, piece, caret, caret, Doing::Other));
+                at += piece.len();
+                let lines = buffer.rope().line_count();
+                if dice(3) > 0 {
+                    let left = highlighter.settle(buffer.rope(), 0..lines, Duration::from_secs(5)).1;
+                    assert!(left.is_none());
+                    let text = buffer.rope().to_string();
+                    let whole = colour(Language::by_word("rust"), &text);
+                    let ours: Vec<LineSpans> = (0..lines).map(|line| highlighter.spans(line).into()).collect();
+                    assert!(ours == whole, "seed {seed}");
+                }
+            }
+        }
     }
 
     #[test]

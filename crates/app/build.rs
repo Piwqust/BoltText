@@ -17,6 +17,13 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // Not needed for a window to come up: Windows loads each when something in it is called for the first time.
+        for library in ["gdiplus", "uiautomationcore", "winmm", "icuuc", "userenv", "comctl32", "oleaut32"] {
+            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}.dll");
+        }
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    }
     let ico = out.join("bolttext.ico");
     fs::write(&ico, ico::file(ico::SIZES)).unwrap();
     let mut resource = winresource::WindowsResource::new();

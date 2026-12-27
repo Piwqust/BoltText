@@ -4,6 +4,7 @@
 //! distance inside it, so the length of the file does not matter for drawing.
 
 mod blocks;
+mod carets;
 pub mod clipboard;
 mod commands;
 mod drawn;
@@ -15,6 +16,7 @@ mod hover;
 mod input;
 pub mod keys;
 mod layout;
+mod links;
 mod live;
 #[cfg(test)]
 mod look_tests;
@@ -23,11 +25,16 @@ mod math;
 mod numbers;
 mod pairs;
 mod pictures;
+pub mod place;
+mod sections;
+mod sheets;
 mod sketch;
 pub mod spelling;
 mod tables;
 mod tags;
+mod tasks;
 mod tools;
+mod veil;
 
 use std::{
     cell::Cell,
@@ -50,7 +57,7 @@ use bolttext_core::{
     markdown::{self, Doc, InlineKind, LineKind, MetaForm, Part, Syntax},
     search::{MOST_FOUND, Query},
     stats::Stats,
-    syntax::{self, Highlighter, Language, LineSpans},
+    syntax::{self, Highlighter, Language, LineSpans, Span},
 };
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
@@ -92,6 +99,8 @@ const EDITED_ONE_BY_ONE: usize = 2000;
 const GUESSED: usize = 300_000;
 /// Time for colours in one frame.
 const COLOUR_BUDGET: Duration = Duration::from_millis(4);
+/// A text that takes longer than this to be parsed is not parsed for every letter.
+const NOTICED: Duration = Duration::from_millis(30);
 
 pub enum EditorEvent {
     /// The text is another one.
@@ -157,6 +166,58 @@ struct Setting {
     ways: Ways,
 }
 
+/// The colours of code blocks by their first line, and the columns of tables by their number, in one epoch.
+#[derive(Default)]
+struct Asked {
+    epoch: u64,
+    colours: HashMap<usize, Arc<Vec<LineSpans>>>,
+    columns: HashMap<usize, Rc<Vec<f32>>>,
+}
+
+impl Asked {
+    fn now(&mut self, epoch: u64) -> &mut Self {
+        if self.epoch != epoch {
+            *self = Self { epoch, ..Self::default() };
+        }
+        self
+    }
+}
+
+/// Lines of code that were laid out, by their letters. With every letter that is typed all lines are looked at anew, for one
+/// of them may have changed the colours of all that follow. Nearly always it has not, and wherever the line stands now it
+/// looks as it did.
+#[derive(Default)]
+struct Laid {
+    now: LaidLines,
+    /// Those that go next, unless somebody asks for them.
+    before: LaidLines,
+}
+
+/// Each with the colours it was laid out in.
+type LaidLines = HashMap<Box<str>, (Box<[Span]>, Rc<LineLayout>)>;
+
+impl Laid {
+    /// More than a window shows.
+    const MOST: usize = 400;
+
+    fn find(&mut self, text: &str, spans: &[Span]) -> Option<Rc<LineLayout>> {
+        if let Some((colours, layout)) = self.now.get(text) {
+            return (**colours == *spans).then(|| layout.clone());
+        }
+        let (text, line) = self.before.remove_entry(text).filter(|(_, line)| *line.0 == *spans)?;
+        let layout = line.1.clone();
+        self.now.insert(text, line);
+        Some(layout)
+    }
+
+    fn keep(&mut self, text: &str, spans: &[Span], layout: &Rc<LineLayout>) {
+        if self.now.len() >= Self::MOST {
+            self.before = std::mem::take(&mut self.now);
+        }
+        self.now.insert(text.into(), (spans.into(), layout.clone()));
+    }
+}
+
 struct CaretMove {
     from: Point<f32>,
     to: Point<f32>,
@@ -181,6 +242,8 @@ enum Drag {
     Letters,
     Words,
     Lines,
+    /// A rectangle: a part of every line.
+    Block,
     Scrollbar,
     /// Something of the tools, or selected text, see `tools::carry`.
     Carry,
@@ -192,6 +255,8 @@ pub struct Editor {
     pub file: FileInfo,
     buffer: Buffer,
     selection: Selection,
+    /// The carets besides that one.
+    others: carets::Others,
     /// Letters an input method has not finished yet.
     marked: Option<Range<usize>>,
     /// How many steps could be taken back before the input method began.
@@ -211,13 +276,21 @@ pub struct Editor {
     colouring: Option<Task<()>>,
     doc: Option<Arc<Doc>>,
     parsing: Option<Task<()>>,
-    /// The colours of code blocks by their text.
-    blocks: HashMap<u64, Rc<Vec<LineSpans>>>,
+    /// How long that took the last time.
+    parse_took: Duration,
+    /// Code blocks with their colours, the one asked for last at the end.
+    blocks: Vec<syntax::Piece>,
+    /// What every line of a block and every row of a table asks for. It is found out once as long as nothing changes.
+    asked: Asked,
+    /// How wide the cells of a row are by themselves, and their longest words.
+    cells: HashMap<Box<str>, Rc<[(f32, f32)]>>,
     columns: HashMap<u64, Rc<Vec<f32>>>,
     /// Shows Markdown as finished text rather than as it is written.
     live: bool,
     /// Nothing can be written, and a click opens links.
     pub reading: bool,
+    /// The file is still being read, and this is only its beginning. Saved like that it would be the end of the rest.
+    filling: bool,
     /// What else than plain Markdown the text was read with.
     syntax: Syntax,
     sketches: Sketches,
@@ -231,6 +304,7 @@ pub struct Editor {
     /// Layouts made before this number changed are of no use.
     epoch: u64,
     layouts: HashMap<usize, (u64, u64, Rc<LineLayout>)>,
+    laid: Laid,
     heights: Heights,
     scroll: Scroll,
     /// How far the wheel still has to turn the text.
@@ -243,6 +317,17 @@ pub struct Editor {
     drawing: bool,
     /// Where the text was scrolled to in the last frame, and which text it was.
     drawn_at: Option<(Scroll, u64)>,
+    /// The headings around what is shown, as it was drawn last.
+    place: place::Place,
+    section: place::Line,
+    /// The paragraph that is not dim.
+    light: Option<veil::Light>,
+    /// Tasks that have just been ticked, or not any more, by their lines.
+    ticked: Vec<(usize, Instant)>,
+    /// How far to the side the text is drawn just now.
+    slid: f32,
+    /// How much of its top lies under the field for finding.
+    bar: f32,
     hovered: Hover,
     /// The block of code that was just copied.
     copied: Option<(usize, Instant)>,
@@ -268,6 +353,8 @@ pub struct Editor {
     pub query: Query,
     found: Rc<Vec<Range<usize>>>,
     found_now: Option<usize>,
+    /// The version of the text that came out of replacing all places at once, and how many there were.
+    replaced: Option<(u64, usize)>,
     finding: Option<Finding>,
     pub find_error: Option<String>,
 
@@ -276,11 +363,13 @@ pub struct Editor {
     /// The numbers of what is selected: of which part, in which version of the text.
     chosen: Option<(Range<usize>, u64, Stats)>,
     counting_chosen: Option<Task<()>>,
+    tasks: tasks::Counted,
     spelling: Option<spelling::Spelling>,
     /// What one step of indent is in this file.
     indent: String,
     state: formats::StateCache,
     tools: tools::Tools,
+    links: links::Links,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -294,7 +383,7 @@ enum Bring {
 
 impl Editor {
     pub fn new(path: Option<PathBuf>, opened: OpenedText, cx: &mut Context<Self>) -> Self {
-        let OpenedText { rope, charset, ending, stamp, readonly, damaged } = opened;
+        let OpenedText { rope, charset, ending, stamp, readonly, damaged, markdown } = opened;
         let first_line = if rope.line_range(0).len() < 512 { rope.line_text(0).into_owned() } else { String::new() };
         let language = Language::of_file(path.as_deref(), &first_line);
         let settings = cx.global::<Settings>();
@@ -309,6 +398,7 @@ impl Editor {
             heights: Heights::new(Vec::new()),
             buffer: Buffer::new(rope),
             selection: Selection::default(),
+            others: carets::Others::default(),
             marked: None,
             composed: 0,
             alike: None,
@@ -319,10 +409,14 @@ impl Editor {
             colouring: None,
             doc: None,
             parsing: None,
-            blocks: HashMap::new(),
+            parse_took: Duration::ZERO,
+            blocks: Vec::new(),
+            asked: Asked::default(),
+            cells: HashMap::new(),
             columns: HashMap::new(),
             live,
             reading: false,
+            filling: false,
             syntax: syntax_of(settings),
             sketches: Sketches::default(),
             folds: Folds::default(),
@@ -331,6 +425,7 @@ impl Editor {
             setting: None,
             epoch: 0,
             layouts: HashMap::new(),
+            laid: Laid::default(),
             scroll: Scroll { line: 0, offset: f64::MIN, x: 0.0 },
             glide: 0.0,
             last_frame: None,
@@ -338,6 +433,12 @@ impl Editor {
             frame: Frame::default(),
             drawing: false,
             drawn_at: None,
+            place: place::Place::default(),
+            section: place::Line::default(),
+            light: None,
+            ticked: Vec::new(),
+            slid: 0.0,
+            bar: 0.0,
             hovered: Hover::default(),
             copied: None,
             smooth: true,
@@ -356,20 +457,87 @@ impl Editor {
             query: Query::default(),
             found: Rc::default(),
             found_now: None,
+            replaced: None,
             finding: None,
             find_error: None,
             stats: Stats::default(),
             counting: None,
             chosen: None,
             counting_chosen: None,
+            tasks: tasks::Counted::default(),
             spelling: None,
             indent,
             state: formats::StateCache::default(),
             tools: tools::Tools::default(),
+            links: links::Links::default(),
         };
-        this.parse(cx);
+        this.take_doc(markdown, cx);
         this.count(cx);
         this
+    }
+
+    /// The first pages of a large file. They can be read, and nothing can be done to them until `fill` brings the whole.
+    pub fn beginning(path: PathBuf, opened: OpenedText, cx: &mut Context<Self>) -> Self {
+        Self { filling: true, ..Self::new(Some(path), opened, cx) }
+    }
+
+    /// Only the beginning of the file is here so far.
+    pub fn is_filling(&self) -> bool {
+        self.filling
+    }
+
+    /// The whole text is there. Whoever was reading its beginning goes on where they were.
+    pub fn fill(&mut self, opened: OpenedText, cx: &mut Context<Self>) {
+        let OpenedText { rope, charset, ending, stamp, readonly, damaged, markdown } = opened;
+        // The lines are the same ones, but in a file with line ends of several kinds they are longer than was thought.
+        let place = |at: usize| {
+            let line = self.rope().line_of(at);
+            (line, at - self.rope().line_range(line).start)
+        };
+        let (anchor, head) = (place(self.selection.anchor), place(self.selection.head));
+        self.filling = false;
+        self.one_caret(cx);
+        self.file = FileInfo { path: self.file.path.take(), charset, ending, stamp: Some(stamp), readonly, damaged };
+        self.renew(rope, cx);
+        let place = |(line, column): (usize, usize)| {
+            let range = self.rope().line_range(line.min(self.rope().line_count() - 1));
+            self.rope().floor_char_boundary((range.start + column).min(range.end))
+        };
+        self.selection = Selection { anchor: place(anchor), head: place(head) };
+        self.look_anew(markdown, cx);
+        cx.emit(EditorEvent::Moved);
+        cx.notify();
+    }
+
+    /// Another text in place of this one, with nothing to take back.
+    fn renew(&mut self, rope: Rope, cx: &App) {
+        self.highlighter = Highlighter::new(self.language, rope.line_count());
+        self.colouring = None;
+        self.indent = indent_of(&rope, cx.global::<Settings>().tab_size);
+        self.buffer.fill(rope);
+    }
+
+    /// Finds out about it what is known about every text.
+    fn look_anew(&mut self, markdown: Option<(Syntax, Arc<Doc>)>, cx: &mut Context<Self>) {
+        self.touch_here();
+        self.drag_from = self.selection.range();
+        self.take_doc(markdown, cx);
+        self.epoch += 1;
+        self.guess_heights();
+        self.count(cx);
+        self.find_again(false, cx);
+    }
+
+    /// What the text consists of, if that was found out where it was read.
+    fn take_doc(&mut self, markdown: Option<(Syntax, Arc<Doc>)>, cx: &mut Context<Self>) {
+        match markdown.filter(|(syntax, _)| *syntax == self.syntax && self.is_markdown()) {
+            Some((_, doc)) => {
+                (self.doc, self.parsing) = (Some(doc), None);
+                self.refold();
+                self.check_links(links::PAUSE, cx);
+            }
+            None => self.parse(cx),
+        }
     }
 
     /// A new page, written as the settings want it.
@@ -513,6 +681,10 @@ impl Editor {
         self.scroll.line
     }
 
+    pub fn selected(&self) -> Range<usize> {
+        self.selection.range()
+    }
+
     pub fn selected_text(&self) -> String {
         self.rope().slice(self.selection.range()).to_string()
     }
@@ -614,6 +786,11 @@ impl Editor {
         if self.reading {
             return false;
         }
+        if self.filling {
+            let said = crate::i18n::t("The file is still being read.", "Файл ещё читается с диска.");
+            cx.emit(EditorEvent::Say(said.into()));
+            return false;
+        }
         if self.file.readonly {
             let said = crate::i18n::t("This file is read-only.", "Этот файл открыт только для чтения.");
             cx.emit(EditorEvent::Say(said.into()));
@@ -644,8 +821,9 @@ impl Editor {
                     (self.scroll.line + change.lines_inserted).saturating_sub(change.lines_removed).max(change.line);
             }
         }
+        let more_to_come = self.carets_follow(changes);
         if let Some(doc) = &mut self.doc
-            && self.buffer.rope().len() > PARSED_AT_ONCE.get()
+            && (more_to_come || self.buffer.rope().len() > PARSED_AT_ONCE.get())
         {
             Arc::make_mut(doc).shift(changes, self.buffer.rope());
             self.refold();
@@ -659,11 +837,19 @@ impl Editor {
         );
         self.epoch += 1;
         self.marked = None;
+        if more_to_come {
+            return;
+        }
+        self.looked_through_again(cx);
+        self.moved(Bring::Near, cx);
+        cx.emit(EditorEvent::Edited);
+    }
+
+    /// Finds out about a text that has changed whatever is known about it.
+    fn looked_through_again(&mut self, cx: &mut Context<Self>) {
         self.parse(cx);
         self.count(cx);
         self.find_again(false, cx);
-        self.moved(Bring::Near, cx);
-        cx.emit(EditorEvent::Edited);
     }
 
     fn parse(&mut self, cx: &mut Context<Self>) {
@@ -677,23 +863,43 @@ impl Editor {
             self.doc = Some(Arc::new(markdown::parse_with(&rope.to_string(), self.syntax)));
             self.parsing = None;
             self.refold();
+            self.check_links(links::PAUSE, cx);
             return;
         }
         if self.parsing.is_some() {
             // It is at work; what it finds out will be old, and it begins anew then.
             return;
         }
-        let (version, syntax) = (self.buffer.version(), self.syntax);
-        let work = cx.background_spawn(async move { markdown::parse_with(&rope.to_string(), syntax) });
+        // A book takes a while. It is read when the keys rest for a moment, and not once for every letter: what has moved is
+        // known without that, and only new marks wait for their looks.
+        let took = self.parse_took;
+        let rest = if took < NOTICED { Duration::ZERO } else { (took * 2).min(Duration::from_secs(1)) };
         self.parsing = Some(cx.spawn(async move |this, cx| {
-            let doc = work.await;
+            let mut seen = None;
+            let (rope, version, syntax) = loop {
+                let Ok(now) = this.update(cx, |this, _| (this.rope().clone(), this.buffer.version(), this.syntax))
+                else {
+                    return;
+                };
+                if rest.is_zero() || seen == Some(now.1) {
+                    break now;
+                }
+                seen = Some(now.1);
+                cx.background_executor().timer(rest).await;
+            };
+            let work = async move {
+                let start = Instant::now();
+                (markdown::parse_with(&rope.to_string(), syntax), start.elapsed())
+            };
+            let (doc, took) = cx.background_spawn(work).await;
             let _ = this.update(cx, |this, cx| {
-                this.parsing = None;
+                (this.parsing, this.parse_took) = (None, took);
                 if this.buffer.version() == version && this.syntax == syntax {
                     this.doc = Some(Arc::new(doc));
                     this.refold();
                     this.reveal_caret();
                     this.guess_heights();
+                    this.check_links(links::PAUSE, cx);
                     this.epoch += 1;
                     cx.emit(EditorEvent::Moved);
                     cx.notify();
@@ -761,6 +967,7 @@ impl Editor {
             if language != self.language {
                 self.set_language(language, cx);
             }
+            self.links_moved(cx);
         }
         cx.emit(EditorEvent::Moved);
         cx.notify();
@@ -783,6 +990,7 @@ impl Editor {
         }
         // Pictures beside the text are looked for in its folder.
         self.epoch += 1;
+        self.links_moved(cx);
         cx.notify();
     }
 
@@ -824,6 +1032,7 @@ impl Editor {
         while !old.is_char_boundary(old.len() - same_end) || !new.is_char_boundary(new.len() - same_end) {
             same_end -= 1;
         }
+        let written = (self.file.charset, self.file.ending);
         (self.file.charset, self.file.ending, self.alike) = (opened.charset, opened.ending, None);
         (self.file.stamp, self.file.damaged) = (Some(opened.stamp), opened.damaged);
         if old != new {
@@ -841,6 +1050,8 @@ impl Editor {
                 Selection { anchor: change.follow(self.selection.anchor), head: change.follow(self.selection.head) };
             // The two texts may begin to differ in the middle of a line end.
             self.unlocked(|this| this.put(range, text, after, Doing::Other, cx));
+            // Whoever takes that back wants the file as it was, and not the old text written the new way.
+            self.buffer.write_with_step(written, (opened.charset, opened.ending));
             self.bring = None;
         }
         self.file.readonly = opened.readonly;
@@ -851,6 +1062,9 @@ impl Editor {
 
     /// The file will be written another way: that is a change too, though the text is the same.
     pub fn set_written(&mut self, charset: Option<Charset>, ending: Option<LineEnding>, cx: &mut Context<Self>) {
+        if self.filling {
+            return;
+        }
         if ending.is_some_and(|ending| ending != LineEnding::Mixed) && !self.make_line_ends_alike(cx) {
             return;
         }
@@ -899,16 +1113,22 @@ impl Editor {
 
     /// Puts back what was written but not saved when the program was closed.
     pub fn take_draft(&mut self, text: &str, cx: &mut Context<Self>) {
-        let whole = 0..self.rope().len();
-        // It was written when that was allowed, and is not to be lost if it no longer is.
-        self.unlocked(|this| this.replace(whole, text, Selection::default(), Doing::Other, cx));
+        // It is where this text begins, and no step that Undo could take back: that would throw away what was written
+        // the last time. What stands on the disk can be loaded.
+        self.one_caret(cx);
+        self.selection = Selection::default();
+        self.renew(Rope::from_str(text), cx);
         self.buffer.mark_unsaved();
+        self.look_anew(None, cx);
         self.bring = None;
+        cx.emit(EditorEvent::Edited);
+        cx.notify();
     }
 
     // ---- the caret -----------------------------------------------------------------------------
 
     fn select(&mut self, selection: Selection, bring: Bring, cx: &mut Context<Self>) {
+        self.one_caret(cx);
         self.selection = selection;
         self.buffer.seal();
         self.goal = None;
@@ -919,6 +1139,9 @@ impl Editor {
         self.behind = None;
         self.selection = self.off_line_ends(self.selection);
         self.reveal_caret();
+        if self.others.is_going() {
+            return;
+        }
         if self.drag.is_none() {
             self.touch_here();
         }
@@ -974,6 +1197,20 @@ impl Editor {
         self.select(Selection::caret(at), Bring::Middle, cx);
     }
 
+    /// The same with a place in bytes.
+    pub fn go_to_place(&mut self, at: usize, cx: &mut Context<Self>) {
+        let at = self.rope().floor_char_boundary(at.min(self.rope().len()));
+        self.select(Selection::caret(at), Bring::Middle, cx);
+    }
+
+    /// Puts a text in the place of another one, in one step. `at`: where the caret stands in it then.
+    pub fn put_instead(&mut self, range: Range<usize>, text: &str, at: usize, cx: &mut Context<Self>) {
+        if self.rope().slice(range.clone()) != *text {
+            self.replace(range.clone(), text, Selection::caret(range.start + at), Doing::Other, cx);
+            self.bring = Some(Bring::Middle);
+        }
+    }
+
     /// Comes back to where the text was left.
     pub fn restore(&mut self, caret: usize, line: usize, cx: &mut Context<Self>) {
         let caret = self.rope().floor_char_boundary(caret.min(self.rope().len()));
@@ -1018,7 +1255,9 @@ impl Editor {
         }
         self.setting = Some(setting);
         self.epoch += 1;
+        self.laid = Laid::default();
         self.columns.clear();
+        self.cells.clear();
         if guess || self.heights.len() != self.rope().line_count() {
             self.guess_heights();
         }
@@ -1118,8 +1357,20 @@ impl Editor {
         {
             return layout.clone();
         }
-        let (layout, keep) = self.lay_out(line, range, window, cx);
-        let layout = Rc::new(layout);
+        let is_code = self.doc.is_none() || self.setting.as_ref().is_some_and(|setting| !setting.live);
+        let text = (is_code && range.len() <= LONG_LINE).then(|| self.rope().line_text(line).into_owned());
+        let known = text.as_ref().and_then(|text| self.laid.find(text, self.highlighter.spans(line)));
+        let (layout, keep) = match known {
+            Some(layout) => (layout, true),
+            None => {
+                let (layout, keep) = self.lay_out(line, range, window, cx);
+                let layout = Rc::new(layout);
+                if let Some(text) = text.filter(|_| keep) {
+                    self.laid.keep(&text, self.highlighter.spans(line), &layout);
+                }
+                (layout, keep)
+            }
+        };
         if keep {
             if self.layouts.len() > 2000 {
                 self.layouts.clear();
@@ -1179,6 +1430,7 @@ impl Editor {
             cut_code: setting.ways.cut_code.map(|_| self.pushed_by(line)),
             hint: setting.ways.hint && touched && self.is_empty_paragraph(line, &doc),
             folded: self.is_folded(line),
+            tasks: self.tasks_under(line).filter(|_| !touched),
             ..setting.ways
         };
         let source = live::Source {
@@ -1194,6 +1446,7 @@ impl Editor {
             columns: &columns,
             pictures: &pictures,
             ways,
+            lost: &self.links.lost.clone(),
             closed,
             under,
             note,
@@ -1355,19 +1608,7 @@ impl Editor {
 
     /// The file an address in the text means.
     pub fn local(&self, address: &str) -> Option<PathBuf> {
-        let address = match address.strip_prefix("file://") {
-            // `file:///C:/a.png` on Windows, `file:///home/a.png` elsewhere.
-            Some(path) if path.starts_with('/') => &path[cfg!(windows) as usize..],
-            _ => address,
-        };
-        if address.contains("://") || address.starts_with("data:") || address.is_empty() {
-            return None;
-        }
-        let path = PathBuf::from(bolttext_core::html::plain(address.split(['?', '#']).next().unwrap_or(address)));
-        if path.is_absolute() {
-            return Some(path);
-        }
-        Some(self.file.path.as_ref()?.parent()?.join(path))
+        bolttext_core::links::file_of(address, self.file.path.as_ref().and_then(|path| path.parent()))
     }
 
     fn table_columns(
@@ -1379,6 +1620,9 @@ impl Editor {
         cx: &mut App,
     ) -> Rc<Vec<f32>> {
         const MOST: usize = 300;
+        if let Some(columns) = self.asked.now(self.epoch).columns.get(&table) {
+            return columns.clone();
+        }
         let info = &doc.tables[table];
         let lines = info.lines.start..info.lines.end.min(info.lines.start + MOST).min(self.rope().line_count());
         let texts: Vec<(usize, usize, String)> =
@@ -1394,9 +1638,17 @@ impl Editor {
             (size.0.to_bits(), size.1.to_bits()).hash(&mut hash);
         }
         let key = hash.finish();
-        if let Some(columns) = self.columns.get(&key) {
-            return columns.clone();
+        // Pictures may still be on their way, and then the columns wait for them.
+        let settled = pictures.iter().all(Vec::is_empty);
+        if let Some(columns) = self.columns.get(&key).cloned() {
+            if settled {
+                self.asked.now(self.epoch).columns.insert(table, columns.clone());
+            }
+            return columns;
         }
+        let lost = self.links.lost.clone();
+        let count = info.aligns.len();
+        let mut widths = vec![(0.0_f32, 0.0_f32); count];
         let rows = texts
             .iter()
             .zip(&pictures)
@@ -1414,11 +1666,36 @@ impl Editor {
                 columns: &[],
                 pictures,
                 ways: Ways::default(),
+                lost: &lost,
                 closed: None,
                 under: None,
                 note: None,
             });
-        let columns = Rc::new(env.columns(info.aligns.len(), rows, room));
+        if self.cells.len() > MOST * 8 {
+            self.cells.clear();
+        }
+        for row in rows {
+            // A row that was not written in is as wide as it was.
+            let plain =
+                row.pictures.is_empty() && matches!(row.line.kind, LineKind::Table { row: markdown::Row::Body(_), .. });
+            let cells = match self.cells.get(row.text).filter(|_| plain) {
+                Some(cells) => cells.clone(),
+                None => {
+                    let cells: Rc<[(f32, f32)]> = env.cells(count, &row, room).into();
+                    if plain {
+                        self.cells.insert(row.text.into(), cells.clone());
+                    }
+                    cells
+                }
+            };
+            for (width, cell) in widths.iter_mut().zip(cells.iter()) {
+                *width = (width.0.max(cell.0), width.1.max(cell.1));
+            }
+        }
+        let columns = Rc::new(env.columns(widths, room));
+        if settled {
+            self.asked.now(self.epoch).columns.insert(table, columns.clone());
+        }
         if self.columns.len() > 200 {
             self.columns.clear();
         }
@@ -1427,7 +1704,7 @@ impl Editor {
     }
 
     /// The colours of the code block a line is in, and which of its lines this is.
-    fn block_colours(&mut self, line: usize, doc: &Doc) -> (Option<Rc<Vec<LineSpans>>>, usize) {
+    fn block_colours(&mut self, line: usize, doc: &Doc) -> (Option<Arc<Vec<LineSpans>>>, usize) {
         const MOST: usize = 128 * 1024;
         let (lines, language) = match doc.line(line).kind {
             LineKind::Code { code, part: Part::Body } => {
@@ -1469,6 +1746,9 @@ impl Editor {
             return (None, 0);
         }
         let from = lines.start;
+        if let Some(colours) = self.asked.now(self.epoch).colours.get(&from) {
+            return (Some(colours.clone()), line - from);
+        }
         if self.rope().line_range(lines.end - 1).end - self.rope().line_range(lines.start).start > MOST {
             return (None, 0);
         }
@@ -1480,14 +1760,30 @@ impl Editor {
             let text = self.rope().line_text(number);
             code.push_str(text.get(doc.line(number).prefix as usize..).unwrap_or_default());
         }
-        let mut hash = DefaultHasher::new();
-        (language, &code).hash(&mut hash);
-        let key = hash.finish();
-        if self.blocks.len() > 400 {
-            self.blocks.clear();
+        let known = self.blocks.iter().rposition(|piece| piece.is(language, &code));
+        let piece = match known {
+            Some(at) => self.blocks.remove(at),
+            None => {
+                // The block somebody writes in is nearly the one it was.
+                let shares = |piece: &syntax::Piece| piece.shares(language, &code);
+                let near = self.blocks.iter().enumerate().map(|(at, piece)| (shares(piece), at)).max();
+                match near.filter(|(shared, _)| shared * 2 > code.len()) {
+                    Some((_, at)) => {
+                        let mut piece = self.blocks.remove(at);
+                        piece.change(code);
+                        piece
+                    }
+                    None => syntax::Piece::new(language, code),
+                }
+            }
+        };
+        let colours = piece.colours();
+        if self.blocks.len() >= 100 {
+            self.blocks.remove(0);
         }
-        let colours = self.blocks.entry(key).or_insert_with(|| Rc::new(syntax::colour(language, &code)));
-        (Some(colours.clone()), line - from)
+        self.blocks.push(piece);
+        self.asked.now(self.epoch).colours.insert(from, colours.clone());
+        (Some(colours), line - from)
     }
 
     /// Colours for the lines on the screen; the rest is worked out on another thread.
@@ -1612,7 +1908,7 @@ impl Editor {
         let height = f32::from(self.frame.bounds.size.height) as f64;
         let settings = self.setting.as_ref();
         let live = settings.is_some_and(|s| s.live);
-        let above = if live { 42.0 } else { 10.0 };
+        let above = if live { 42.0_f64.max(self.bar as f64 + 12.0) } else { 10.0 + self.bar as f64 };
         // A text that is seen as a whole needs no scrolling.
         let rest = height - above - self.heights.total();
         let whole = rest >= 0.0 && !self.typewriter;
@@ -1695,6 +1991,8 @@ impl Editor {
             if at == self.selection.head { self.caret_spot(window, cx) } else { self.spot(line, src, window, cx) };
         let typewriter = cx.global::<Settings>().typewriter;
         let settings_margin = (spot.height as f64 * 2.0).min(height * 0.2);
+        // What lies under the field for finding is not seen.
+        let top_margin = settings_margin.max(self.bar as f64 + 6.0).min(height * 0.4);
         let top = self.scroll.line;
         let mut y = None;
         if line >= top && line - top < FAR {
@@ -1705,21 +2003,26 @@ impl Editor {
             y = Some(-above - self.scroll.offset + spot.y as f64);
         }
         let middle = height * 0.42;
-        let seen = y.is_some_and(|y| y >= settings_margin && y + spot.height as f64 <= height - settings_margin);
+        let seen = y.is_some_and(|y| y >= top_margin && y + spot.height as f64 <= height - settings_margin);
         match y {
             _ if seen && !typewriter && !matches!(bring, Bring::At(_)) => {}
             Some(y) if typewriter => self.glide_by(y - middle, window, cx),
-            Some(y) if let Bring::At(place) = bring => self.glide_by(y - place, window, cx),
+            Some(y)
+                if let Bring::At(place) = bring
+                    && (y - place).abs() < height * 2.0 =>
+            {
+                self.glide_by(y - place, window, cx)
+            }
             Some(y) if bring == Bring::Near => {
                 self.glide = 0.0;
                 let bottom = y + spot.height as f64 + settings_margin - height;
-                self.scroll_by(if y < settings_margin { y - settings_margin } else { bottom.max(0.0) }, window, cx);
+                self.scroll_by(if y < top_margin { y - top_margin } else { bottom.max(0.0) }, window, cx);
             }
             Some(y) if y.abs() < height * 2.0 => self.glide_by(y - middle, window, cx),
             _ => {
                 self.glide = 0.0;
                 self.scroll = Scroll { line, offset: spot.y as f64, x: self.scroll.x };
-                self.scroll_by(-middle, window, cx);
+                self.scroll_by(-if let Bring::At(place) = bring { place } else { middle }, window, cx);
             }
         }
         self.show_in_code(line, src, window, cx);
@@ -1799,8 +2102,29 @@ impl Editor {
 
     pub fn find(&mut self, query: Query, cx: &mut Context<Self>) {
         self.query = query;
-        self.found_now = None;
+        (self.found_now, self.replaced) = (None, None);
         self.find_again(true, cx);
+    }
+
+    /// Looks for what was looked for before, from the caret on. The place it stands at already is not what is wanted.
+    pub fn find_from_caret(&mut self, query: Query, forward: bool, cx: &mut Context<Self>) {
+        self.query = query;
+        (self.found_now, self.replaced) = (None, None);
+        let at_once = self.rope().len() <= FOUND_AT_ONCE;
+        self.find_again(!at_once, cx);
+        if at_once {
+            self.find_next(forward, cx);
+        }
+    }
+
+    /// Whether what is selected is only the place that was found.
+    pub fn is_at_found(&self) -> bool {
+        self.found_now.and_then(|n| self.found.get(n)).is_some_and(|place| *place == self.selection.range())
+    }
+
+    /// How many places were replaced at once, as long as the text is what it was made by that.
+    pub fn replaced(&self) -> Option<usize> {
+        self.replaced.filter(|(version, _)| *version == self.version()).map(|(_, count)| count)
     }
 
     /// Looks through the text anew. `go`: then shows the first place from the caret on.
@@ -1918,13 +2242,9 @@ impl Editor {
             let edits: Vec<_> = places.iter().cloned().zip(texts).collect();
             self.put_many(&edits, after, cx);
         }
-        let number = crate::i18n::grouped(places.len());
-        let said = match (crate::i18n::is_russian(), places.len()) {
-            (true, _) => format!("Замен: {number}"),
-            (false, 1) => "1 replacement".into(),
-            (false, _) => format!("{number} replacements"),
-        };
-        cx.emit(EditorEvent::Say(said));
+        // The field says it, where one is looking.
+        self.replaced = Some((self.version(), places.len()));
+        cx.notify();
     }
 
     pub fn stop_finding(&mut self, cx: &mut Context<Self>) {
@@ -1985,7 +2305,7 @@ fn wrong(what: &str, words: &str) -> gpui_kit::SharedString {
     if words.is_empty() { what.to_string().into() } else { format!("{what}: {words}").into() }
 }
 
-fn syntax_of(settings: &Settings) -> Syntax {
+pub fn syntax_of(settings: &Settings) -> Syntax {
     Syntax {
         sub_sup: settings.sub_sup,
         highlight: settings.highlight_marks,
@@ -1993,6 +2313,7 @@ fn syntax_of(settings: &Settings) -> Syntax {
         math: settings.math,
         alerts: settings.alerts,
         html: settings.html,
+        wiki: settings.wiki_links,
     }
 }
 
@@ -2046,6 +2367,18 @@ impl Editor {
         self.buffer.steps()
     }
 
+    pub fn spot_of(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        self.window_spot(at, window, cx)
+    }
+
+    pub fn folded(&self) -> Vec<usize> {
+        self.folded_lines().to_vec()
+    }
+
+    pub fn other_carets(&self) -> Vec<usize> {
+        self.other_selections().map(|s| s.head).collect()
+    }
+
     pub fn paint_text(&mut self, paint: formats::Paint, value: Option<&str>, cx: &mut Context<Self>) {
         self.set_colour(paint, value, cx);
     }
@@ -2064,6 +2397,7 @@ impl Render for Editor {
         } else {
             "Editor"
         });
+        let section = self.section_line(window, cx);
         let floating = self.tools(window, cx);
         commands::listen(root, cx)
             .id("editor")
@@ -2071,6 +2405,7 @@ impl Render for Editor {
             .on_hover(cx.listener(|this, over, window, cx| this.tools_left(*over, window, cx)))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| this.dragged(event, cx)))
             .child(EditorElement { editor: cx.entity() })
+            .children(section)
             .children(floating)
             .text_size(px(14.0))
     }

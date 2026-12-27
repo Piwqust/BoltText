@@ -1,7 +1,13 @@
 //! Every command once: its name in the settings, its words, its keys, where it stands in the menus. The menus, the
 //! palette, the page of keys and the tooltips all come from here.
 
-use std::{collections::BTreeMap, path::Path, rc::Rc};
+mod sayings;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+    rc::Rc,
+};
 
 use gpui_kit::{
     Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, SharedString,
@@ -58,6 +64,11 @@ impl Command {
     /// In English and in Russian.
     pub fn titles(&self) -> (&'static str, &'static str) {
         (self.english, self.russian)
+    }
+
+    /// Whatever else it may be called: its name in the other language and words of other programs. Never shown.
+    pub fn sayings(&self) -> String {
+        format!("{} {} {}", self.english, self.russian, sayings::of(self.id))
     }
 
     pub fn action(&self) -> Box<dyn Action> {
@@ -129,7 +140,7 @@ commands! {
     "file.save-as" Save Window ["ctrl-shift-s"] w::SaveAs, "Save as…", "Сохранить как…";
     "file.save-all" Save Window ["ctrl-alt-s"] w::SaveAll, "Save all", "Сохранить всё";
     "file.auto-save" Save Window [] w::ToggleAutoSave, "Save automatically", "Автосохранение";
-    "file.reload" RefreshCw Window ["f5"] w::Reload, "Reload from disk", "Перечитать с диска";
+    "file.reload" RefreshCw Window ["f5"] w::Reload, "Reload from disk", "Загрузить с диска";
     "file.move" FolderInput Window [] w::MoveFile, "Move to…", "Переместить…";
     "file.rename" PencilLine Window ["f2"] w::RenameFile, "Rename…", "Переименовать…";
     "file.reveal" ExternalLink Window [] w::RevealFile, "Show in folder", "Показать в папке";
@@ -153,14 +164,15 @@ commands! {
     "edit.paste" ClipboardPaste Text ["shift-insert" "ctrl-v"] e::Paste, "Paste", "Вставить";
     "edit.copy-rich" Copy Markdown ["ctrl-shift-c"] e::CopyRich, "Copy as rich text", "Копировать с оформлением";
     "edit.copy-html" Copy Markdown [] e::CopyHtml, "Copy as HTML", "Копировать как HTML";
+    "edit.copy-table" Sheet Markdown [] e::CopyTable, "Copy table as CSV", "Копировать таблицу как CSV";
     "edit.paste-plain" ClipboardPaste Text ["ctrl-shift-v"] e::PastePlain, "Paste as plain text", "Вставить как простой текст";
     "edit.select-all" ScanText Text ["ctrl-a"] e::SelectAll, "Select all", "Выделить всё";
     "edit.duplicate" CopyPlus Markdown ["ctrl-alt-d"] e::DuplicateBlock, "Duplicate paragraph", "Дублировать абзац";
     "edit.create-paragraph" CornerDownLeft Markdown ["ctrl-shift-n"] e::CreateParagraph, "New paragraph below", "Новый абзац ниже";
     "edit.delete-paragraph" Trash Markdown ["ctrl-shift-d"] e::DeleteBlock, "Delete paragraph", "Удалить абзац";
     "edit.find" Search Window ["ctrl-f"] w::Find, "Find", "Найти";
-    "edit.find-next" ArrowDown Window ["f3"] w::FindNext, "Find next", "Найти далее";
-    "edit.find-previous" ArrowUp Window ["shift-f3"] w::FindPrevious, "Find previous", "Найти ранее";
+    "edit.find-next" ArrowDown Window ["f3"] w::FindNext, "Find next", "Найти следующее";
+    "edit.find-previous" ArrowUp Window ["shift-f3"] w::FindPrevious, "Find previous", "Найти предыдущее";
     "edit.replace" Replace Window ["ctrl-r" "ctrl-h"] w::Replace, "Replace", "Заменить";
     "edit.find-in-folder" TextSearch Window ["ctrl-shift-f"] w::ShowSearch, "Search in folder", "Найти в папке";
     "edit.comment" Code Text ["ctrl-/"] e::ToggleComment, "Toggle comment", "Закомментировать или вернуть";
@@ -168,8 +180,13 @@ commands! {
     "edit.line-down" ArrowDown Text ["alt-down"] e::MoveLineDown, "Move line down", "Сдвинуть строку вниз";
     "edit.copy-line-up" CopyPlus Text ["shift-alt-up"] e::CopyLineUp, "Duplicate line up", "Дублировать строку выше";
     "edit.copy-line-down" CopyPlus Text ["shift-alt-down"] e::CopyLineDown, "Duplicate line down", "Дублировать строку ниже";
+    "edit.caret-above" ChevronUp Text ["ctrl-alt-up"] e::CaretAbove, "Add caret above", "Ещё один курсор выше";
+    "edit.caret-below" ChevronDown Text ["ctrl-alt-down"] e::CaretBelow, "Add caret below", "Ещё один курсор ниже";
+    "edit.caret-lines" TextCursor Text ["shift-alt-i"] e::CaretInEveryLine, "Caret in every selected line", "Курсор в каждой выделенной строке";
+    "edit.select-same" ScanText Text ["alt-j"] e::SelectSame, "Select the next same word", "Выделить следующее такое же слово";
+    "edit.select-every-same" ScanText Text ["ctrl-f2"] e::SelectEverySame, "Select every same word", "Выделить все такие же слова";
     "edit.delete-line" Trash Code ["ctrl-shift-k"] e::DeleteLine, "Delete line", "Удалить строку";
-    "edit.select-word" ScanText Code ["ctrl-d"] e::SelectWord, "Select word", "Выделить слово";
+    "edit.select-word" ScanText Code ["ctrl-d"] e::SelectWord, "Select word, then the next same one", "Выделить слово, затем следующее такое же";
     "edit.select-line" ScanText Code ["ctrl-l"] e::SelectLine, "Select line", "Выделить строку";
 
     "paragraph.heading-1" Heading1 Markdown ["ctrl-alt-1"] e::Heading1, "Heading 1", "Заголовок 1";
@@ -180,7 +197,10 @@ commands! {
     "paragraph.heading-6" Heading6 Markdown ["ctrl-alt-6"] e::Heading6, "Heading 6", "Заголовок 6";
     "paragraph.promote" ArrowUp Markdown ["ctrl-alt-="] e::Promote, "Promote heading", "Повысить заголовок";
     "paragraph.demote" ArrowDown Markdown ["ctrl-alt--"] e::Demote, "Demote heading", "Понизить заголовок";
+    "paragraph.section-up" ArrowUpToLine Markdown ["ctrl-shift-up"] e::SectionUp, "Move section up", "Поднять раздел";
+    "paragraph.section-down" ArrowDownToLine Markdown ["ctrl-shift-down"] e::SectionDown, "Move section down", "Опустить раздел";
     "paragraph.table" Table Markdown ["ctrl-shift-t"] e::InsertTable, "Table", "Таблица";
+    "paragraph.table-from-text" TableProperties Markdown [] e::TableFromText, "Turn text into a table", "Сделать из текста таблицу";
     "paragraph.code" Braces Markdown ["ctrl-shift-k"] e::CodeBlock, "Code block", "Блок кода";
     "paragraph.quote" Quote Markdown ["ctrl-shift-q"] e::Quote, "Quote", "Цитата";
     "paragraph.note" Info Markdown [] e::AlertNote, "Note", "Заметка";
@@ -194,6 +214,7 @@ commands! {
     "paragraph.bullet-list" List Markdown ["ctrl-shift-8"] e::BulletList, "Bulleted list", "Маркированный список";
     "paragraph.task-list" ListTodo Markdown ["ctrl-shift-9" "ctrl-alt-x"] e::TaskList, "Task list", "Список задач";
     "paragraph.loose-list" ListTree Markdown ["ctrl-alt-l"] e::LooseList, "Space between items", "Пустые строки между пунктами";
+    "paragraph.finished-down" ListChecks Markdown [] e::FinishedDown, "Move finished tasks down", "Опустить выполненные";
     "paragraph.plain" Pilcrow Markdown ["ctrl-shift-0"] e::Paragraph, "Paragraph", "Обычный абзац";
     "paragraph.rule" Minus Markdown ["ctrl-shift-u"] e::InsertRule, "Divider", "Разделитель";
     "paragraph.front-matter" FileSliders Markdown ["ctrl-alt-y"] e::FrontMatter, "Front matter", "Свойства документа";
@@ -238,7 +259,7 @@ commands! {
     "view.line-numbers" Hash Window [] w::ToggleNumbers, "Line numbers", "Номера строк";
     "view.larger" ALargeSmall Window ["ctrl-+" "ctrl-="] w::Larger, "Larger text", "Текст крупнее";
     "view.smaller" ALargeSmall Window ["ctrl--"] w::Smaller, "Smaller text", "Текст мельче";
-    "view.normal-size" ALargeSmall Window [] w::NormalSize, "Reset text size", "Обычный размер текста";
+    "view.normal-size" ALargeSmall Window ["ctrl-0"] w::NormalSize, "Reset text size", "Обычный размер текста";
     "view.wider" ChevronsLeftRight Window [] w::Wider, "Wider column", "Колонка шире";
     "view.narrower" ChevronsRightLeft Window [] w::Narrower, "Narrower column", "Колонка уже";
     "view.fold-outline" ChevronsDownUp Window [] w::FoldOutline, "Collapse contents", "Свернуть оглавление";
@@ -265,16 +286,19 @@ commands! {
     "tabs.7" Hash Window ["ctrl-7"] w::Tab7, "Tab 7", "Вкладка 7";
     "tabs.8" Hash Window ["ctrl-8"] w::Tab8, "Tab 8", "Вкладка 8";
     "tabs.9" Hash Window ["ctrl-9"] w::Tab9, "Tab 9", "Вкладка 9";
-    "tabs.10" Hash Window ["ctrl-0"] w::Tab10, "Tab 10", "Вкладка 10";
+    "tabs.10" Hash Window [] w::Tab10, "Tab 10", "Вкладка 10";
 
     "go.line" Hash Window ["ctrl-g"] w::GoToLine, "Go to line…", "Перейти к строке…";
     "go.heading" Heading Window ["ctrl-shift-l"] w::GoToHeading, "Go to heading…", "Перейти к заголовку…";
+    "go.links" Link Window ["ctrl-alt-b"] w::ShowLinksHere, "What links here…", "Что ссылается сюда…";
 
     "text.language" Braces Window [] w::PickLanguage, "File type…", "Тип файла…";
+    "text.json-apart" Braces Window [] w::LayOutJson, "Lay out JSON line by line", "Разложить JSON по строкам";
+    "text.json-line" Braces Window [] w::JsonInOneLine, "Put JSON in one line", "Собрать JSON в одну строку";
     "text.encoding" Languages Window [] w::PickCharset, "Encoding…", "Кодировка…";
     "text.crlf" TextWrap Window [] w::EndingCrlf, "Line endings: CRLF (Windows)", "Концы строк: CRLF (Windows)";
     "text.lf" TextWrap Window [] w::EndingLf, "Line endings: LF (Linux and Mac)", "Концы строк: LF (Linux и Mac)";
-    "text.trailing-newline" CornerDownLeft Window [] w::PickLastLine, "Final newline…", "Перенос в конце файла…";
+    "text.trailing-newline" CornerDownLeft Window [] w::PickLastLine, "End of file…", "Конец файла…";
     "text.font" Type Window [] w::PickTextFont, "Text font…", "Шрифт текста…";
     "text.code-font" Type Window [] w::PickCodeFont, "Code font…", "Шрифт кода…";
 
@@ -309,6 +333,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Line,
             Do("file.open"),
             Do("file.open-folder"),
+            Do("file.quick-open"),
             Do("file.add-folder"),
             Do("file.close-folder"),
             More("Open recent", "Недавние", &[Recent, Line, Do("file.search-recent"), Do("file.clear-recent")]),
@@ -317,6 +342,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("file.save-as"),
             Do("file.save-all"),
             Do("file.auto-save"),
+            Do("file.reload"),
             Line,
             Do("file.move"),
             Do("file.rename"),
@@ -328,6 +354,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("file.print"),
             Line,
             Do("file.close-tab"),
+            Do("tabs.reopen"),
             Do("file.close-window"),
             Do("file.quit"),
         ],
@@ -344,9 +371,22 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Line,
             Do("edit.copy-rich"),
             Do("edit.copy-html"),
+            Do("edit.copy-table"),
             Do("edit.paste-plain"),
             Line,
             Do("edit.select-all"),
+            More(
+                "Several carets",
+                "Несколько курсоров",
+                &[
+                    Do("edit.caret-above"),
+                    Do("edit.caret-below"),
+                    Do("edit.caret-lines"),
+                    Line,
+                    Do("edit.select-same"),
+                    Do("edit.select-every-same"),
+                ],
+            ),
             Line,
             Do("edit.duplicate"),
             Do("edit.create-paragraph"),
@@ -358,9 +398,15 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("edit.replace"),
             Do("edit.find-in-folder"),
             Line,
+            More(
+                "Go to",
+                "Перейти",
+                &[Do("go.line"), Do("go.heading"), Do("go.links"), Line, Do("tabs.next"), Do("tabs.previous")],
+            ),
             More("Line endings", "Концы строк", &[Do("text.crlf"), Do("text.lf")]),
             Do("text.encoding"),
             Do("text.language"),
+            More("JSON", "JSON", &[Do("text.json-apart"), Do("text.json-line")]),
         ],
     ),
     (
@@ -375,8 +421,11 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Line,
             Do("paragraph.promote"),
             Do("paragraph.demote"),
+            Do("paragraph.section-up"),
+            Do("paragraph.section-down"),
             Line,
             Do("paragraph.table"),
+            Do("paragraph.table-from-text"),
             Do("paragraph.code"),
             Do("paragraph.quote"),
             More(
@@ -397,6 +446,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("paragraph.bullet-list"),
             Do("paragraph.task-list"),
             Do("paragraph.loose-list"),
+            Do("paragraph.finished-down"),
             Line,
             Do("paragraph.plain"),
             Do("paragraph.rule"),
@@ -448,6 +498,10 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("view.typewriter"),
             Do("view.focus"),
             Line,
+            Do("view.larger"),
+            Do("view.smaller"),
+            Do("view.normal-size"),
+            Line,
             Do("view.sidebar"),
             Do("view.tab-bar"),
             Do("view.toc"),
@@ -477,6 +531,38 @@ pub static MENUS: &[(&str, &[Entry])] = &[
     ),
 ];
 
+/// What most people come for, in the order they are likely to: these stand first in the list of all commands. Those of a
+/// text with something selected come before the others there.
+const OFTEN: &[&str] = &[
+    "file.quick-open",
+    "edit.find",
+    "edit.find-in-folder",
+    "file.save-as",
+    "view.source",
+    "view.reading",
+    "view.sidebar",
+    "view.toc",
+    "go.heading",
+    "go.line",
+    "theme.choose",
+    "file.export-pdf",
+    "file.preferences",
+];
+const OFTEN_SELECTED: &[&str] =
+    &["format.strong", "format.emphasis", "format.highlight", "format.link", "edit.copy-rich", "edit.select-same"];
+
+/// All commands for the list of them: `lately` used ones, those that are likely, and then all others as the menus have them.
+pub fn in_order(lately: &[String], selected: bool) -> Vec<&'static Command> {
+    let likely = OFTEN_SELECTED.iter().filter(|_| selected).chain(OFTEN).copied();
+    let mut all: Vec<&Command> = Vec::with_capacity(COMMANDS.len());
+    for command in lately.iter().map(String::as_str).chain(likely).filter_map(by_id).chain(COMMANDS) {
+        if command.is_here() && !all.iter().any(|c| c.id == command.id) {
+            all.push(command);
+        }
+    }
+    all
+}
+
 pub fn by_id(id: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.id == id)
 }
@@ -497,6 +583,10 @@ const MAC: &[(&str, &[&str])] = &[
     ("edit.find-next", &["cmd-g"]),
     ("edit.find-previous", &["cmd-shift-g"]),
     ("edit.replace", &["cmd-alt-f"]),
+    ("edit.select-same", &["cmd-alt-g"]),
+    ("edit.select-every-same", &["ctrl-cmd-g"]),
+    ("paragraph.section-up", &["ctrl-cmd-up"]),
+    ("paragraph.section-down", &["ctrl-cmd-down"]),
     ("paragraph.quote", &["cmd-alt-q"]),
     ("paragraph.html", &["cmd-alt-j"]),
     ("paragraph.ordered-list", &["cmd-alt-o"]),
@@ -566,6 +656,19 @@ pub fn stroke(key: &str) -> Option<Keystroke> {
     Keystroke::parse_with_os(key, system()).ok()
 }
 
+/// Keys that move the cursor in every text on a Mac, besides those that Windows has too.
+const FIXED_ON_MAC: &[&str] = &[
+    "cmd-left",
+    "cmd-right",
+    "cmd-up",
+    "cmd-down",
+    "cmd-shift-left",
+    "cmd-shift-right",
+    "cmd-shift-up",
+    "cmd-shift-down",
+    "cmd-backspace",
+];
+
 /// Whether a key moves the cursor or edits the text, see `editor::keys::bind`. A command with it would never be heard, or
 /// one could not write any more.
 pub fn is_fixed(key: &str) -> bool {
@@ -587,18 +690,7 @@ pub fn is_fixed(key: &str) -> bool {
         "ctrl-[",
         "ctrl-]",
     ];
-    const ON_MAC: &[&str] = &[
-        "cmd-left",
-        "cmd-right",
-        "cmd-up",
-        "cmd-down",
-        "cmd-shift-left",
-        "cmd-shift-right",
-        "cmd-shift-up",
-        "cmd-shift-down",
-        "cmd-backspace",
-    ];
-    let more = if cfg!(target_os = "macos") { ON_MAC } else { &[] };
+    let more = if cfg!(target_os = "macos") { FIXED_ON_MAC } else { &[] };
     let mut fixed = FIXED.iter().map(|key| here(key)).chain(more.iter().map(|key| key.to_string()));
     stroke(key).is_some_and(|key| fixed.any(|fixed| stroke(&fixed).as_ref() == Some(&key)))
 }
@@ -668,33 +760,82 @@ impl Keys {
     }
 }
 
+/// What a key does. One with a sign on it is meant by its place too: with the Russian keyboard on, the key of the comma
+/// writes б, and Ctrl with it is still the same shortcut.
+#[derive(Default)]
+pub struct Bindings {
+    places: Vec<KeyBinding>,
+    signs: Vec<KeyBinding>,
+}
+
+impl Bindings {
+    pub fn put(&mut self, key: &str, action: &dyn Action, context: &str, cx: &App) {
+        let context = KeyBindingContextPredicate::parse(context).map(Rc::new).ok();
+        let load = |place| KeyBinding::load(key, action.boxed_clone(), context.clone(), place, None, cx).ok();
+        let is_sign = |key: &str| key.chars().count() == 1 && !key.chars().all(char::is_alphabetic);
+        // A Mac sees to that itself.
+        if !cfg!(target_os = "macos") && stroke(key).is_some_and(|stroke| is_sign(&stroke.key)) {
+            self.places.extend(load(true));
+        }
+        self.signs.extend(load(false));
+    }
+
+    /// Later ones win: where a sign has a key of its own on this keyboard, that is the one.
+    pub fn bind(self, cx: &mut App) {
+        cx.bind_keys(self.places.into_iter().chain(self.signs));
+    }
+}
+
+/// The keyboards the keys are bound for. Another one adds its own; going back and forth between two adds nothing.
+#[derive(Default)]
+struct Keyboards(HashSet<String>);
+
+impl Global for Keyboards {}
+
+/// The keys follow when somebody switches to another keyboard.
+pub fn follow_keyboard(cx: &mut App) {
+    cx.on_keyboard_layout_change(|cx| {
+        let id = cx.keyboard_layout().id().to_string();
+        if cx.default_global::<Keyboards>().0.insert(id) {
+            let keys = cx.try_global::<Keys>().cloned().unwrap_or_default();
+            crate::editor::keys::bind_signs(cx);
+            put_in_force(&keys, cx);
+        }
+    })
+    .detach();
+}
+
 /// Puts the keys in force, in place of the ones before.
 pub fn bind(keys: Keys, cx: &mut App) {
-    let mut bindings = Vec::new();
-    let mut put = |key: &str, action: Box<dyn Action>, place: Place, cx: &App| {
-        let context = KeyBindingContextPredicate::parse(place.context()).map(Rc::new).ok();
-        bindings.extend(KeyBinding::load(key, action, context, false, None, cx));
-    };
+    let mut before = Bindings::default();
     // Later ones win. What was in force before is taken back first.
-    if let Some(before) = cx.try_global::<Keys>().cloned() {
+    if let Some(old) = cx.try_global::<Keys>().cloned() {
         for command in COMMANDS {
-            for key in before.of(command) {
-                put(&key, Box::new(gpui_kit::NoAction), command.place, cx);
+            for key in old.of(command) {
+                before.put(&key, &gpui_kit::NoAction, command.place.context(), cx);
             }
         }
     }
+    before.bind(cx);
+    let id = cx.keyboard_layout().id().to_string();
+    cx.set_global(Keyboards(HashSet::from([id])));
+    put_in_force(&keys, cx);
+    cx.set_global(keys);
+}
+
+fn put_in_force(keys: &Keys, cx: &mut App) {
+    let mut bindings = Bindings::default();
     for of_window in [true, false] {
         for command in COMMANDS.iter().filter(|c| (c.place == Place::Window) == of_window) {
             let all = keys.of(command);
             // Our own menus show the last one that is bound, and the menu bar of a Mac shows the first.
             let shown = all.last().filter(|_| cfg!(target_os = "macos") && all.len() > 1);
             for key in shown.into_iter().chain(&all) {
-                put(key, command.action(), command.place, cx);
+                bindings.put(key, &*command.action(), command.place.context(), cx);
             }
         }
     }
-    cx.bind_keys(bindings);
-    cx.set_global(keys);
+    bindings.bind(cx);
 }
 
 /// The key of a command as it is written on the keyboard.
@@ -712,8 +853,6 @@ pub fn written(key: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use super::*;
 
     #[test]
@@ -724,6 +863,15 @@ mod tests {
             assert!(command.keys().iter().all(|k| stroke(k).is_some()), "{}", command.id);
             assert_ne!(group_title(command.group()), "", "{}", command.id);
             assert_eq!(by_action(&*command.action()).map(|c| c.id), Some(command.id));
+        }
+    }
+
+    #[test]
+    fn every_command_has_its_picture() {
+        use gpui_kit::AssetSource as _;
+        for command in COMMANDS {
+            let found = crate::ui::Assets.load(&command.icon.path());
+            assert!(found.is_ok_and(|picture| picture.is_some()), "{} is to be listed in ui.rs", command.id);
         }
     }
 
@@ -750,6 +898,7 @@ mod tests {
                     !["cmd-h", "cmd-alt-h", "cmd-shift-q", "cmd-space", "cmd-alt-d"].contains(&key.as_str()),
                     "{key}"
                 );
+                assert!(!FIXED_ON_MAC.contains(&key.as_str()), "{} {key} moves the cursor", command.id);
                 let window = command.place == Place::Window;
                 let same = |c: &Command| (c.place == Place::Window) == window && c.place.meets(command.place);
                 let other = all.iter().find(|(c, s)| *s == stroke && same(c));
@@ -780,6 +929,19 @@ mod tests {
             check(entries, &mut seen);
         });
         assert_eq!(seen.iter().collect::<HashSet<_>>().len(), seen.len(), "nothing stands in two places");
+    }
+
+    #[test]
+    fn what_was_used_lately_stands_first() {
+        let ids = |lately: &[&str], selected| {
+            let lately: Vec<String> = lately.iter().map(|id| id.to_string()).collect();
+            in_order(&lately, selected).iter().map(|c| c.id).collect::<Vec<_>>()
+        };
+        let all = ids(&["view.wrap", "gone.long-ago", "edit.find"], false);
+        assert_eq!(all[..3], ["view.wrap", "edit.find", "file.quick-open"]);
+        assert_eq!(all.len(), COMMANDS.iter().filter(|c| c.is_here()).count(), "each of them once");
+        assert_eq!(ids(&[], true)[0], "format.strong");
+        assert!(OFTEN.iter().chain(OFTEN_SELECTED).all(|id| by_id(id).is_some()));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use super::*;
 use crate::{
     commands::{self, COMMANDS, Command, Keys},
     i18n,
+    motion::Touched as _,
 };
 
 /// What the page says under a command.
@@ -98,13 +99,19 @@ fn put(mut keys: Keys, cx: &mut App) {
 }
 
 /// Whether a command is meant by what is looked for: by its name in both languages, its group or its keys.
-pub fn fits(command: &Command, query: &str, cx: &App) -> bool {
+pub fn fits(command: &Command, wish: &Wish, cx: &App) -> bool {
     let keys = cx.try_global::<Keys>().map_or_else(|| Keys::default().of(command), |keys| keys.of(command));
     let keys: Vec<String> = keys.iter().map(|k| commands::written(k).to_string()).collect();
     let (english, russian) = command.titles();
-    let all =
-        format!("{english} {russian} {} {}", commands::group_title(command.group()), keys.join(" ")).to_lowercase();
-    query.split_whitespace().all(|word| all.contains(&word.to_lowercase()))
+    let group = commands::group_title(command.group());
+    let texts = [(english, 100), (russian, 100), (&keys.join(" "), 100), (&command.sayings(), 66), (group, 45)];
+    // The page is long: what fits only by half is not shown.
+    wish.rank(&texts).is_some_and(|rank| rank >= 30)
+}
+
+/// Whether the person has chosen its keys.
+pub fn is_own(command: &Command, cx: &App) -> bool {
+    cx.try_global::<Keys>().is_some_and(|keys| keys.0.contains_key(command.id))
 }
 
 impl Preferences {
@@ -156,16 +163,26 @@ impl Preferences {
         self.stop_recording(cx);
     }
 
-    pub(super) fn keys_page(&mut self, query: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The commands that are meant, with the titles of their groups. `pages`: other settings stand there too, so the
+    /// titles say what this is; `first`: nothing stands above.
+    pub(super) fn keys_page(
+        &mut self,
+        meant: &dyn Fn(&Command, &App) -> bool,
+        pages: bool,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
         let mut group = "";
         for command in COMMANDS {
-            if !command.is_here() || !query.is_empty() && !fits(command, query, cx) {
+            if !command.is_here() || !meant(command, cx) {
                 continue;
             }
             if command.group() != group {
                 group = command.group();
-                out.push(group_title(commands::group_title(group), out.is_empty(), cx).into_any_element());
+                let title = commands::group_title(group);
+                let title = if pages { format!("{} — {title}", Page::Keys.title()) } else { title.to_string() };
+                out.push(group_title(title, first && out.is_empty(), cx).into_any_element());
             }
             out.push(self.key_row(command, cx).into_any_element());
         }
@@ -203,7 +220,8 @@ impl Preferences {
                 .rounded(u(6.0))
                 .text_color(look.soft)
                 .cursor_pointer()
-                .hover(|b| b.bg(look.hover).text_color(look.ink))
+                .touched(&look, 6.0)
+                .hover(|b| b.text_color(look.ink))
                 .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
                 .child(controls::plain_icon(name, 13.0))
         };
@@ -238,8 +256,8 @@ impl Preferences {
                 .cursor_pointer()
                 .border_1()
                 .border_color(gpui_kit::transparent_black())
-                .hover(|f| f.bg(look.hover))
-                .focus_visible(|f| f.border_color(look.accent))
+                .touched(&look, 7.0)
+                .focus_visible(|f| f.border_color(look.edge()))
                 .children(keys.iter().map(|key| pill(commands::written(key), if own { look.accent } else { look.ink })))
                 .when(none, |f| {
                     // Quiet until the pointer comes by.
@@ -388,7 +406,9 @@ mod tests {
     #[gpui_kit::test]
     fn a_command_is_found_by_its_name_and_by_its_keys(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let found = |query: &str| COMMANDS.iter().filter(|c| fits(c, query, cx)).map(|c| c.id).collect::<Vec<_>>();
+            let found = |query: &str| {
+                COMMANDS.iter().filter(|c| fits(c, &Wish::new(query), cx)).map(|c| c.id).collect::<Vec<_>>()
+            };
             assert!(found("жирн").contains(&"format.strong") && found("BOLD").contains(&"format.strong"));
             assert!(found(&commands::written(&commands::here("ctrl-shift-p"))).contains(&"view.commands"));
             assert!(found("нет такого").is_empty());

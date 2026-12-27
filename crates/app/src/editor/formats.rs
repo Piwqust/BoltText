@@ -780,6 +780,7 @@ impl Editor {
         // The caret goes where something is missing: the name or the address.
         let caret = if text.is_empty() { start + 1 } else { start + link.len() - 1 };
         self.replace(range, &link, Selection::caret(caret), Doing::Other, cx);
+        self.suggest(cx);
     }
 
     /// Leaves only the text of a link.
@@ -803,7 +804,13 @@ impl Editor {
                 let end = rest.find(" \"").or_else(|| rest.find(" '")).unwrap_or(rest.len());
                 link.inner.end + 2..link.inner.end + 2 + end
             }
-            None => link.inner.clone(),
+            // `[[note|words]]`: the name is the address.
+            None => match self.rope().text(link.full.start..link.inner.start).strip_prefix("[[") {
+                Some(name) if name.ends_with('|') => {
+                    link.full.start + 2..link.full.start + 2 + name.trim_end_matches(['|', '\\']).len()
+                }
+                _ => link.inner.clone(),
+            },
         };
         Some((link.full, link.inner, address))
     }

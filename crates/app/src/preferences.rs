@@ -4,6 +4,7 @@ mod dictionaries;
 mod keys;
 mod rows;
 
+use bolttext_core::wish::Wish;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions, Render, ScrollHandle,
@@ -30,11 +31,13 @@ use self::{
     rows::{Control, ROWS, Row, Words},
 };
 use crate::{
-    controls::{self, Fields, WIDTH, choice, row, segments, switch, tall_row},
+    commands::COMMANDS,
+    controls::{self, Fields, WIDTH, choice, marked_row, segments, switch, tall_row},
     desk,
     frame::{self, Side},
     glide::Glide,
     i18n::t,
+    motion::{self, Touched as _},
     settings::{self, Settings},
     theme::{self, look, u},
     ui::icon,
@@ -57,6 +60,8 @@ pub enum Page {
     Markdown,
     Pictures,
     Keys,
+    /// Whatever is not as it was in the beginning, of all pages.
+    Changed,
 }
 
 impl Page {
@@ -72,6 +77,7 @@ impl Page {
             Self::Markdown => ("Markdown", "Markdown"),
             Self::Pictures => ("Images and export", "Картинки и экспорт"),
             Self::Keys => ("Shortcuts", "Клавиши"),
+            Self::Changed => ("Changed by you", "Изменено вами"),
         }
     }
 
@@ -88,6 +94,7 @@ impl Page {
             Self::Markdown => IconName::FileType,
             Self::Pictures => IconName::Image,
             Self::Keys => IconName::Keyboard,
+            Self::Changed => IconName::PencilLine,
         }
     }
 }
@@ -244,12 +251,14 @@ impl Preferences {
         let name = row_of.name();
         let id: SharedString = format!("setting-{n}").into();
         let about = Some(t(row_of.about.0, row_of.about.1)).filter(|a| !a.is_empty()).map(SharedString::from);
+        let mark = row_of.is_changed(&settings).then(|| self.mark(n, cx));
+        let hover: SharedString = format!("row-{n}").into();
         let words = |all: &'static [Words]| all.iter().map(|w| t(w.0, w.1).into()).collect::<Vec<SharedString>>();
         let control = match &row_of.control {
             Control::Switch(get, set) => {
                 let set = *set;
-                switch(("switch", n), get(&settings), move |on, _, cx| settings::change(cx, |s| set(s, on)), cx)
-                    .into_any_element()
+                let flip = move |on, _: &mut Window, cx: &mut App| settings::change(cx, |s| set(s, on));
+                switch(("switch", n), get(&settings), flip, window, cx).into_any_element()
             }
             Control::Choice(all, get, set) => {
                 let set = *set;
@@ -291,7 +300,9 @@ impl Preferences {
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_path(folder, set, window, cx)));
                 div().flex().gap(u(8.0)).child(field.w(u(WIDTH))).child(choose).into_any_element()
             }
-            Control::Themes => return tall_row(name, about, self.themes(cx), cx).into_any_element(),
+            Control::Themes => {
+                return tall_row(name, mark, about, self.themes(cx), cx).group(hover).into_any_element();
+            }
             Control::Font { code } => self.font_list(*code, window, cx),
             Control::Charset => self.charset_list(window, cx),
             Control::Spelling => self.languages(window, cx),
@@ -307,7 +318,7 @@ impl Preferences {
                     .font_family(theme::MONO)
                     .text_size(u(12.5))
                     .child(Textarea::new(&self.css).appearance(false).h(gpui_kit::relative(1.0)));
-                return tall_row(name, about, field, cx).into_any_element();
+                return tall_row(name, mark, about, field, cx).group(hover).into_any_element();
             }
             Control::SignIn => {
                 let view = cx.entity().downgrade();
@@ -315,7 +326,7 @@ impl Preferences {
                     win::start_at_login(on);
                     let _ = view.update(cx, |_, cx| cx.notify());
                 };
-                switch("sign-in", win::starts_at_login(), flip, cx).into_any_element()
+                switch("sign-in", win::starts_at_login(), flip, window, cx).into_any_element()
             }
             Control::Defaults => controls::small_button("defaults", t("Open the list…", "Открыть список…"))
                 .on_click(|_, window, cx| {
@@ -335,7 +346,57 @@ impl Preferences {
                 .into_any_element(),
         };
         let counts = (row_of.counts)(&settings);
-        row(name, about, control, cx).when(!counts, |row| row.opacity(0.45)).into_any_element()
+        marked_row(name, mark, about, control, cx)
+            .group(hover)
+            .when(!counts, |row| row.opacity(0.45))
+            .into_any_element()
+    }
+
+    /// The dot after the name of a setting that was changed. Under the pointer it turns into what takes the change back.
+    fn mark(&self, n: usize, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx).clone();
+        let hover: SharedString = format!("row-{n}").into();
+        let hint = match ROWS[n].usual() {
+            usual if usual.is_empty() => t("Reset", "Сбросить").to_string(),
+            usual => format!("{}: {usual}", t("Reset", "Сбросить")),
+        };
+        div()
+            .id(("reset", n))
+            .size(u(20.0))
+            .flex_none()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(5.0))
+            .cursor_pointer()
+            .touched(&look, 5.0)
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let said = format!("{}: {}", ROWS[n].name(), t("reset", "сброшено"));
+                this.reset(vec![n], false, said, window, cx);
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .size(u(6.0))
+                    .rounded_full()
+                    .bg(look.accent)
+                    .group_hover(hover.clone(), |dot| dot.opacity(0.0)),
+            )
+            .child(
+                div()
+                    .opacity(0.0)
+                    .group_hover(hover, |sign| sign.opacity(1.0))
+                    .child(icon(IconName::Undo2, 13.0).text_color(look.soft)),
+            )
+            .into_any_element()
+    }
+
+    /// The rows that somebody has changed.
+    fn changed(cx: &App) -> Vec<usize> {
+        let settings = cx.global::<Settings>();
+        (0..ROWS.len()).filter(|n| ROWS[*n].is_here() && ROWS[*n].is_changed(settings)).collect()
     }
 
     fn choose_path(&self, folder: bool, set: fn(&mut Settings, String), _: &mut Window, cx: &mut Context<Self>) {
@@ -542,14 +603,19 @@ impl Preferences {
     }
 
     fn found(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let which = (0..ROWS.len()).filter(|n| ROWS[*n].is_here() && ROWS[*n].fits(query)).collect();
+        let wish = Wish::new(query);
+        let mut ranks: Vec<(usize, u32)> =
+            (0..ROWS.len()).filter(|n| ROWS[*n].is_here()).filter_map(|n| Some((n, ROWS[n].rank(&wish)?))).collect();
+        Wish::keep_good(&mut ranks, |found| found.1);
+        // The group with the best answer comes first; inside of it the rows stand as they do on their page.
+        let best = |n: usize| {
+            let group = |m: usize| (ROWS[m].page, ROWS[m].group);
+            ranks.iter().filter(|(m, _)| group(*m) == group(n)).map(|(_, rank)| *rank).max()
+        };
+        let mut which: Vec<usize> = ranks.iter().map(|(n, _)| *n).collect();
+        which.sort_by_key(|n| (std::cmp::Reverse(best(*n)), *n));
         let mut out = self.rows(which, true, window, cx);
-        let keys = self.keys_page(query, cx);
-        if !keys.is_empty() {
-            let first = out.is_empty();
-            out.push(page_title(Page::Keys.title(), cx).when(!first, |title| title.pt(u(34.0))).into_any_element());
-            out.extend(keys);
-        }
+        out.extend(self.keys_page(&|command, cx| keys::fits(command, &wish, cx), true, out.is_empty(), cx));
         if out.is_empty() {
             let soft = look(cx).soft;
             let nothing = t("Nothing found", "Ничего не нашлось");
@@ -561,36 +627,44 @@ impl Preferences {
     /// Takes the settings of the page back to what they were in the beginning, and can take that back too.
     fn reset_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page;
-        let said = t("This page has been reset", "Страница сброшена");
-        let notice = Notification::new().message(said);
-        let notice = if page == Page::Keys {
-            let before = cx.try_global::<crate::commands::Keys>().cloned().unwrap_or_default();
+        let which = match page {
+            Page::Changed => Self::changed(cx),
+            page => (0..ROWS.len()).filter(|n| ROWS[*n].page == page).collect(),
+        };
+        let said = match page {
+            Page::Changed => t("Everything is as it was in the beginning", "Всё снова как в самом начале"),
+            _ => t("This page has been reset", "Страница сброшена"),
+        };
+        self.reset(which, matches!(page, Page::Keys | Page::Changed), said.into(), window, cx);
+    }
+
+    /// Takes these settings back to what they were in the beginning, and all `keys` if they are meant too. That can be
+    /// taken back in its turn.
+    fn reset(&mut self, which: Vec<usize>, keys: bool, said: String, window: &mut Window, cx: &mut Context<Self>) {
+        let keys_before = keys.then(|| cx.try_global::<crate::commands::Keys>().cloned().unwrap_or_default());
+        if keys {
             keys::reset_all(cx);
             self.recording.refused = None;
-            notice.action(move |_, _, cx| {
-                let before = before.clone();
-                undo_button().on_click(cx.listener(move |notice, _, window, cx| {
-                    keys::put_back(before.clone(), cx);
-                    notice.dismiss(window, cx);
-                }))
-            })
-        } else {
-            let before = cx.global::<Settings>().clone();
-            let take = move |from: &Settings, cx: &mut App| {
-                settings::change(cx, |s| ROWS.iter().filter(|r| r.page == page).for_each(|r| r.copy(from, s)));
-            };
-            take(&Settings::default(), cx);
-            self.follow_css(window, cx);
-            let this = cx.entity().downgrade();
-            notice.action(move |_, _, cx| {
-                let (before, this) = (before.clone(), this.clone());
-                undo_button().on_click(cx.listener(move |notice, _, window, cx| {
-                    take(&before, cx);
-                    let _ = this.update(cx, |this, cx| this.follow_css(window, cx));
-                    notice.dismiss(window, cx);
-                }))
-            })
+        }
+        let before = cx.global::<Settings>().clone();
+        let take = move |from: &Settings, cx: &mut App| {
+            settings::change(cx, |s| which.iter().for_each(|n| ROWS[*n].copy(from, s)));
         };
+        take(&Settings::default(), cx);
+        self.follow_css(window, cx);
+        let this = cx.entity().downgrade();
+        let take = std::rc::Rc::new(take);
+        let notice = Notification::new().message(said).action(move |_, _, cx| {
+            let (before, keys_before, this, take) = (before.clone(), keys_before.clone(), this.clone(), take.clone());
+            undo_button().on_click(cx.listener(move |notice, _, window, cx| {
+                take(&before, cx);
+                if let Some(keys) = keys_before.clone() {
+                    keys::put_back(keys, cx);
+                }
+                let _ = this.update(cx, |this, cx| this.follow_css(window, cx));
+                notice.dismiss(window, cx);
+            }))
+        });
         window.push_notification(notice.autohide(true), cx);
         cx.notify();
     }
@@ -616,13 +690,19 @@ impl Preferences {
             .pl(u(9.0))
             .child(icon(IconName::Search, 14.0).text_color(look.soft))
             .child(div().flex_1().min_w_0().child(Input::new(&self.search).appearance(false).small().cleanable(true)));
-        div().w(u(216.0)).flex_none().h_full().flex().flex_col().child(field).children(Page::ALL.map(|page| {
+        let count = Self::changed(cx).len() + COMMANDS.iter().filter(|command| keys::is_own(command, cx)).count();
+        // It is there as long as there is something in it, and as long as somebody looks at it.
+        let changed = (count > 0 || self.page == Page::Changed).then_some(Page::Changed);
+        let pages = Page::ALL.into_iter().chain(changed);
+        div().w(u(216.0)).flex_none().h_full().flex().flex_col().child(field).children(pages.map(|page| {
             let now = page == self.page && !searching;
+            let apart = page == Page::Changed;
             div()
                 .id(page.words().0)
                 .tab_index(0)
                 .mx(u(8.0))
                 .mb(u(2.0))
+                .when(apart, |row| row.mt(u(10.0)))
                 .h(u(32.0))
                 .px(u(10.0))
                 .flex()
@@ -633,15 +713,18 @@ impl Preferences {
                 .border_color(gpui_kit::transparent_black())
                 .text_size(u(13.5))
                 .cursor_pointer()
-                .focus_visible(|row| row.border_color(look.accent))
+                .focus_visible(|row| row.bg(look.hover).text_color(look.ink))
                 .when(now, |row| row.bg(look.pressed).text_color(look.ink))
-                .when(!now, |row| row.text_color(look.soft))
+                .when(!now, |row| row.touched(&look, 7.0).text_color(look.soft))
                 // The chosen one has a look for the pointer too: without one GPUI would believe for ever that the
                 // pointer is still over it.
-                .hover(|row| row.bg(if now { look.pressed } else { look.hover }).text_color(look.ink))
+                .hover(|row| row.text_color(look.ink))
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
                 .child(icon(page.icon(), 15.0).text_color(if now { look.accent } else { look.soft }))
-                .child(div().min_w_0().truncate().child(page.title()))
+                .child(div().flex_1().min_w_0().truncate().child(page.title()))
+                .when(apart && count > 0, |row| {
+                    row.child(div().flex_none().text_size(u(12.0)).text_color(look.soft).child(count.to_string()))
+                })
         }))
     }
 }
@@ -692,7 +775,15 @@ impl Render for Preferences {
         let rows = if searching {
             self.found(&query, window, cx)
         } else if page == Page::Keys {
-            self.keys_page("", cx)
+            self.keys_page(&|_, _| true, false, true, cx)
+        } else if page == Page::Changed {
+            let mut rows = self.rows(Self::changed(cx), true, window, cx);
+            rows.extend(self.keys_page(&keys::is_own, true, rows.is_empty(), cx));
+            if rows.is_empty() {
+                let nothing = t("Everything is as it was in the beginning", "Всё как в самом начале");
+                rows.push(div().pt(u(24.0)).text_size(u(14.0)).text_color(look.soft).child(nothing).into_any_element());
+            }
+            rows
         } else {
             let which = (0..ROWS.len()).filter(|n| ROWS[*n].page == page && ROWS[*n].is_here()).collect();
             self.rows(which, false, window, cx)
@@ -704,7 +795,10 @@ impl Render for Preferences {
                 .small()
                 .text_size(u(13.0))
                 .text_color(look.soft)
-                .child(t("Reset this page", "Сбросить страницу"))
+                .child(match page {
+                    Page::Changed => t("Reset all", "Сбросить всё"),
+                    _ => t("Reset this page", "Сбросить страницу"),
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.reset_page(window, cx)))
         });
         let lead = frame::lead(TITLE * cx.global::<Settings>().interface_zoom, window);
@@ -776,7 +870,14 @@ impl Render for Preferences {
                                             .child(page_title(title, cx))
                                             .children(reset),
                                     )
-                                    .children(rows),
+                                    // Another page comes in softly. What is found does not: there every letter brings another one.
+                                    .child(match searching {
+                                        true => div().children(rows).into_any_element(),
+                                        false => {
+                                            let page = div().children(rows);
+                                            motion::appear(self.page.words().0, page).into_any_element()
+                                        }
+                                    }),
                             ),
                         )
                         .child(self.glide.layer()),

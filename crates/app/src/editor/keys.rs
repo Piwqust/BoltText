@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, KeyBinding, actions};
 
-use crate::commands::here_for_good;
+use crate::commands::{Bindings, here, here_for_good};
 
 actions!(
     editor,
@@ -34,6 +34,11 @@ actions!(
         SelectAll,
         SelectLine,
         SelectWord,
+        SelectSame,
+        SelectEverySame,
+        CaretAbove,
+        CaretBelow,
+        CaretInEveryLine,
         ScrollUp,
         ScrollDown,
         Backspace,
@@ -82,6 +87,7 @@ actions!(
         Quote,
         CodeBlock,
         InsertTable,
+        TableFromText,
         InsertRule,
         ToggleTask,
         Underline,
@@ -93,10 +99,13 @@ actions!(
         ClearFormat,
         Promote,
         Demote,
+        SectionUp,
+        SectionDown,
         MathBlock,
         HtmlBlock,
         FrontMatter,
         LooseList,
+        FinishedDown,
         AlertNote,
         AlertTip,
         AlertImportant,
@@ -109,6 +118,7 @@ actions!(
         ParagraphAfter,
         CopyRich,
         CopyHtml,
+        CopyTable,
         CopyMarkdown,
         Cancel
     ]
@@ -137,7 +147,7 @@ pub fn bind(cx: &mut App) {
         "backspace" => Backspace, "shift-backspace" => Backspace, "delete" => Delete,
         "ctrl-backspace" => DeleteWordLeft, "ctrl-delete" => DeleteWordRight,
         "enter" => NewLine, "shift-enter" => PlainNewLine, "ctrl-enter" => LineBelow, "ctrl-shift-enter" => LineAbove,
-        "ctrl-]" => IndentLines, "ctrl-[" => OutdentLines, "tab" => Indent, "shift-tab" => Outdent,
+        "tab" => Indent, "shift-tab" => Outdent,
         "escape" => Cancel,
     );
     // What every text on a Mac does besides; the later ones win.
@@ -148,5 +158,14 @@ pub fn bind(cx: &mut App) {
         "cmd-shift-up" => SelectTextStart, "cmd-shift-down" => SelectTextEnd,
         "cmd-backspace" => DeleteRowStart,
     );
+    bind_signs(cx);
     super::tools::bind(cx);
+}
+
+/// The keys with signs on them, for the keyboard that is on now.
+pub fn bind_signs(cx: &mut App) {
+    let mut bindings = Bindings::default();
+    bindings.put(&here("ctrl-]"), &IndentLines, "Editor", cx);
+    bindings.put(&here("ctrl-["), &OutdentLines, "Editor", cx);
+    bindings.bind(cx);
 }

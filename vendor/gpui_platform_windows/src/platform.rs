@@ -70,7 +70,7 @@ pub struct WindowsPlatform {
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
-    drop_target_helper: Option<IDropTargetHelper>,
+    drop_target_helper: DropHelper,
     handle: HWND,
     suspend_resume_notification: RefCell<Option<HPOWERNOTIFY>>,
     power_saving_notification: RefCell<Option<HPOWERNOTIFY>>,
@@ -190,6 +190,13 @@ impl WindowsPlatform {
             headless || cfg!(feature = "d3d11"),
             WINDOWING_REQUIRES_D3D11
         );
+        let disable_direct_composition = std::env::var("GPUI_DISABLE_DIRECT_COMPOSITION")
+            .is_ok_and(|value| value == "true" || value == "1");
+        // BoltText: what the first frame is drawn with is made meanwhile.
+        #[cfg(feature = "d3d11")]
+        if !headless && !disable_direct_composition {
+            gpui_renderer_d3d11::prepare();
+        }
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
@@ -255,20 +262,10 @@ impl WindowsPlatform {
             .context("CreateWindowExW did not run correctly")?;
         let handle = result?;
 
-        let disable_direct_composition = std::env::var("GPUI_DISABLE_DIRECT_COMPOSITION")
-            .is_ok_and(|value| value == "true" || value == "1");
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher);
         let system_notifications = SystemNotificationState::new(&foreground_executor);
 
-        let drop_target_helper: Option<IDropTargetHelper> = if !headless {
-            Some(unsafe {
-                CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)
-                    .context("Error creating drop target helper.")?
-            })
-        } else {
-            None
-        };
         let icon = if !headless {
             load_icon().unwrap_or_default()
         } else {
@@ -292,7 +289,7 @@ impl WindowsPlatform {
             disable_direct_composition,
             windows_build_number: windows_build_number(),
             has_package_identity: has_package_identity(),
-            drop_target_helper,
+            drop_target_helper: DropHelper::default(),
             app_identity: RefCell::new(None),
             system_notifications: RefCell::new(system_notifications),
         })
@@ -325,10 +322,7 @@ impl WindowsPlatform {
             executor: self.foreground_executor.clone(),
             current_cursor: self.inner.state.current_cursor.get(),
             cursor_visible: self.inner.state.cursor_visible.clone(),
-            drop_target_helper: self
-                .drop_target_helper
-                .clone()
-                .context("Windows drag-and-drop helper is unavailable")?,
+            drop_target_helper: self.drop_target_helper.clone(),
             validation_number: self.inner.validation_number,
             main_receiver: self.inner.main_receiver.clone(),
             platform_window_handle: self.handle,
@@ -1566,7 +1560,7 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) executor: ForegroundExecutor,
     pub(crate) current_cursor: Option<HCURSOR>,
     pub(crate) cursor_visible: Arc<AtomicBool>,
-    pub(crate) drop_target_helper: IDropTargetHelper,
+    pub(crate) drop_target_helper: DropHelper,
     pub(crate) validation_number: usize,
     pub(crate) main_receiver: PriorityQueueReceiver<RunnableVariant>,
     pub(crate) platform_window_handle: HWND,
@@ -1585,6 +1579,24 @@ struct PlatformWindowCreateContext {
     main_sender: Option<PriorityQueueSender<RunnableVariant>>,
     main_receiver: Option<PriorityQueueReceiver<RunnableVariant>>,
     dispatcher: Option<Arc<WindowsDispatcher>>,
+}
+
+/// BoltText: what draws the picture under the pointer while files are dragged over a window. To make it the whole shell has to
+/// be loaded, which takes 15 ms of every start, and most windows never see a dragged file: it is made for the first one.
+#[derive(Clone, Default)]
+pub(crate) struct DropHelper(Rc<std::cell::OnceCell<Option<IDropTargetHelper>>>);
+
+impl DropHelper {
+    /// Nothing, if Windows has none: then the files are dropped without a picture.
+    pub(crate) fn get(&self) -> Option<&IDropTargetHelper> {
+        self.0
+            .get_or_init(|| {
+                unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }
+                    .context("Error creating drop target helper.")
+                    .log_err()
+            })
+            .as_ref()
+    }
 }
 
 fn has_package_identity() -> bool {

@@ -667,3 +667,23 @@ async fn lists_under_what_is_typed(cx: &mut TestAppContext) {
         "a|", "ctrl-shift-t escape 'b" => "ab|";
     );
 }
+
+#[gpui_kit::test]
+async fn sections_change_places(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    keys!(desk;
+        "# A\n\none\n\n# B\n\ntw|o\n", "ctrl-shift-up" => "# B\n\ntw|o\n\n# A\n\none\n";
+        "# A\n\n|one\n\n# B\n\ntwo", "ctrl-shift-down" => "# B\n\ntwo\n\n# A\n\n|one";
+        "# A\none|\n# B\ntwo", "ctrl-shift-down" => "# B\ntwo\n\n# A\none|";
+        "# |A\n\n## a\n\n# B\n", "ctrl-shift-down ctrl-shift-up" => "# |A\n\n## a\n\n# B\n";
+        "# A\n\n## |a\n\n# B\n\n## b\n", "ctrl-shift-down" => "# A\n\n## |a\n\n# B\n\n## b\n";
+        "|no heading\n\n# A\n", "ctrl-shift-down" => "|no heading\n\n# A\n";
+    );
+    // What was folded stays so.
+    desk.page("# A|\n\none\n\n# B\n\ntwo\n").press("ctrl-shift-[ ctrl-shift-down");
+    assert_eq!(desk.edit(|editor, _| editor.folded()), [4]);
+    desk.press("ctrl-shift-up");
+    assert_eq!(desk.edit(|editor, _| editor.folded()), [0]);
+}
+mod tables;

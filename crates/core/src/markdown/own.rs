@@ -119,6 +119,40 @@ pub(crate) fn formulas(text: &str) -> (Vec<(Range<usize>, String)>, Cow<'_, str>
     (own.maths.iter().map(formula).collect(), own.covered)
 }
 
+/// They stand for the inner brackets of `[[1]](address)`. Nobody types them.
+const COVERS: [char; 2] = ['\u{1}', '\u{2}'];
+
+/// `[[1]](address)` is a link whose words have brackets of their own: many programs write their sources so. The parser takes
+/// it for the name of a note, unless the inner brackets are covered up.
+pub(crate) fn doubled(text: &str) -> Cow<'_, str> {
+    let mut covered: Option<Vec<u8>> = None;
+    for close in memchr::memmem::find_iter(text.as_bytes(), b"]](") {
+        let Some(open) = text[..close].rfind(['[', ']', '\n']).filter(|at| text[..=*at].ends_with("[[")) else {
+            continue;
+        };
+        if open + 1 < close && begins_with_address(&text[close + 3..]) {
+            let covered = covered.get_or_insert_with(|| text.as_bytes().to_vec());
+            (covered[open], covered[close]) = (COVERS[0] as u8, COVERS[1] as u8);
+        }
+    }
+    // One sign of one byte took the place of another.
+    covered.and_then(|covered| String::from_utf8(covered).ok()).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+/// Whether an address stands here and then a `)`, and not a remark in brackets.
+fn begins_with_address(text: &str) -> bool {
+    const LONGEST: usize = 2048;
+    let text = &text[..text.floor_char_boundary(LONGEST.min(text.len()))];
+    let end = text.find(|c: char| c == ')' || c.is_whitespace()).unwrap_or(0);
+    text[..end].contains(['/', '.', '#', ':'])
+        && (text[end..].starts_with(')') || text[end..].trim_start().starts_with('"'))
+}
+
+/// The brackets again where they were covered.
+pub(crate) fn undoubled(text: &str) -> Cow<'_, str> {
+    if text.contains(COVERS) { text.replace(COVERS[0], "[").replace(COVERS[1], "]").into() } else { text.into() }
+}
+
 fn meta<'a>(count: usize, line: impl Fn(usize) -> &'a str) -> Option<Meta> {
     let (form, close): (_, &[&str]) = match line(0).trim_end() {
         "---" => (MetaForm::Yaml, &["---", "..."]),

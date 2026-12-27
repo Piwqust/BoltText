@@ -31,6 +31,7 @@ pub fn marks(settings: &Settings) -> html::Marks {
         math: settings.math,
         alerts: settings.alerts,
         html: settings.html,
+        wiki: settings.wiki_links,
         diagrams: settings.diagrams,
     }
 }
@@ -87,6 +88,11 @@ impl Editor {
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
+    }
+
+    /// Whether what lies on the clipboard comes from a table of another program.
+    pub(super) fn is_from_table() -> bool {
+        taken().is_some_and(|html| !html.contains(OURS) && html.contains("<table"))
     }
 
     /// The HTML of the clipboard as Markdown, if this is a place for it and it says more than the text beside it.

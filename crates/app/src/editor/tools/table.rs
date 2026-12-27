@@ -256,6 +256,9 @@ impl Editor {
             }))
         };
         let card = card(look)
+            .id("column")
+            // The mouse may go from here straight to where there is no text.
+            .on_hover(cx.listener(|this, over: &bool, window, cx| this.tools_left(*over, window, cx)))
             .flex()
             .items_center()
             .p(u(3.0))
@@ -279,6 +282,21 @@ impl Editor {
                 stand == Stand::Right,
                 t("Align right", "По правому краю"),
                 Change::Stand(column, Stand::Right),
+            ))
+            .child(bar_line(look))
+            .child(part(
+                "ascending",
+                IconName::ArrowDownNarrowWide,
+                false,
+                t("Sort ascending", "Сортировать по возрастанию"),
+                Change::Sort(column, false),
+            ))
+            .child(part(
+                "descending",
+                IconName::ArrowDownWideNarrow,
+                false,
+                t("Sort descending", "Сортировать по убыванию"),
+                Change::Sort(column, true),
             ))
             .child(bar_line(look))
             .child(part(
@@ -357,9 +375,19 @@ impl Editor {
             }
         };
         let [first, second, last] = rows;
+        let sorts = part.row.is_none().then(|| {
+            let column = part.column.unwrap_or(0);
+            let title =
+                [t("Sort ascending", "Сортировать по возрастанию"), t("Sort descending", "Сортировать по убыванию")];
+            [
+                item("ascending", IconName::ArrowDownNarrowWide, title[0], Change::Sort(column, false)),
+                item("descending", IconName::ArrowDownWideNarrow, title[1], Change::Sort(column, true)),
+            ]
+        });
         let card = card(look)
-            .w(u(196.0))
+            .w(u(if part.row.is_some() { 196.0 } else { 246.0 }))
             .p(u(5.0))
+            .when_some(sorts, |card, sorts| card.children(sorts).child(super::line(look)))
             .child(first)
             .child(second)
             .child(super::line(look))

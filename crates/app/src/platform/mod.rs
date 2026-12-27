@@ -46,6 +46,16 @@ pub fn is_hidden() -> bool {
     HIDDEN.load(Ordering::Relaxed)
 }
 
+/// What became of the files a second BoltText wanted to hand to the first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    Taken,
+    /// There is no other.
+    Nobody,
+    /// There is one, but it may not be spoken to: it runs with the rights of an administrator, and this one does not.
+    Refused,
+}
+
 /// What somebody gives us to open: a path as it is, or an address that begins with `file://`.
 pub fn path_of(word: &str) -> PathBuf {
     let Some(rest) = word.strip_prefix("file://") else { return word.into() };

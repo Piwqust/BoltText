@@ -127,7 +127,7 @@ impl EntityInputHandler for Editor {
                 self.compose(true, range, text, after, cx);
             }
             (None, None) if self.tool_letter(text, cx) => return,
-            (None, None) => self.typed(text, cx),
+            (None, None) => self.typed_at_each(text, cx),
         }
         self.suggest(cx);
     }
@@ -143,6 +143,8 @@ impl EntityInputHandler for Editor {
         if range.is_none() && text.is_empty() {
             return self.give_up(cx);
         }
+        // An input method knows of one place only.
+        self.one_caret(cx);
         let going_on = self.marked.is_some();
         let range = range.map(|r| self.in_bytes(&r)).or(self.marked.clone()).unwrap_or(self.selection.range());
         let start = range.start;
@@ -223,6 +225,21 @@ impl Editor {
         if event.modifiers.secondary(cx) && self.open_at(event.position, at, window, cx) {
             return;
         }
+        if event.modifiers.alt && event.click_count == 1 && !self.reading {
+            // With Shift it is a rectangle, without it one more caret.
+            self.drag = Some(if event.modifiers.shift { Drag::Block } else { Drag::Letters });
+            if event.modifiers.shift {
+                self.others.corner = None;
+                self.select_block(event.position, window, cx);
+            } else {
+                self.caret_here(at);
+            }
+            self.drag_from = self.selection.range();
+            self.wake_caret(cx);
+            cx.emit(EditorEvent::Moved);
+            return cx.notify();
+        }
+        self.one_caret(cx);
         let plain = event.click_count == 1 && !event.modifiers.shift;
         if plain && self.press_tool(at, event.position, window, cx) {
             return;
@@ -307,6 +324,9 @@ impl Editor {
         }
         let bounds = self.frame.bounds;
         let inside = point(position.x, position.y.clamp(bounds.top() + px(1.0), bounds.bottom() - px(1.0)));
+        if self.drag == Some(Drag::Block) {
+            return self.select_block(inside, window, cx);
+        }
         let at = self.at_point(inside, window, cx);
         let here = match self.drag {
             Some(Drag::Words) => self.word_of(at),
@@ -375,6 +395,7 @@ impl Editor {
             return self.put_down(window, cx);
         }
         if drag != Drag::Scrollbar {
+            self.carets_settle();
             self.touch_here();
             if !self.selection.is_empty() {
                 self.bar_now(cx);
@@ -466,7 +487,8 @@ impl Editor {
     pub(super) fn thumb(&self) -> Option<(f32, f32)> {
         let height = f32::from(self.frame.bounds.size.height);
         let (total, above) = self.extent();
-        if self.no_scrollbar || height <= 0.0 || total <= height as f64 * 1.02 {
+        // How long the text is nobody knows before it is read.
+        if self.no_scrollbar || self.filling || height <= 0.0 || total <= height as f64 * 1.02 {
             return None;
         }
         let length = ((height as f64 * height as f64 / total) as f32).max(36.0);

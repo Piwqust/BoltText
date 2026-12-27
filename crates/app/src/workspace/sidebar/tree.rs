@@ -10,7 +10,7 @@ use gpui_kit::component::menu::PopupMenu;
 use super::*;
 use crate::{commands, settings::SortBy, workspace::menu};
 
-actions!(tree, [Up, Down, Fold, Unfold, Press, Rename, Remove, Copy, Cut, Paste, Leave]);
+actions!(tree, [Up, Down, Fold, Unfold, Press, Rename, Remove, Copy, Cut, Paste, Leave, Name]);
 
 pub(super) struct Tree {
     /// The folders the person opened.
@@ -39,6 +39,10 @@ pub(super) struct Tree {
     looking: Option<Task<()>>,
     /// The menu of a line is open. A hint would lie over it.
     has_menu: bool,
+    /// A folder was opened or closed by hand, and its files are being read.
+    turning: bool,
+    /// Lines on their way after that.
+    regroup: Option<Regroup<PathBuf>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -116,6 +120,8 @@ impl Tree {
             reading: None,
             looking: None,
             has_menu: false,
+            turning: false,
+            regroup: None,
         }
     }
 
@@ -290,7 +296,13 @@ impl Sidebar {
             let _ = this.update(cx, |this, cx| {
                 this.tree.reading = None;
                 (this.tree.seen, this.tree.read) = (Arc::new(seen), (Instant::now(), took));
+                let turning = std::mem::take(&mut this.tree.turning);
                 if let Some(rows) = rows {
+                    // In a folder of many thousands nobody can follow the lines with the eye, and to know them all takes time.
+                    let few = turning && rows.len().max(this.tree.rows.len()) < 5000;
+                    let paths = |rows: &[Row]| rows.iter().map(|row| row.path.clone()).collect::<Vec<_>>();
+                    this.tree.regroup =
+                        few.then(|| Regroup::new(paths(&this.tree.rows).into_iter(), paths(&rows).into_iter(), cx));
                     let first = this.tree.rows.iter().all(|row| matches!(row.kind, Kind::Root | Kind::Lost));
                     this.tree.rows = Arc::new(rows);
                     if let Some(path) = this.tree.current.clone().filter(|_| first) {
@@ -353,6 +365,7 @@ impl Sidebar {
             (false, true) => drop(tree.open.insert(path.to_path_buf())),
             (false, false) => drop(tree.open.remove(path)),
         }
+        tree.turning = true;
         self.refresh(cx);
         cx.notify();
     }
@@ -411,6 +424,10 @@ impl Sidebar {
         let Some(naming) = self.tree.naming.take() else { return };
         cx.notify();
         let mut name = naming.field.read(cx).value().trim().to_string();
+        // Whatever comes of it, the keys stay in the tree and do not fall into the text.
+        if naming.field.focus_handle(cx).contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
         if name.is_empty() {
             return;
         }
@@ -438,7 +455,6 @@ impl Sidebar {
         if let Err(error) = done {
             cx.emit(SidebarEvent::Say(told(&name, &error)));
         }
-        self.focus.focus(window, cx);
         self.refresh(cx);
     }
 
@@ -492,6 +508,12 @@ impl Sidebar {
                 ))
                 .children(button.map(|button| div().pt(u(12.0)).child(button)))
                 .into_any_element();
+        }
+        if self.tree.regroup.as_ref().is_some_and(|lines| lines.is_over(cx)) {
+            self.tree.regroup = None;
+        }
+        if self.tree.regroup.is_some() {
+            window.request_animation_frame();
         }
         // The field for something new is a line of its own, right under its folder.
         let new = self.tree.naming.as_ref().filter(|n| n.what != What::Rename).map(|n| n.path.clone());
@@ -550,15 +572,17 @@ impl Sidebar {
                     this.focus.focus(window, cx);
                     cx.notify();
                 } else {
-                    cx.propagate();
+                    cx.emit(SidebarEvent::Back);
                 }
             }))
+            // Enter in the field of a name is about the name, and not about the line under it.
+            .on_action(cx.listener(|this, _: &Name, window, cx| this.named(window, cx)))
             .child(
                 uniform_list(
                     "files",
                     count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range.filter_map(|at| this.tree_row(at, new, focused, cx)).collect::<Vec<_>>()
+                    cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                        range.filter_map(|at| this.tree_row(at, new, focused, window, cx)).collect::<Vec<_>>()
                     }),
                 )
                 .size_full()
@@ -569,9 +593,16 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn tree_row(&self, at: usize, new: Option<usize>, focused: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn tree_row(
+        &self,
+        at: usize,
+        new: Option<usize>,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let look = look(cx).clone();
-        let inset = |depth: usize| u(10.0 + depth as f32 * 13.0);
+        let inset = |depth: usize| u(12.0 + depth as f32 * 13.0);
         let field = |depth: usize, name: IconName| {
             let naming = self.tree.naming.as_ref()?;
             Some(
@@ -635,8 +666,17 @@ impl Sidebar {
             Kind::File => icon(file_icon(kind), 14.0).text_color(if current { look.accent } else { look.faint }),
             Kind::Lost => icon(IconName::TriangleAlert, 13.0).text_color(look.yellow),
             Kind::Root => icon(if open { IconName::FolderOpen } else { IconName::Folder }, 14.0).text_color(look.soft),
-            _ if open => icon(IconName::ChevronDown, 13.0).text_color(look.faint),
-            _ => icon(IconName::ChevronRight, 13.0).text_color(look.faint),
+            _ => {
+                let id = SharedString::from(format!("arrow-{}", row.path.display()));
+                arrow(id, open, 13.0, window, cx).text_color(look.faint)
+            }
+        };
+        let (shift, seen) = self.tree.regroup.as_ref().map_or((0.0, 1.0), |lines| lines.place(&row.path, at, cx));
+        // The file in front, or the line the keys are about.
+        let chosen_ground = if chosen && focused {
+            Some(look.ink.opacity(if look.dark { 0.17 } else { 0.13 }))
+        } else {
+            current.then_some(look.pressed)
         };
         let line = div()
             .id(SharedString::from(row.path.display().to_string()))
@@ -649,17 +689,12 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap(u(6.0))
-            .text_color(if current { look.accent } else { quiet(&look) })
+            .text_color(if current { look.ink } else { quiet(&look) })
+            .when(shift != 0.0, |line| line.top(u(shift * ROW)))
+            .when(seen < 1.0, |line| line.opacity(seen))
+            .child(ground(chosen_ground, &look))
             .when(row.kind == Kind::Root, |line| line.font_weight(FontWeight::MEDIUM).text_color(look.ink))
-            .when(chosen && focused, |line| line.bg(look.accent.opacity(0.14)))
-            .when(!(chosen && focused), |line| line.hover(|line| line.bg(look.hover)))
             .when(cut, |line| line.opacity(0.5))
-            // The file in front has the accent at its edge.
-            .when(current, |line| {
-                line.child(
-                    div().absolute().left_0().top(u(4.0)).bottom(u(4.0)).w(px(2.0)).rounded_full().bg(look.accent),
-                )
-            })
             .child(sign)
             .child(div().flex_1().min_w_0().truncate().child(row.name.clone()));
         let line = line.when(row.kind == Kind::Root, |line| {
@@ -693,25 +728,25 @@ impl Sidebar {
             )
         });
         // Only a name that is cut off needs one, and not over an open menu.
-        let room = cx.global::<Settings>().sidebar_width - 10.0 - depth as f32 * 13.0 - 28.0;
+        let room = cx.global::<Settings>().sidebar_width - 12.0 - depth as f32 * 13.0 - 28.0;
         let hint = (!self.tree.has_menu && row.name.chars().count() as f32 * 6.6 > room)
             .then(|| SharedString::from(path.display().to_string()));
         let above = path.parent().filter(|_| row.kind == Kind::File);
         let target = above.map_or_else(|| path.clone(), Path::to_path_buf);
         let (clicked, pressed, carried) = (path.clone(), path.clone(), path.clone());
-        let ground = look.accent.opacity(0.14);
+        let over = look.accent.opacity(0.14);
         let line = line
             .when(row.kind != Kind::Root && row.kind != Kind::Lost, |line| {
                 line.on_drag(Carried(carried), |carried, _, _, cx| cx.new(|_| carried.clone()))
             })
-            .drag_over::<Carried>(move |style, _, _, _| style.bg(ground))
+            .drag_over::<Carried>(move |style, _, _, _| style.bg(over))
             .on_drop(cx.listener(move |_, carried: &Carried, _, cx| {
                 let to = target.join(carried.0.file_name().unwrap_or_default());
                 if carried.0.parent() == Some(&*target) || target.starts_with(&carried.0) {
                     return;
                 }
                 cx.emit(if to.exists() {
-                    let said = t("This name is already taken there", "Там это имя уже занято");
+                    let said = t("This name is already taken there", "Это имя там уже занято");
                     SidebarEvent::Say(format!("{said}: {}", name_of(&to)))
                 } else {
                     SidebarEvent::Move(carried.0.clone(), to)
@@ -731,7 +766,7 @@ impl Sidebar {
                 this.focus.focus(window, cx);
                 this.press(&clicked, event.click_count(), event.click_count() > 1, cx);
             }))
-            .context_menu(move |menu_, window, cx| menu.build(menu_, view.clone(), window, cx));
+            .context_menu(move |menu_, window, cx| menu.build(menu::note_open(menu_, cx), view.clone(), window, cx));
         Some(line.into_any_element())
     }
 }

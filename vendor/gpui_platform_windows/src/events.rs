@@ -299,7 +299,7 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_timer_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
+    fn handle_timer_msg(self: &Rc<Self>, handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
             let mut runnables = self.main_receiver.clone().try_iter();
             while let Some(Ok(runnable)) = runnables.next() {
@@ -311,7 +311,7 @@ impl WindowsWindowInner {
         }
     }
 
-    fn handle_paint_msg(&self, handle: HWND) -> Option<isize> {
+    fn handle_paint_msg(self: &Rc<Self>, handle: HWND) -> Option<isize> {
         self.draw_window(handle, false)
     }
 
@@ -1328,7 +1328,7 @@ impl WindowsWindowInner {
     }
 
     fn handle_gpui_events(
-        &self,
+        self: &Rc<Self>,
         handle: HWND,
         message: u32,
         wparam: WPARAM,
@@ -1382,7 +1382,7 @@ impl WindowsWindowInner {
     }
 
     #[inline]
-    fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
+    fn draw_window(self: &Rc<Self>, handle: HWND, force_render: bool) -> Option<isize> {
         let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
             log::debug!("deferring re-entrant draw of window {handle:?}");
             if force_render {
@@ -1439,6 +1439,8 @@ impl WindowsWindowInner {
         }
         self.update_ime_enabled(handle);
         unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+        // BoltText: the first frame does not wait for that.
+        self.take_drops();
 
         Some(0)
     }

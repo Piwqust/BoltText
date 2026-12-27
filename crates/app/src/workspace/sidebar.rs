@@ -7,21 +7,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bolttext_core::folder;
 use gpui_kit::{
-    Animation, AnimationExt as _, ClickEvent, CursorStyle, DragMoveEvent, EventEmitter, FontWeight, KeyBinding,
-    MouseButton, ScrollStrategy, UniformListScrollHandle,
+    ClickEvent, CursorStyle, DragMoveEvent, EventEmitter, FontWeight, KeyBinding, MouseButton, ScrollStrategy,
+    UniformListScrollHandle,
     assets::IconName,
     component::{
-        Icon, Selectable as _, Sizable as _,
+        Sizable as _,
         input::{Input, InputEvent, InputState},
     },
-    ease_out_quint, uniform_list,
+    uniform_list,
 };
 
 use self::{found::Finding, tree::Tree};
 use super::*;
 use crate::{
+    controls::tool,
     glide::Glide,
-    ui::{file_icon, icon, marked},
+    motion::{Regroup, Touch, Touched as _},
+    ui::{arrow, file_icon, icon, marked},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,6 +50,8 @@ pub enum SidebarEvent {
     Move(PathBuf, PathBuf),
     Say(String),
     Do(Box<dyn gpui_kit::Action>),
+    /// The keys go back to the text.
+    Back,
 }
 
 /// An open file as the list shows it.
@@ -90,17 +94,28 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(crate::commands::here_for_good("ctrl-x"), tree::Cut, tree),
         KeyBinding::new(crate::commands::here_for_good("ctrl-v"), tree::Paste, tree),
         KeyBinding::new("escape", tree::Leave, Some("Tree > Input")),
+        KeyBinding::new("enter", tree::Name, Some("Tree > Input")),
         KeyBinding::new("escape", tree::Leave, tree),
+    ]);
+    let field = Some("Found > Input");
+    cx.bind_keys([
+        KeyBinding::new("down", found::Down, field),
+        KeyBinding::new("up", found::Up, field),
+        KeyBinding::new("pagedown", found::PageDown, field),
+        KeyBinding::new("pageup", found::PageUp, field),
+        KeyBinding::new("enter", found::Go, field),
+        KeyBinding::new("escape", found::Leave, field),
+        KeyBinding::new("escape", found::Leave, Some("Found")),
     ]);
 }
 
 impl Sidebar {
     pub fn new(folders: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search in folder", "Найти в папке")));
-        let events = cx.subscribe_in(&query, window, |this, _, event: &InputEvent, _, cx| match event {
-            InputEvent::Change => this.search(Duration::from_millis(250), cx),
-            InputEvent::PressEnter { .. } => this.search(Duration::ZERO, cx),
-            _ => {}
+        let events = cx.subscribe_in(&query, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search(Duration::from_millis(250), cx);
+            }
         });
         let mut this = Self {
             side: Side::Files,
@@ -126,6 +141,8 @@ impl Sidebar {
                 query.select_all(window, cx);
             });
             self.search(Duration::ZERO, cx);
+        } else {
+            self.focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -158,9 +175,10 @@ impl Sidebar {
                     .items_center()
                     .gap(u(6.0))
                     .rounded(u(6.0))
-                    .text_color(if file.active { look.accent } else { quiet(&look) })
+                    .text_color(if file.active { look.ink } else { quiet(&look) })
                     .when(file.preview, |row| row.italic())
-                    .hover(|row| row.bg(look.hover))
+                    .when(!file.active, |row| row.touched(&look, 6.0))
+                    .when(file.active, |row| row.bg(look.pressed))
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Close(id))),
@@ -176,7 +194,7 @@ impl Sidebar {
                             .items_center()
                             .justify_center()
                             .rounded(u(4.0))
-                            .hover(|cross| cross.bg(look.pressed))
+                            .touched(&look, 4.0)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 cx.emit(SidebarEvent::Close(id));
@@ -267,17 +285,25 @@ fn small_tool(
     tooltip: &'static str,
     cx: &mut Context<Sidebar>,
     act: impl Fn(&mut Sidebar, &mut Window, &mut Context<Sidebar>) + 'static,
-) -> Button {
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .icon(Icon::empty().path(name.path()))
-        .tooltip(tooltip)
-        .accessibility_label(tooltip)
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            act(this, window, cx);
-        }))
+) -> gpui_kit::base::Button {
+    tool(id, name, tooltip, false, cx).on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        act(this, window, cx);
+    }))
+}
+
+/// How far the ground of a line keeps from the edges of the panel.
+const AWAY: f32 = 6.0;
+
+/// What a line of the panel lies on: the shade under the pointer, or the ground of the one that is chosen.
+fn ground(chosen: Option<gpui_kit::Hsla>, look: &theme::Look) -> AnyElement {
+    match chosen {
+        Some(colour) => {
+            let place = div().absolute().top_0().bottom_0().left(u(AWAY)).right(u(AWAY));
+            place.rounded(u(6.0)).bg(colour).into_any_element()
+        }
+        None => Touch::new([look.hover, look.pressed], 6.0).away(AWAY, 0.0).into_any_element(),
+    }
 }
 
 impl Render for Sidebar {
@@ -291,7 +317,7 @@ impl Render for Sidebar {
                 let opened = list.then(|| self.opened_files(cx));
                 div().size_full().flex().flex_col().children(opened).child(self.folders(window, cx))
             }
-            Side::Search => self.finding_panel(cx),
+            Side::Search => self.finding_panel(window, cx),
         };
         div().size_full().text_size(u(13.0)).text_color(look.ink).child(body)
     }
@@ -309,45 +335,53 @@ impl Render for Edge {
 
 impl Workspace {
     /// The strip of icons and the panel, as they open and close. The title of the window runs over their top.
-    pub(super) fn side_of_window(&self, shown: Shown, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
-        let (open, zoom, moved) = (shown.sidebar, settings.interface_zoom, self.sidebar_moved);
+    /// `part`: how much of the panel is there.
+    pub(super) fn side_of_window(
+        &self,
+        part: f32,
+        shown: Shown,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let zoom = settings.interface_zoom;
         let (strip, width) = (RAIL * zoom, settings.sidebar_width * zoom);
-        let stays = settings.rail == Rail::Always;
-        let closed = if stays { strip } else { 0.0 };
-        if !open && moved == 0 {
-            // As it was left: nothing moves when the window opens.
-            return div()
-                .flex_none()
-                .h_full()
-                .bg(look(cx).chrome)
-                .when(stays, |side| side.child(self.rail(true, shown, cx)))
-                .into_any_element();
+        let closed = if settings.rail == Rail::Always { strip } else { 0.0 };
+        let edge = closed + (strip + width - closed) * part;
+        // The keys may belong to it before anything of it can be seen.
+        let is_there = shown.sidebar || part > 0.0;
+        if !is_there && edge == 0.0 {
+            return None;
         }
-        let whole = strip + width;
+        let look = look(cx).clone();
+        let panel = div().w(px(width)).h_full().pt(px(TITLE * zoom)).child(self.sidebar.clone());
         let inside = div()
-            .w(px(whole))
+            .w(px(strip + width))
             .h_full()
             .flex()
             .child(self.rail(true, shown, cx))
-            .child(div().w(px(width)).h_full().pt(px(TITLE * zoom)).child(self.sidebar.clone()));
-        let panel = div().flex_none().h_full().overflow_hidden().bg(look(cx).chrome).child(inside);
-        if moved == 0 {
-            return panel.w(px(whole)).into_any_element();
-        }
-        let motion = Animation::new(Duration::from_millis(170)).with_easing(ease_out_quint());
-        panel
-            .with_animation(("side", moved), motion, move |panel, part| {
-                let part = if open { part } else { 1.0 - part };
-                panel.w(px(closed + (whole - closed) * part))
-            })
-            .into_any_element()
+            .when(is_there, |inside| inside.child(panel));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                // Its line lies over the first points of the sheet.
+                .w(px(edge + 1.0))
+                .h_full()
+                .overflow_hidden()
+                .bg(look.chrome)
+                .border_r_1()
+                .border_color(look.line)
+                .child(inside),
+        )
     }
 
-    pub(super) fn sidebar_edge(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Where the panel can be taken to make it wider. `at`: its edge.
+    pub(super) fn sidebar_edge(&self, at: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .id("edge")
             .absolute()
-            .left(px(-5.0))
+            .left(px(at - 5.0))
             .top_0()
             .h_full()
             .w(px(9.0))
@@ -372,6 +406,7 @@ impl Workspace {
         });
         let opened = opened.collect();
         self.sidebar.update(cx, |sidebar, cx| sidebar.follow(opened, cx));
+        self.tell_folders(cx);
     }
 
     pub(super) fn sidebar_said(&mut self, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -390,6 +425,7 @@ impl Workspace {
             }
             SidebarEvent::ChooseFolder { add } => self.choose_folder(*add, window, cx),
             SidebarEvent::Folders => {
+                self.tell_folders(cx);
                 self.keep_soon(cx);
                 cx.notify();
             }
@@ -407,10 +443,12 @@ impl Workspace {
                 let body = t("You can restore it from the Recycle Bin.", "Из корзины это можно будет вернуть.");
                 let path = path.clone();
                 let act: Act = Rc::new(move |this, window, cx| this.recycle(&path, window, cx));
-                self.ask(title, body, vec![(t("Delete", "Удалить"), Weight::Danger, act)], window, cx);
+                // It can be taken back, so it is an answer like any other.
+                self.ask(title, body, vec![(t("Delete", "Удалить"), Weight::Main, act)], window, cx);
             }
             SidebarEvent::Say(text) => self.say(text.clone(), window, cx),
             SidebarEvent::Do(action) => window.dispatch_action(action.boxed_clone(), cx),
+            SidebarEvent::Back => self.focus_page(window, cx),
         }
     }
 }

@@ -1,12 +1,26 @@
 //! The quiet line under the text: where the caret is and how the file is written. MarkText has none; here one opens any
 //! file, so its encoding and its language are worth a glance.
 
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{Sizable as _, tooltip::Tooltip};
 
 use super::*;
+use crate::motion::Touched as _;
+
+/// In a narrow window not all has room. How many of `more` have, after what is `always` there: whatever is worth least stands
+/// last, and all of it can be found among the commands.
+fn fitting(room: f32, always: &[&str], more: &[&str]) -> usize {
+    let wide = |words: &&str| if words.is_empty() { 0.0 } else { words.chars().count() as f32 * 6.6 + 18.0 };
+    let mut taken = always.iter().map(wide).sum::<f32>() + 16.0;
+    let fits = |words: &&&str| {
+        taken += wide(words);
+        taken <= room
+    };
+    more.iter().take_while(fits).count()
+}
 
 impl Workspace {
-    pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// `room`: how wide it is in points of the interface. `slide`: how far its two ends are from their places.
+    pub(super) fn status_bar(&self, room: f32, slide: Slide, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let bar = div()
             .h(u(STATUS))
@@ -15,9 +29,14 @@ impl Workspace {
             .items_center()
             .justify_between()
             .px(u(8.0))
+            // The text goes under it on its way.
+            .relative()
+            .bg(look.paper)
             .text_size(u(11.5))
             .text_color(look.soft);
         let word = |text: String| div().px(u(8.0)).flex_none().child(text);
+        let left_end = || div().relative().left(px(slide.left)).flex();
+        let right_end = || div().relative().left(px(slide.right)).flex().items_center().gap(u(2.0));
         if let Some(name) = &self.opening {
             return bar.child(word(format!("{} {name}…", t("Opening", "Открываю"))));
         }
@@ -27,10 +46,21 @@ impl Workspace {
                 let (line, column) = editor.position();
                 let mut left =
                     vec![format!("{} {}, {} {column}", t("Ln", "Стр"), i18n::grouped(line), t("Col", "кол"))];
-                if editor.has_selection() {
+                if editor.caret_count() > 1 {
+                    left.push(i18n::count(
+                        editor.caret_count(),
+                        ["caret", "carets"],
+                        ["курсор", "курсора", "курсоров"],
+                    ));
+                } else if editor.has_selection() {
                     let letters = editor.stats().letters;
                     let letters = i18n::count(letters, ["character", "characters"], ["знак", "знака", "знаков"]);
-                    left.push(format!("{} {letters}", t("Selected", "Выделено")));
+                    // «Выделен 21 знак», but «Выделено 11 знаков».
+                    let one = editor.stats().letters % 10 == 1 && editor.stats().letters % 100 != 11;
+                    left.push(format!("{} {letters}", t("Selected", if one { "Выделен" } else { "Выделено" })));
+                }
+                if editor.is_filling() {
+                    left.push(t("Reading the rest of the file…", "Дочитываю файл…").into());
                 }
                 if editor.reading {
                     left.push(t("Reading mode", "Режим чтения").into());
@@ -44,18 +74,32 @@ impl Workspace {
                     if editor.is_live() {
                         t("Formatted", "С оформлением")
                     } else {
-                        t("Source", "Исходник")
+                        t("Source", "Исходный текст")
                     }
                 });
                 let charset = if charset.bom && charset.is_utf8() { "UTF-8 BOM" } else { charset.name() };
-                let item = |id: &'static str, label: &'static str, tooltip: &'static str| {
-                    Button::new(id).ghost().xsmall().label(label).tooltip(tooltip).text_color(look.soft)
+                let always: Vec<&str> = left.iter().map(String::as_str).chain([language]).collect();
+                let fitting = fitting(room, &always, &[mode.unwrap_or_default(), charset, ending.name()]);
+                let mode = mode.filter(|_| fitting > 0);
+                let charset = (fitting > 1).then_some(charset);
+                let ending = (fitting > 2).then_some(ending);
+                let item = |id: &'static str, label: &'static str, hint: &'static str| {
+                    let edge = look.edge();
+                    gpui_kit::base::Button::new(id)
+                        .h(u(20.0))
+                        .px(u(7.0))
+                        .rounded(u(5.0))
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black())
+                        .focus_visible(move |item| item.border_color(edge))
+                        .touched(&look, 4.0)
+                        .hover(|item| item.text_color(look.ink))
+                        .child(label)
+                        .accessibility_label(format!("{hint}: {label}"))
+                        .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
                 };
-                bar.child(div().flex().children(left.into_iter().map(word))).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(u(2.0))
+                bar.child(left_end().children(left.into_iter().map(word))).child(
+                    right_end()
                         .children(mode.map(|mode| {
                             item(
                                 "mode",
@@ -67,27 +111,19 @@ impl Workspace {
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_live(cx)))
                         }))
-                        .child(item("charset", charset, t("Encoding", "Кодировка")).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.open_palette(Mode::Charsets, window, cx);
-                            },
-                        )))
-                        .child(
-                            item(
-                                "ending",
-                                ending.name(),
-                                t("Line endings: switch between LF and CRLF", "Концы строк: переключить LF и CRLF"),
+                        .children(charset.map(|charset| {
+                            item("charset", charset, t("Encoding", "Кодировка")).on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.open_palette(Mode::Charsets, window, cx);
+                                },
+                            ))
+                        }))
+                        .children(ending.map(|ending| {
+                            // A click changes nothing yet: how a file is written is not to be changed by a hand that slips.
+                            item("ending", ending.name(), t("Line endings", "Концы строк")).on_click(
+                                cx.listener(|this, _, window, cx| this.open_palette(Mode::Endings, window, cx)),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let Some(editor) = this.editor().cloned() else { return };
-                                let next = if editor.read(cx).file.ending == LineEnding::Lf {
-                                    LineEnding::CrLf
-                                } else {
-                                    LineEnding::Lf
-                                };
-                                editor.update(cx, |editor, cx| editor.set_written(None, Some(next), cx));
-                            })),
-                        )
+                        }))
                         .child(item("language", language, t("File type", "Тип файла")).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.open_palette(Mode::Languages, window, cx);
@@ -98,9 +134,14 @@ impl Workspace {
             Some(Page::Bytes(view)) => {
                 let size = i18n::count(view.read(cx).len() as usize, ["byte", "bytes"], ["байт", "байта", "байт"]);
                 bar.child(
-                    div()
-                        .flex()
-                        .child(word(t("Not a text file. Showing raw bytes", "Это не текст, показаны байты").into()))
+                    left_end()
+                        .min_w_0()
+                        .child(
+                            word(t("Not a text file. Showing raw bytes", "Это не текст, показаны байты").into())
+                                .flex_shrink(1.0)
+                                .min_w_0()
+                                .truncate(),
+                        )
                         .child(word(size)),
                 )
                 .child(
@@ -117,5 +158,21 @@ impl Workspace {
             }
             _ => bar,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_window_says_less() {
+        let count = |room: f32| fitting(room, &["Стр 1, кол 1", "Markdown"], &["С оформлением", "UTF-8", "CRLF"]);
+        assert_eq!((count(900.0), count(420.0), count(330.0), count(200.0)), (3, 3, 1, 0));
+        assert_eq!(
+            fitting(330.0, &["Стр 1, кол 1", "Rust"], &["", "UTF-8", "LF"]),
+            3,
+            "code has no two ways to be seen"
+        );
     }
 }

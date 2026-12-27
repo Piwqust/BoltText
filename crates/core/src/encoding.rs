@@ -30,6 +30,18 @@ pub struct Charset {
     pub kept: bool,
 }
 
+/// What a letter is made of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Unit {
+    /// Every byte is one.
+    Byte,
+    Utf8,
+    /// UTF-16.
+    Pair {
+        big: bool,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Known(&'static Encoding),
@@ -121,7 +133,50 @@ impl Charset {
         Self { bom: !mark.is_empty() && bytes.starts_with(mark), ..self }
     }
 
-    fn mark(&self) -> &'static [u8] {
+    /// How a text in this encoding can be cut without tearing a letter apart. None: that cannot be told without reading it
+    /// from its beginning.
+    pub(crate) fn unit(&self) -> Option<Unit> {
+        match self.kind {
+            Kind::Known(e) if e == UTF_8 => Some(Unit::Utf8),
+            Kind::Known(e) => e.is_single_byte().then_some(Unit::Byte),
+            Kind::Utf16 { big } => Some(Unit::Pair { big }),
+            Kind::Utf32 { .. } => None,
+        }
+    }
+
+    /// The text of these bytes, if every one of them is a letter and none looks like a sign that stands for a byte. `room`
+    /// is used for it where the bytes are not the text already: it is there for the next ones too, and new memory costs more
+    /// than the letters.
+    pub(crate) fn decode_plain<'a>(&self, bytes: &'a [u8], room: &'a mut String) -> Option<&'a str> {
+        let encoding = match self.kind {
+            Kind::Known(e) if e == UTF_8 => {
+                return std::str::from_utf8(bytes).ok().filter(|text| find_kept(text).is_none());
+            }
+            Kind::Known(e) => e,
+            Kind::Utf16 { big: true } => encoding_rs::UTF_16BE,
+            Kind::Utf16 { big: false } => encoding_rs::UTF_16LE,
+            Kind::Utf32 { .. } => return None,
+        };
+        let mut decoder = encoding.new_decoder_without_bom_handling();
+        room.clear();
+        room.reserve(decoder.max_utf8_buffer_length_without_replacement(bytes.len())?);
+        let (result, _) = decoder.decode_to_string_without_replacement(bytes, room, true);
+        (result == DecoderResult::InputEmpty && find_kept(room).is_none()).then_some(room)
+    }
+
+    /// The text of the first bytes of a file, which may end in the middle of a letter. None: they are not plain.
+    pub(crate) fn decode_beginning(&self, bytes: &[u8]) -> Option<String> {
+        let mark = self.mark();
+        let bytes = if bytes.starts_with(mark) { &bytes[mark.len()..] } else { bytes };
+        let unit = self.unit()?;
+        (0..4).find_map(|cut| {
+            let whole = !matches!(unit, Unit::Pair { .. }) || (bytes.len() - cut.min(bytes.len())).is_multiple_of(2);
+            let part = bytes.get(..bytes.len().checked_sub(cut)?)?;
+            self.decode_plain(part, &mut String::new()).filter(|_| whole).map(String::from)
+        })
+    }
+
+    pub(crate) fn mark(&self) -> &'static [u8] {
         match self.kind {
             _ if !self.bom => &[],
             Kind::Known(e) if e == UTF_8 => &[0xEF, 0xBB, 0xBF],
@@ -156,10 +211,20 @@ impl Charset {
             return Some(Self::UTF8);
         }
         let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
-        detector.feed(&bytes[..bytes.len().min(1 << 20)], bytes.len() <= 1 << 20);
+        let enough = enough_letters(bytes);
+        detector.feed(enough, enough.len() == bytes.len());
         let home = home.filter(|h| h.bytes().all(|b| b.is_ascii_lowercase()));
         let guess = detector.guess(home.map(str::as_bytes), Utf8Detection::Deny);
         Some(Self { kind: Kind::Known(guess), bom: false, kept: false })
+    }
+
+    /// The same from the first bytes of a large file, where they say enough: all of it is this, or the file is not plain.
+    /// What was guessed from old letters has to be looked at as a whole.
+    pub(crate) fn detect_plain(head: &[u8]) -> Option<Self> {
+        if head.starts_with(&[0xFF, 0xFE, 0, 0]) {
+            return None;
+        }
+        Self::detect(head, None).filter(|c| c.is_utf8() || matches!(c.kind, Kind::Utf16 { .. }))
     }
 
     /// Whether the first bytes of a file look like text. Cheap enough for a list of files.
@@ -424,6 +489,22 @@ fn is_binary(sample: &[u8]) -> bool {
     odd * 20 > sample.len()
 }
 
+/// As much from the beginning as is needed to guess an old encoding: some pages of letters that are not English. A log may
+/// have few of them, and it takes a tenth of a second to look at a megabyte.
+fn enough_letters(bytes: &[u8]) -> &[u8] {
+    const LETTERS: usize = 16 * 1024;
+    const PIECE: usize = 4096;
+    let (mut letters, mut end) = (0, 0);
+    for piece in bytes[..bytes.len().min(1 << 20)].chunks(PIECE) {
+        letters += piece.iter().filter(|b| **b >= 0x80).count();
+        end += piece.len();
+        if letters >= LETTERS {
+            break;
+        }
+    }
+    &bytes[..end]
+}
+
 /// UTF-8, but the last letter may be cut.
 fn is_utf8_so_far(sample: &[u8]) -> bool {
     std::str::from_utf8(sample).map_or_else(|error| error.error_len().is_none(), |_| true)
@@ -476,19 +557,23 @@ impl LineEnding {
         if cfg!(windows) { Self::CrLf } else { Self::Lf }
     }
 
-    /// The text with "\n" at the end of its lines, and what stood there.
-    pub fn take(text: String) -> (String, Option<Self>) {
+    /// How many lines of a text end with LF alone, with CRLF, and with CR alone.
+    pub(crate) fn count(text: &str) -> (usize, usize, usize) {
         let bytes = text.as_bytes();
-        let (mut lf, mut crlf, mut cr) = (0usize, 0usize, 0usize);
-        for at in memchr::memchr2_iter(b'\r', b'\n', bytes) {
-            match bytes[at] {
-                b'\r' if bytes.get(at + 1) == Some(&b'\n') => crlf += 1,
-                b'\r' => cr += 1,
-                _ if at > 0 && bytes[at - 1] == b'\r' => {}
-                _ => lf += 1,
+        let all = memchr::memchr_iter(b'\n', bytes).count();
+        let (mut crlf, mut cr) = (0, 0);
+        for at in memchr::memchr_iter(b'\r', bytes) {
+            match bytes.get(at + 1) {
+                Some(b'\n') => crlf += 1,
+                _ => cr += 1,
             }
         }
-        match (lf, crlf, cr) {
+        (all - crlf, crlf, cr)
+    }
+
+    /// The text with "\n" at the end of its lines, and what stood there.
+    pub fn take(text: String) -> (String, Option<Self>) {
+        match Self::count(&text) {
             (0, 0, 0) => (text, None),
             (_, 0, 0) => (text, Some(Self::Lf)),
             (0, _, 0) => (without_cr(text), Some(Self::CrLf)),

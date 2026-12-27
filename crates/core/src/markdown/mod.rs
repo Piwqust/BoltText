@@ -7,14 +7,17 @@ mod blocks;
 mod own;
 mod parse;
 mod tags;
+mod tasks;
+mod words;
 
 use std::ops::Range;
 
 pub use blocks::{Block, BlockKind, List, ListKind, offset};
 
-pub(crate) use own::{formulas, front};
+pub(crate) use own::{doubled, formulas, front, undoubled};
 pub(crate) use parse::{address_end, options as parse_options};
 pub use parse::{parse, parse_with};
+pub use tasks::Tasks;
 
 use ropey::Rope;
 
@@ -32,11 +35,13 @@ pub struct Syntax {
     pub alerts: bool,
     /// Tags do what they say. Otherwise they are text like any other.
     pub html: bool,
+    /// `[[Note]]`, `[[Note|words]]`
+    pub wiki: bool,
 }
 
 impl Default for Syntax {
     fn default() -> Self {
-        Self { sub_sup: false, highlight: true, footnotes: true, math: true, alerts: true, html: true }
+        Self { sub_sup: false, highlight: true, footnotes: true, math: true, alerts: true, html: true, wiki: true }
     }
 }
 
@@ -147,7 +152,7 @@ pub enum InlineKind {
     Emphasis,
     Strike,
     Code,
-    /// The number of its address in [`Doc::urls`].
+    /// The number of its address in [`Doc::urls`]. That of `[[Note]]` keeps its brackets, see [`crate::links::call`].
     Link(u32),
     Image(u32),
     /// An address in the text without any marks.
@@ -594,6 +599,30 @@ mod tests {
     }
 
     #[test]
+    fn notes_are_called_by_their_names() {
+        use InlineKind::*;
+        let of = |text: &str| {
+            let doc = parse(text);
+            let one = |i: &Inline| match i.kind {
+                Link(url) | Image(url) => Some(format!("{} = {}", &text[i.inside()], doc.urls[url as usize])),
+                _ => None,
+            };
+            doc.inlines(0).iter().filter_map(one).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(of("a [[План]] b"), "План = [[План]]");
+        assert_eq!(of("[[План#Два слова|вот *он*]]"), "вот *он* = [[План#Два слова]]");
+        assert_eq!(of("[[План|]] [[#A]]"), "План = [[План]], #A = [[#A]]", "without words the name is shown");
+        assert_eq!(of("![[a b.png|300]] ![[План]]"), "300 = a%20b.png, План = [[План]]");
+        assert_eq!(of("| [[План\\|он]] | [[a]] |\n|-|-|"), "он = [[План]], a = [[a]]");
+        assert_eq!(of("[[1]](https://a.b) [[2]](c.md \"t\")"), "[1] = https://a.b, [2] = c.md");
+        assert_eq!(of("[[Да]](так думаю) [[Нет]](нет)"), "Да = [[Да]], Нет = [[Нет]]");
+        assert_eq!(of("`[[a]]` $[[b]]$ \\[[c]] [[]] [[ ]] [[1, 2], [3, 4]]"), "");
+        assert_eq!(parse("# [[1]](a.md) и [[Б|в]]").headings[0].title, "[1] и в");
+        let without = parse_with("[[a]]", Syntax { wiki: false, ..Syntax::default() });
+        assert!(without.inlines(0).is_empty());
+    }
+
+    #[test]
     fn a_mark_over_two_lines_is_in_both() {
         let text = "> **one\n> two** x";
         let doc = parse(text);
@@ -804,7 +833,7 @@ mod tests {
 
     #[test]
     fn any_mixture_of_marks_is_read() {
-        const PIECES: [&str; 72] = [
+        const PIECES: [&str; 74] = [
             "\n",
             "\n",
             "\n",
@@ -855,6 +884,8 @@ mod tests {
             "[a]: b\n",
             "[[",
             "]]",
+            "![[",
+            "]](a.b)",
             "|",
             "|-|-|\n",
             "| a | b |\n",
@@ -888,6 +919,7 @@ mod tests {
                 .map(|_| if next(3) == 0 { WORDS[next(WORDS.len())] } else { some[next(some.len())] })
                 .collect();
             let all = Syntax { sub_sup: seed % 3 == 0, html: seed % 5 != 0, math: seed % 7 != 0, ..Syntax::default() };
+            let all = Syntax { wiki: seed % 11 != 0, ..all };
             let doc = parse_with(&text, all);
             check(&doc, &text);
             for line in 0..doc.lines.len() {
@@ -934,10 +966,14 @@ mod tests {
     #[test]
     fn nothing_takes_forever() {
         let many = |piece: &str, count: usize| piece.repeat(count);
-        let texts: [(&str, &dyn Fn(usize) -> String); 27] = [
+        let texts: [(&str, &dyn Fn(usize) -> String); 31] = [
             ("[", &|n| many("[", n)),
             ("[a](", &|n| many("[a](", n)),
             ("![[", &|n| many("![[", n)),
+            ("[[a|b]]", &|n| many("[[a|b]] ", n / 4)),
+            ("[[a]](b.c)", &|n| many("[[a]](b.c)", n / 4)),
+            ("]](", &|n| many("]](", n)),
+            ("[[a]](", &|n| many("[[a]](", n)),
             ("*a ", &|n| many("*a ", n)),
             ("*a\n nested", &|n| many("*a\n", n) + &many("*", n)),
             ("**a **", &|n| many("**a _b ", n)),
@@ -981,14 +1017,28 @@ mod tests {
                 let read = least(&|| drop(parse_with(&text, syntax)));
                 (read, least(&|| drop(crate::html::piece(&text, &body))))
             };
-            let (small, large) = (time(8_000), time(32_000));
-            println!("{name:12} read {:8.1} {:8.1} ms, as HTML {:8.1} {:8.1} ms", small.0, large.0, small.1, large.1);
-            for (what, small, large) in [("read", small.0, large.0), ("html", small.1, large.1)] {
-                // Four times the text: under eight times the time, unless it is nothing at all.
-                if large > 60.0 && large > small * 9.0 || large > 1500.0 {
-                    slow.push(format!("{name}, {what}: {small:.0} ms, then {large:.0} ms"));
+            // Four times the text: under eight times the time, unless it is nothing at all.
+            let is_slow = |small: f64, large: f64| large > 60.0 && large > small * 9.0 || large > 1500.0;
+            let measured = || {
+                let (small, large) = (time(8_000), time(32_000));
+                println!(
+                    "{name:12} read {:8.1} {:8.1} ms, as HTML {:8.1} {:8.1} ms",
+                    small.0, large.0, small.1, large.1
+                );
+                let both = [("read", small.0, large.0), ("html", small.1, large.1)];
+                both.into_iter()
+                    .filter(|(_, small, large)| is_slow(*small, *large))
+                    .map(|(what, small, large)| format!("{name}, {what}: {small:.0} ms, then {large:.0} ms"))
+                    .collect::<Vec<_>>()
+            };
+            // The computer may have been busy with something else. What is slow is slow every time.
+            let mut found = measured();
+            for _ in 0..3 {
+                if !found.is_empty() {
+                    found = measured();
                 }
             }
+            slow.extend(found);
         }
         assert!(slow.is_empty(), "{slow:#?}");
     }

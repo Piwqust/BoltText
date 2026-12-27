@@ -1,16 +1,13 @@
 //! The line at the top: the menu, how much is written, where the file is, and the buttons of the window. It has no
 //! ground of its own; empty parts of it move the window.
 
-use gpui_kit::{
-    FontWeight,
-    assets::IconName,
-    component::{Sizable as _, switch::Switch, tooltip::Tooltip},
-};
+use gpui_kit::{FontWeight, assets::IconName, component::tooltip::Tooltip};
 
 use super::*;
 use crate::{
     commands,
     frame::{self, Side},
+    motion::Touched as _,
     ui::icon,
     win,
 };
@@ -88,8 +85,10 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .rounded(u(7.0))
-                    .hover(|button| button.bg(look.hover))
-                    .when(self.menu.is_some(), |button| button.bg(look.pressed))
+                    .map(|button| match self.menu.is_some() {
+                        true => button.bg(look.pressed),
+                        false => button.touched(&look, 7.0),
+                    })
                     .child(icon(IconName::Menu, 17.0).text_color(look.soft)),
             )
             .when(self.menu.is_none(), |button| {
@@ -107,7 +106,7 @@ impl Workspace {
                 .child(frame::buttons(Side::Left, true, desk::close, window, cx))
                 .children(frame::strip(lead))
                 .when(!cfg!(target_os = "macos"), |line| line.child(menu))
-                .children(self.counter(cx))
+                .children(self.counter(window, cx))
                 .child(div().flex_1())
                 .child(frame::buttons(Side::Right, true, desk::close, window, cx)),
         )
@@ -191,27 +190,35 @@ impl Workspace {
         )
     }
 
-    /// The numbers a click goes through, each with its name.
+    /// The numbers a click goes through, each with its name. The tasks only where somebody looks at them: to count them all
+    /// lines of the text are gone through.
     fn numbers(&self, cx: &App) -> Option<Vec<(&'static str, String)>> {
-        let editor = self.editor()?.read(cx);
+        let editor = self.editor().map(|editor| editor.read(cx)).filter(|editor| !editor.is_filling())?;
         let stats = editor.stats();
         let all = editor.rope().len_lines(ropey::LineType::LF);
         let lines = if editor.has_selection() { stats.lines } else { all };
-        Some(vec![
+        let mut numbers = vec![
             (t("Words", "Слова"), i18n::count(stats.words, ["word", "words"], ["слово", "слова", "слов"])),
             (
                 t("Characters", "Знаки"),
                 i18n::count(stats.letters, ["character", "characters"], ["знак", "знака", "знаков"]),
             ),
             (t("Lines", "Строки"), i18n::count(lines, ["line", "lines"], ["строка", "строки", "строк"])),
-        ])
+        ];
+        let with_tasks = self.counts.card || self.counts.which >= numbers.len();
+        numbers.extend(with_tasks.then(|| editor.tasks()).flatten().map(|(done, all)| {
+            let all = i18n::count(all, ["task", "tasks"], ["задачи", "задач", "задач"]);
+            (t("Tasks", "Задачи"), format!("{} {} {all}", i18n::grouped(done), t("of", "из")))
+        }));
+        Some(numbers)
     }
 
-    fn counter(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn counter(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let look = look(cx).clone();
         let numbers = self.numbers(cx)?;
         let selected = self.editor().is_some_and(|e| e.read(cx).has_selection());
         let number = numbers[self.counts.which % numbers.len()].1.clone();
+        let card = motion::over("counts", self.counts.card.then_some(()), window, cx);
         Some(
             div()
                 .relative()
@@ -225,25 +232,19 @@ impl Workspace {
                         .items_center()
                         .rounded(u(6.0))
                         .text_size(u(12.5))
-                        .text_color(if selected { look.accent } else { look.soft })
-                        .hover(|counter| counter.bg(look.hover).text_color(look.ink))
+                        .text_color(if selected { look.ink } else { look.soft })
                         .when(self.counts.card, |counter| counter.bg(look.pressed))
+                        .when(!self.counts.card, |counter| counter.touched(&look, 6.0))
+                        .hover(|counter| counter.text_color(look.ink))
                         .on_hover(cx.listener(|this, over: &bool, _, _| this.counts.over = *over))
                         .on_click(cx.listener(|this, _, _, cx| this.turn_card(cx)))
                         .child(number),
                 )
-                .when(self.counts.card, |counter| {
-                    counter.child(
-                        gpui_kit::deferred(
-                            div()
-                                .absolute()
-                                .top(u(26.0))
-                                .left_0()
-                                .child(menu::appear("counts", self.card(numbers, cx))),
-                        )
-                        .with_priority(1),
-                    )
-                }),
+                .children(card.map(|over| {
+                    let card = menu::floating(over.part, over.leaves, self.card(numbers, window, cx));
+                    let card = card.shadow(look.shadow_of(over.part));
+                    gpui_kit::deferred(div().absolute().top(u(26.0)).left_0().child(card)).with_priority(1)
+                })),
         )
     }
 
@@ -271,10 +272,20 @@ impl Workspace {
         }));
     }
 
-    fn card(&self, numbers: Vec<(&'static str, String)>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn card(
+        &self,
+        numbers: Vec<(&'static str, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let look = look(cx).clone();
-        let row = |name: &'static str, value: String| {
+        let this = cx.entity().downgrade();
+        let flip = move |_: bool, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.toggle_reading(cx));
+        };
+        let row = |name: &'static str, value: String, answers: bool| {
             div()
+                .when(answers, |row| row.touched(&look, 6.0))
                 .h(u(28.0))
                 .flex()
                 .items_center()
@@ -291,13 +302,12 @@ impl Workspace {
         let which = self.counts.which % numbers.len().max(1);
         // The one with the mark stands in the title; a click chooses another.
         let numbers = numbers.into_iter().enumerate().map(|(n, (name, value))| {
-            row(name, bare(value))
+            row(name, bare(value), true)
                 .id(("number", n))
                 .mx(u(-8.0))
                 .px(u(8.0))
                 .rounded(u(6.0))
                 .cursor_pointer()
-                .hover(|row| row.bg(look.hover))
                 .when(n == which, |row| row.text_color(look.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     (this.counts.which, this.counts.card) = (n, false);
@@ -313,11 +323,10 @@ impl Workspace {
             .w(u(264.0))
             .px(u(14.0))
             .py(u(10.0))
-            .rounded(u(10.0))
+            .rounded(u(menu::CARD))
             .bg(look.raised)
             .border_1()
             .border_color(look.line)
-            .shadow(look.shadow())
             .text_size(u(13.0))
             .text_color(look.ink)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -333,13 +342,13 @@ impl Workspace {
             }))
             .children(numbers)
             .children(minutes.map(|minutes| {
-                row(t("Reading time", "Время чтения"), format!("{} {}", minutes.max(1), t("min", "мин")))
+                row(t("Reading time", "Время чтения"), format!("{} {}", minutes.max(1), t("min", "мин")), false)
             }))
             .children(dates.into_iter().flat_map(|[created, modified]| {
                 let mut rows = vec![line().into_any_element()];
                 let named = [(t("Created", "Создан"), created), (t("Modified", "Изменён"), modified)];
                 rows.extend(
-                    named.into_iter().filter_map(|(name, time)| Some(row(name, date(time?)).into_any_element())),
+                    named.into_iter().filter_map(|(name, time)| Some(row(name, date(time?), false).into_any_element())),
                 );
                 rows
             }))
@@ -351,12 +360,7 @@ impl Workspace {
                     .items_center()
                     .justify_between()
                     .child(div().text_color(look.soft).child(t("Reading mode", "Режим чтения")))
-                    .child(
-                        Switch::new("reading")
-                            .checked(reading)
-                            .small()
-                            .on_click(cx.listener(|this, _: &bool, _, cx| this.toggle_reading(cx))),
-                    ),
+                    .child(crate::controls::switch("reading", reading, flip, window, cx)),
             )
     }
 }

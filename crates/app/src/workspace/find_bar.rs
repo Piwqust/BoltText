@@ -5,14 +5,15 @@ use gpui_kit::{
     EventEmitter, KeyBinding,
     assets::IconName,
     component::{
-        Icon, Selectable as _, Sizable as _,
+        Sizable as _,
         input::{Input, InputEvent, InputState},
     },
 };
 
 use super::*;
+use crate::controls::tool;
 
-actions!(find_bar, [Next, Previous, ReplaceOne, ReplaceEvery, Close]);
+actions!(find_bar, [Next, Previous, ReplaceOne, ReplaceEvery, ToReplace, ToFind, Close]);
 
 pub struct Closed;
 
@@ -22,9 +23,14 @@ pub struct FindBar {
     text: Entity<InputState>,
     with: Entity<InputState>,
     replace: bool,
+    /// How wide the text under it is, in points of the interface.
+    room: f32,
     case: bool,
     word: bool,
     regex: bool,
+    /// What it said last, and whether that is bad news. It says so until it is gone.
+    told: (String, bool),
+    leaves: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -38,6 +44,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-enter", Previous, find),
         KeyBinding::new("up", Previous, find),
         KeyBinding::new("escape", Close, find),
+        // From one field to the other; the buttons come after both.
+        KeyBinding::new("tab", ToReplace, find),
+        KeyBinding::new("shift-tab", ToFind, with),
         KeyBinding::new("enter", ReplaceOne, with),
         KeyBinding::new(crate::commands::here_for_good("ctrl-enter"), ReplaceEvery, with),
         KeyBinding::new("escape", Close, with),
@@ -45,8 +54,11 @@ pub fn bind(cx: &mut App) {
 }
 
 impl FindBar {
-    pub fn new(editor: Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder(t("Find", "Найти")));
+    /// `last`: what was looked for the last time.
+    pub fn new(editor: Entity<Editor>, last: Option<&Query>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let last = last.cloned().unwrap_or_default();
+        let text =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("Find", "Найти")).default_value(last.text.clone()));
         let with = cx.new(|cx| InputState::new(window, cx).placeholder(t("Replace with", "Заменить на")));
         let subscriptions = vec![cx.subscribe_in(&text, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -60,16 +72,21 @@ impl FindBar {
             text,
             with,
             replace: false,
-            case: false,
-            word: false,
-            regex: false,
+            room: f32::MAX,
+            case: last.case,
+            word: last.word,
+            regex: last.regex,
+            told: Default::default(),
+            leaves: false,
             _subscriptions: subscriptions,
         }
     }
 
     pub fn open(&mut self, editor: Entity<Editor>, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.replace = replace;
-        let selected = editor.read(cx).selected_text();
+        // The place that was found is selected too. It is not what somebody wants to look for now: that stands in the field.
+        let selected =
+            Some(editor.read(cx)).filter(|e| !e.is_at_found()).map(|e| e.selected_text()).unwrap_or_default();
         self._watch = cx.observe(&editor, |_, _, cx| cx.notify());
         self.editor = editor;
         // What is selected is what is looked for, if it is one line.
@@ -91,9 +108,28 @@ impl FindBar {
         }
     }
 
+    /// What is being looked for, if anything.
+    pub fn query(&self, cx: &App) -> Option<Query> {
+        let text = self.text.read(cx).value().to_string();
+        (!text.is_empty()).then_some(Query { text, case: self.case, word: self.word, regex: self.regex })
+    }
+
+    /// It is on its way out.
+    pub fn leave(&mut self) {
+        self.leaves = true;
+    }
+
+    pub fn set_room(&mut self, room: f32) {
+        self.room = room;
+    }
+
+    /// How much of the text it lies over, in points of the interface.
+    pub fn height(&self) -> f32 {
+        if self.replace { 104.0 } else { 64.0 }
+    }
+
     fn search(&mut self, cx: &mut Context<Self>) {
-        let query =
-            Query { text: self.text.read(cx).value().to_string(), case: self.case, word: self.word, regex: self.regex };
+        let query = self.query(cx).unwrap_or_default();
         if self.editor.read(cx).query != query {
             self.editor.update(cx, |editor, cx| editor.find(query, cx));
         }
@@ -117,13 +153,11 @@ impl FindBar {
         on: bool,
         cx: &mut Context<Self>,
         flip: fn(&mut Self),
-    ) -> Button {
-        Button::new(id).ghost().xsmall().icon(Icon::empty().path(name.path())).tooltip(tooltip).selected(on).on_click(
-            cx.listener(move |this, _, _, cx| {
-                flip(this);
-                this.search(cx);
-            }),
-        )
+    ) -> gpui_kit::base::Button {
+        tool(id, name, tooltip, on, cx).on_click(cx.listener(move |this, _, _, cx| {
+            flip(this);
+            this.search(cx);
+        }))
     }
 }
 
@@ -138,12 +172,22 @@ impl Render for FindBar {
             (Some(_), ..) => t("invalid pattern", "ошибка в выражении").to_string(),
             _ if empty => String::new(),
             _ if finding => t("searching…", "ищу…").to_string(),
+            (_, _, 0) if editor.replaced().is_some() => {
+                let count = editor.replaced().unwrap_or_default();
+                format!("{} {}", t("replaced:", "заменено:"), i18n::grouped(count))
+            }
             (_, _, 0) => t("no matches", "не найдено").to_string(),
             (_, Some(now), count) => format!("{} / {}", i18n::grouped(now + 1), i18n::grouped(count)),
             (_, None, count) => i18n::grouped(count),
         };
-        let bad = error.is_some() || (count == 0 && !empty && !finding);
+        let bad = error.is_some() || (count == 0 && !empty && !finding && editor.replaced().is_none());
+        if !self.leaves {
+            self.told = (told, bad);
+        }
+        let (told, bad) = self.told.clone();
         let field = |input: &Entity<InputState>| Input::new(input).appearance(false).small();
+        // What gives way in a narrow window: first the switches, then the arrows, which have keys. What is typed never does.
+        let (switches, arrows) = (self.room >= 340.0, self.room >= 240.0);
         let frame = || {
             div()
                 .h(u(32.0))
@@ -157,21 +201,30 @@ impl Render for FindBar {
         };
         div()
             .occlude()
-            .w(u(430.0))
+            .w_full()
             .p(u(8.0))
             .flex()
             .flex_col()
             .gap(u(6.0))
-            .rounded(u(11.0))
+            .rounded(u(CARD))
             .bg(look.raised)
             .border_1()
             .border_color(look.line)
-            .shadow(look.shadow())
             .text_size(u(13.0))
             .on_action(cx.listener(|this, _: &Next, _, cx| this.step(true, cx)))
             .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &ReplaceOne, _, cx| this.put(false, cx)))
             .on_action(cx.listener(|this, _: &ReplaceEvery, _, cx| this.put(true, cx)))
+            .on_action(cx.listener(|this, _: &ToReplace, window, cx| {
+                if this.replace {
+                    this.with.update(cx, |with, cx| with.focus(window, cx));
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &ToFind, window, cx| this.text.update(cx, |text, cx| text.focus(window, cx))),
+            )
             .on_action(cx.listener(|_, _: &Close, _, cx| cx.emit(Closed)))
             .child(
                 div()
@@ -192,53 +245,48 @@ impl Render for FindBar {
                                     .text_color(if bad { look.red } else { look.soft })
                                     .child(told),
                             )
-                            .child(self.switch(
-                                "case",
-                                IconName::CaseSensitive,
-                                t("Match case", "Учитывать регистр"),
-                                self.case,
-                                cx,
-                                |s| s.case = !s.case,
-                            ))
-                            .child(self.switch(
-                                "word",
-                                IconName::WholeWord,
-                                t("Whole words", "Слово целиком"),
-                                self.word,
-                                cx,
-                                |s| s.word = !s.word,
-                            ))
-                            .child(self.switch(
-                                "regex",
-                                IconName::Asterisk,
-                                t("Regular expression", "Регулярное выражение"),
-                                self.regex,
-                                cx,
-                                |s| s.regex = !s.regex,
-                            )),
+                            .when(switches || self.case, |field| {
+                                field.child(self.switch(
+                                    "case",
+                                    IconName::CaseSensitive,
+                                    t("Match case", "Учитывать регистр"),
+                                    self.case,
+                                    cx,
+                                    |s| s.case = !s.case,
+                                ))
+                            })
+                            .when(switches || self.word, |field| {
+                                field.child(self.switch(
+                                    "word",
+                                    IconName::WholeWord,
+                                    t("Whole words", "Слово целиком"),
+                                    self.word,
+                                    cx,
+                                    |s| s.word = !s.word,
+                                ))
+                            })
+                            .when(switches || self.regex, |field| {
+                                field.child(self.switch(
+                                    "regex",
+                                    IconName::Regex,
+                                    t("Regular expression", "Регулярное выражение"),
+                                    self.regex,
+                                    cx,
+                                    |s| s.regex = !s.regex,
+                                ))
+                            }),
                     )
+                    .children(arrows.then(|| {
+                        let hint = t("Previous (Shift+Enter)", "Предыдущее (Shift+Enter)");
+                        tool("previous", IconName::ArrowUp, hint, false, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.step(false, cx)))
+                    }))
+                    .children(arrows.then(|| {
+                        tool("next", IconName::ArrowDown, t("Next (Enter)", "Следующее (Enter)"), false, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.step(true, cx)))
+                    }))
                     .child(
-                        Button::new("previous")
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::empty().path(IconName::ArrowUp.path()))
-                            .tooltip(t("Previous (Shift+Enter)", "Предыдущее (Shift+Enter)"))
-                            .on_click(cx.listener(|this, _, _, cx| this.step(false, cx))),
-                    )
-                    .child(
-                        Button::new("next")
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::empty().path(IconName::ArrowDown.path()))
-                            .tooltip(t("Next (Enter)", "Следующее (Enter)"))
-                            .on_click(cx.listener(|this, _, _, cx| this.step(true, cx))),
-                    )
-                    .child(
-                        Button::new("close")
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::empty().path(IconName::X.path()))
-                            .tooltip(t("Close (Esc)", "Закрыть (Esc)"))
+                        tool("close", IconName::X, t("Close (Esc)", "Закрыть (Esc)"), false, cx)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
                     ),
             )

@@ -113,8 +113,14 @@ impl Editor {
         let (open, copied) = (link.address.clone(), link.address.clone());
         let shown =
             if link.address.is_empty() { t("No address", "Нет адреса").into() } else { link.address.clone() };
-        let shown: SharedString = shown.trim_start_matches("https://").trim_start_matches("http://").to_string().into();
+        let shown = shown.trim_start_matches("https://").trim_start_matches("http://");
+        let shown = shown.strip_prefix("[[").and_then(|name| name.strip_suffix("]]")).unwrap_or(shown);
+        let shown: SharedString = shown.to_string().into();
         let empty = link.address.is_empty();
+        let lost = self.is_lost(&link.address).then(|| match link.address.trim_start_matches("[[").starts_with('#') {
+            true => t("no such heading", "нет такого заголовка"),
+            false => t("no such file", "нет такого файла"),
+        });
         let target = inner.clone();
         let card = card(look)
             .id("link")
@@ -130,6 +136,7 @@ impl Editor {
                     .text_color(if empty { look.faint } else { look.soft })
                     .child(shown),
             )
+            .children(lost.map(|said| div().pr(u(8.0)).flex_none().text_color(look.red).child(said)))
             .when(!empty, |c| {
                 c.child(bar_line(look))
                     .child(

@@ -133,7 +133,7 @@ impl Editor {
                     .items_center()
                     .rounded(u(6.0))
                     .text_color(accent)
-                    .hover(move |b| b.bg(accent.opacity(0.1)))
+                    .child(Touch::new([accent.opacity(0.1), accent.opacity(0.18)], 6.0))
                     .child(way)
                     .on_click(cx.listener(|this, _, _, cx| this.go_to_note(cx))),
             )
