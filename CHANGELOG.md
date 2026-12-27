@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+A new look, with an icon of its own for every kind of file. Several carets, links between notes, tables that can be sorted, and large
+files that open at once.
+
 ### Added
 
 - Every kind of file has an icon of its own with its ending marked on it: green for Markdown, yellow for texts, blue for data and
