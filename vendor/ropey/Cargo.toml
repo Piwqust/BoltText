@@ -1,0 +1,33 @@
+# ropey 2.0.0-beta.1 (https://crates.io/crates/ropey, MIT or Apache-2.0, see LICENSE-MIT and LICENSE-APACHE)
+# with one addition: a rope can be put together from pieces that were built at the same time on several threads, see
+# src/pieces.rs. A large file is there several times sooner with that. What was changed elsewhere is marked "BoltText:".
+
+[package]
+edition = "2021"
+name = "ropey"
+version = "2.0.0-beta.1"
+authors = ["Nathan Vegdahl <cessen@cessen.com>"]
+publish = false
+description = "A fast and robust text rope for Rust"
+readme = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/cessen/ropey"
+
+[features]
+__dev__small_chunks = []
+default = ["metric_lines_lf_cr", "simd"]
+metric_chars = []
+metric_lines_lf = []
+metric_lines_lf_cr = []
+metric_lines_unicode = []
+metric_utf16 = []
+simd = ["str_indices/simd"]
+
+[lib]
+name = "ropey"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies.str_indices]
+version = "0.4"
+default-features = false
