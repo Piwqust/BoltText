@@ -189,7 +189,8 @@ impl Editor {
                 .into_any_element(),
             );
         }
-        if let Some(hover) = hover.filter(|h| h.bar && part.is_none()) {
+        // Both bars belong above the table, and there is room for one. Whoever has selected something wants the formats.
+        if let Some(hover) = hover.filter(|h| h.bar && part.is_none() && !self.has_bar()) {
             self.draw_column_bar(hover, look, all, cx);
         }
     }

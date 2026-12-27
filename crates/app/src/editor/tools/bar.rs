@@ -53,12 +53,18 @@ impl Editor {
         }));
     }
 
-    pub(super) fn draw_bar(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    /// The bar over the selection is to be seen.
+    pub(super) fn has_bar(&self) -> bool {
         let selection = self.selection.range();
         let found = self.found_now.and_then(|n| self.found.get(n)) == Some(&selection);
-        if !self.tools.bar || selection.is_empty() || found || self.drag.is_some() || self.tools.open.is_some() {
+        self.tools.bar && !selection.is_empty() && !found && self.drag.is_none() && self.tools.open.is_none()
+    }
+
+    pub(super) fn draw_bar(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        if !self.has_bar() {
             return;
         }
+        let selection = self.selection.range();
         let state = self.format_state();
         let format = |id: &'static str, on: bool, format: Format, cx: &mut Context<Self>| {
             command_button(id, on, look, cx).on_click(cx.listener(move |this, _, _, cx| {

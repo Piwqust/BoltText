@@ -468,6 +468,30 @@ async fn the_bar_over_a_selection(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_bar_of_a_table_makes_room_for_the_formats(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("начало\n\nещё\n\n| Поезд | Вагон |\n| --- | --- |\n| 118 | 7 |\n");
+    let head = desk.spot("начало\n\nещё\n\n| Пое".len());
+    desk.hover(head);
+    let before = desk.ask(|e, _, _| e.tools.cards.len());
+    desk.clicks(head, 2);
+    desk.hover(head);
+    assert!(desk.ask(|e, _, _| e.has_bar()));
+    let cards = desk.ask(|e, _, _| e.tools.cards.clone());
+    assert_eq!(cards.len(), before, "the formats came, and the bar of the table went");
+    for (at, one) in cards.iter().enumerate() {
+        assert!(cards[at + 1..].iter().all(|other| !one.intersects(other)), "{cards:?}");
+    }
+    // Without a selection it is there again.
+    desk.press("escape");
+    desk.press("right");
+    desk.hover(point(head.x + px(3.0), head.y));
+    assert!(!desk.ask(|e, _, _| e.has_bar()));
+    assert_eq!(desk.ask(|e, _, _| e.tools.cards.len()), before);
+}
+
+#[gpui_kit::test]
 async fn links_and_notes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = open(dir.path(), &[], cx).await;

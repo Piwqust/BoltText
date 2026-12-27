@@ -73,6 +73,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 - Among the dark themes the window went back into the light as soon as the pointer left the list.
 - The hint on an empty page was cut off beside an open panel and the themes.
 - The bar over a column of a table stayed when the mouse went from it straight out of the text.
+- When words in the head of a table were selected, the bar with formats lay over the bar of the table.
 - Two BoltText running at once, one of them as administrator for instance, could throw away each other's unsaved texts. Now each has
   its own, and what is left of the other comes back.
 - When BoltText started together with Windows, its first window was too large and forgot its place and size.
