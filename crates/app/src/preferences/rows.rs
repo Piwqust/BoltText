@@ -844,8 +844,8 @@ mod tests {
     fn every_setting_can_be_changed() {
         let (usual, other) = (all(&Settings::default()), all(&other()));
         let same: BTreeSet<&str> = usual.iter().filter(|(k, v)| other[*k] == **v).map(|(k, _)| k.as_str()).collect();
-        // These are set by dragging an edge.
-        assert_eq!(same, BTreeSet::from(["sidebar_width", "toc_width"]));
+        // Two are set by dragging an edge, and one only says how old the file is.
+        assert_eq!(same, BTreeSet::from(["looks", "sidebar_width", "toc_width"]));
     }
 
     #[test]

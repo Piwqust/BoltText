@@ -17,8 +17,8 @@
       <li xml:lang="ru">Файлы в сотни мегабайт и тексты в старых кодировках</li>
       <li>What was not saved is there again next time</li>
       <li xml:lang="ru">Несохранённое возвращается при следующем запуске</li>
-      <li>Colours for 180 languages of code, 23 themes</li>
-      <li xml:lang="ru">Подсветка 180 языков, 23 темы</li>
+      <li>Colours for 180 languages of code, 25 themes</li>
+      <li xml:lang="ru">Подсветка 180 языков, 25 тем</li>
     </ul>
   </description>
   <launchable type="desktop-id">bolttext.desktop</launchable>

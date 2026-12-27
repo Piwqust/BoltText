@@ -173,7 +173,10 @@ impl Look {
             pressed: ink.opacity(if s.dark { 0.11 } else { 0.09 }),
             accent,
             on_accent: legible(hex(s.on_accent), accent, 4.5),
-            selection: accent.opacity(if s.dark { 0.28 } else { 0.18 }),
+            selection: match s.marker {
+                Some(marker) => hex(marker).opacity(if s.dark { 0.38 } else { 0.5 }),
+                None => accent.opacity(if s.dark { 0.28 } else { 0.18 }),
+            },
             here: ink.opacity(if s.dark { 0.035 } else { 0.03 }),
             found,
             found_now,
@@ -293,6 +296,7 @@ pub fn looks() -> Vec<(&'static str, Look)> {
 /// What people call it. The settings do without the accent.
 fn title(source: &Source) -> &'static str {
     let english = match source.name {
+        "BoltText Light" | "BoltText Dark" => "BoltText",
         "Rose Dawn" => "Rosé Pine Dawn",
         "Rose Pine" => "Rosé Pine",
         name => name,

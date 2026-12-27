@@ -1,6 +1,7 @@
-//! The themes. The first two are the two papers of the icon: ink on white, and white on ink. The last
-//! fourteen are palettes many programs share (Solarized, Gruvbox, Nord, Dracula, One Dark, Tokyo Night, Catppuccin,
-//! Rosé Pine, Everforest). Where a colour cannot be read well enough on its ground, `Look` makes it a little stronger.
+//! The themes. The first two are BoltText's own: the colours of its icon and of the icons of files, with text selected by the
+//! same marker. The last fourteen are palettes many programs share (Solarized, Gruvbox, Nord, Dracula, One Dark, Tokyo Night,
+//! Catppuccin, Rosé Pine, Everforest). Where a colour cannot be read well enough on its ground, `Look` makes it a little
+//! stronger.
 
 /// The colours a theme is made of. The rest is mixed from them.
 pub struct Source {
@@ -35,6 +36,17 @@ pub struct Source {
     pub yellow: u32,
     pub blue: u32,
     pub purple: u32,
+    /// What lies over selected text. Without one it is made from the accent.
+    pub marker: Option<u32>,
+}
+
+macro_rules! maybe {
+    () => {
+        None
+    };
+    ($marker:literal) => {
+        Some($marker)
+    };
 }
 
 macro_rules! dark {
@@ -46,14 +58,15 @@ macro_rules! dark {
     };
 }
 
-/// The colours stand in the order of the fields: the paper and what is on it, then code, then five that have names.
+/// The colours stand in the order of the fields: the paper and what is on it, then code, then five that have names, and the
+/// marker of a theme that has one.
 macro_rules! theme {
     ($name:literal, $russian:literal, $dark:ident,
         $paper:literal $chrome:literal $raised:literal $panel:literal $ink:literal $soft:literal $faint:literal
         $line:literal $accent:literal $on_accent:literal
         $comment:literal $keyword:literal $string:literal $escape:literal $number:literal $function:literal
         $kind:literal $property:literal $parameter:literal
-        $green:literal $red:literal $yellow:literal $blue:literal $purple:literal) => {
+        $green:literal $red:literal $yellow:literal $blue:literal $purple:literal $(, marker $marker:literal)?) => {
         Source {
             name: $name,
             russian: $russian,
@@ -82,12 +95,21 @@ macro_rules! theme {
             yellow: $yellow,
             blue: $blue,
             purple: $purple,
+            marker: maybe!($($marker)?),
         }
     };
 }
 
 #[rustfmt::skip]
 pub static SOURCES: &[Source] = &[
+    theme!("BoltText Light", "BoltText", light,
+        0xFFFFFF 0xF0F5F2 0xFFFFFF 0xF4F8F6 0x12171A 0x58625E 0x86908C 0xDDE6E1 0x00894C 0xFFFFFF
+        0x74807A 0x00784A 0x7A5A00 0x0E7480 0xA8500A 0x1668DC 0x6737E0 0x3E4A5C 0x845611
+        0x00784A 0xD9221C 0x8A6200 0x1668DC 0x6737E0, marker 0x5BE79F),
+    theme!("BoltText Dark", "BoltText", dark,
+        0x111815 0x0A100D 0x1D2622 0x18211D 0xE9F1ED 0x9AA8A1 0x64726B 0x222D28 0x4FE396 0x04200F
+        0x7E8C85 0x5BE79F 0xE8CC7A 0x6FD0E8 0xF2B07A 0x8FC5FF 0xC7B2FF 0xC9D6D0 0xE8C690
+        0x5BE79F 0xFF8A84 0xFFD95A 0x8FC5FF 0xC7B2FF, marker 0x19C877),
     theme!("Paper", "Бумага", light,
         0xFDFCF9 0xF5F2EA 0xFFFFFF 0xF7F4EC 0x1B2420 0x5D6761 0x858D87 0xE8E3D6 0xC9331F 0xFFFFFF
         0x6A736D 0x8C2F72 0x35752C 0x0F7572 0x9C5108 0x1F5EA6 0x6F45A3 0x33586B 0x6E5534

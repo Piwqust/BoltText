@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs/media"
 SAMPLES = ROOT / "samples"
 HIDDEN = 0x08000000 if sys.platform == "win32" else 0
-LIGHT, DARK = "Paper", "Ink"
+LIGHT, DARK = "BoltText Light", "BoltText Dark"
 
 
 def run(exe, steps, **settings):

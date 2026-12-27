@@ -93,6 +93,9 @@ macro_rules! settings {
         #[serde(default)]
         pub struct Settings {
             $($(#[$about])* pub $name: $type,)*
+            /// How new the themes are that the two above were chosen among, see `LOOKS`. A file that does not say it is older.
+            #[serde(default)]
+            looks: u32,
             #[serde(skip)]
             folder: PathBuf,
             /// The file as it was when it was read or written last.
@@ -105,11 +108,15 @@ macro_rules! settings {
 
         impl Default for Settings {
             fn default() -> Self {
-                Self { $($name: $value,)* folder: PathBuf::new(), stamp: None, unread: false }
+                Self { $($name: $value,)* looks: LOOKS, folder: PathBuf::new(), stamp: None, unread: false }
             }
         }
     };
 }
+
+/// Goes up when the program gets other themes of its own. Whoever had the ones before, and did not choose another, gets the
+/// new ones once.
+const LOOKS: u32 = 1;
 
 settings! {
     // ---- the window
@@ -144,8 +151,8 @@ settings! {
 
     // ---- the look
     appearance: Appearance = Appearance::System;
-    light_theme: String = "Paper".into();
-    dark_theme: String = "Ink".into();
+    light_theme: String = "BoltText Light".into();
+    dark_theme: String = "BoltText Dark".into();
     interface_zoom: f32 = 1.0;
     hide_scrollbar: bool = false;
     smooth_scrolling: bool = true;
@@ -243,6 +250,7 @@ impl Settings {
         let unread = !is_readable(&file, SHORTLY);
         let mut this: Self = if unread { Self::default() } else { read_kindly(&file) };
         (this.folder, this.stamp, this.unread) = (folder.to_path_buf(), stamp.filter(|_| !unread), unread);
+        this.change_looks();
         // A file written by hand may hold anything.
         this.text_size = this.text_size.clamp(9.0, 48.0);
         this.code_size = this.code_size.clamp(8.0, 48.0);
@@ -254,6 +262,20 @@ impl Settings {
         this.line_height = this.line_height.clamp(1.1, 2.6);
         this.auto_save_delay = this.auto_save_delay.clamp(0.5, 600.0);
         this
+    }
+
+    /// Until 0.4 the program came in Paper and Ink. Both are still there to be chosen.
+    fn change_looks(&mut self) {
+        if self.looks < 1 {
+            for (theme, old, new) in
+                [(&mut self.light_theme, "Paper", "BoltText Light"), (&mut self.dark_theme, "Ink", "BoltText Dark")]
+            {
+                if theme == old {
+                    *theme = new.into();
+                }
+            }
+        }
+        self.looks = LOOKS;
     }
 
     pub fn is_russian(&self) -> bool {
@@ -656,6 +678,27 @@ mod tests {
         let settings = Settings::load(dir.path());
         assert_eq!((settings.text_size, settings.wrap), (21.0, false));
         assert_eq!((settings.appearance, settings.tab_size), (Appearance::System, 4));
+    }
+
+    #[test]
+    fn the_new_look_comes_once_and_only_to_those_who_chose_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let worn = |text: &str| {
+            std::fs::write(dir.path().join("settings.json"), text).unwrap();
+            let settings = Settings::load(dir.path());
+            // What is written from now on says that it is new.
+            write(&settings.file(), &settings);
+            let again = Settings::load(dir.path());
+            assert_eq!((&settings.light_theme, &settings.dark_theme), (&again.light_theme, &again.dark_theme));
+            (settings.light_theme, settings.dark_theme)
+        };
+        let both = |light: &str, dark: &str| (light.to_string(), dark.to_string());
+        assert_eq!(worn(r#"{ "light_theme": "Paper", "dark_theme": "Ink" }"#), both("BoltText Light", "BoltText Dark"));
+        assert_eq!(worn(r#"{ "light_theme": "Sage", "dark_theme": "Ink" }"#), both("Sage", "BoltText Dark"));
+        assert_eq!(worn("{}"), both("BoltText Light", "BoltText Dark"));
+        // Somebody went back to the old ones.
+        let back = r#"{ "light_theme": "Paper", "dark_theme": "Ink", "looks": 1 }"#;
+        assert_eq!(worn(back), both("Paper", "Ink"));
     }
 
     #[test]
