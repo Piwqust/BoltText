@@ -1017,28 +1017,35 @@ mod tests {
                 let read = least(&|| drop(parse_with(&text, syntax)));
                 (read, least(&|| drop(crate::html::piece(&text, &body))))
             };
-            // Four times the text: under eight times the time, unless it is nothing at all.
-            let is_slow = |small: f64, large: f64| large > 60.0 && large > small * 9.0 || large > 1500.0;
-            let measured = || {
-                let (small, large) = (time(8_000), time(32_000));
+            let measured = |count: usize| {
+                let (small, large) = (time(count), time(count * 4));
                 println!(
                     "{name:12} read {:8.1} {:8.1} ms, as HTML {:8.1} {:8.1} ms",
                     small.0, large.0, small.1, large.1
                 );
-                let both = [("read", small.0, large.0), ("html", small.1, large.1)];
-                both.into_iter()
-                    .filter(|(_, small, large)| is_slow(*small, *large))
-                    .map(|(what, small, large)| format!("{name}, {what}: {small:.0} ms, then {large:.0} ms"))
-                    .collect::<Vec<_>>()
+                [("read", small.0, large.0), ("html", small.1, large.1)]
             };
+            // Four times the text: under nine times the time, unless it is nothing at all.
+            let grows = |(_, small, large): &(&str, f64, f64)| *large > 60.0 && *large > small * 9.0;
+            let is_long = |(_, _, large): &(&str, f64, f64)| *large > 1500.0;
+            let look = || measured(8_000).into_iter().filter(|one| grows(one) || is_long(one)).collect::<Vec<_>>();
             // The computer may have been busy with something else. What is slow is slow every time.
-            let mut found = measured();
+            let mut found = look();
             for _ in 0..3 {
                 if !found.is_empty() {
-                    found = measured();
+                    found = look();
                 }
             }
-            slow.extend(found);
+            // On a Mac of GitHub so much memory comes in another way, and that costs ten times as much, every time. But only
+            // once: what really grows faster than the text goes on doing so.
+            if !found.is_empty() && !found.iter().any(is_long) {
+                found = measured(32_000).into_iter().filter(grows).collect();
+            }
+            slow.extend(
+                found
+                    .into_iter()
+                    .map(|(what, small, large)| format!("{name}, {what}: {small:.0} ms, then {large:.0} ms")),
+            );
         }
         assert!(slow.is_empty(), "{slow:#?}");
     }
