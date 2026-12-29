@@ -1,0 +1,27 @@
+name: Keep what was compiled
+description: For the runs after this one (.github/actions/rust). Only main keeps something, and only what is not kept yet.
+inputs:
+  key:
+    required: true
+  exact:
+    required: true
+  target:
+    default: target
+runs:
+  using: composite
+  steps:
+    - if: inputs.exact != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: $(command -v python3 || command -v python) tools/ci.py after "$TARGET"
+    # Two runs at a time may want to keep the same. The second one does not mind.
+    - if: inputs.exact != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.target }}
+        key: ${{ inputs.key }}

@@ -1,0 +1,56 @@
+name: Rust, and what is compiled already
+description: >
+  The compiler, and what an earlier run on main has compiled of the same crates. Files that have not changed since then are not
+  compiled again (tools/ci.py). `keep` in the same folder writes it down at the end.
+inputs:
+  name:
+    description: What is built, and for which system. Each has a cache of its own.
+    required: true
+  target:
+    description: The folder cargo builds in.
+    default: target
+  targets:
+    description: More systems to build for.
+    default: ""
+  components:
+    default: ""
+outputs:
+  key:
+    value: ${{ steps.key.outputs.key }}
+  exact:
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # The toolchain the code is checked with at home; it is raised on purpose, so that a new lint of Clippy never turns anything red
+    # by itself.
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+      with:
+        toolchain: "1.100.0"
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}
+    - name: What the cache is called
+      id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: $(command -v python3 || command -v python) tools/ci.py key "$NAME"
+    - name: What is compiled already
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.target }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.start }}
+    - name: What has changed since
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        EXACT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        $(command -v python3 || command -v python) tools/ci.py before "$TARGET"
+        # A crate that is there is not asked for again, and a line that breaks off is no reason to stop.
+        echo "CARGO_NET_RETRY=10" >> "$GITHUB_ENV"

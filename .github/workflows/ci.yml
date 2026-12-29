@@ -7,8 +7,12 @@ on:
   pull_request:
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
-  # The Release workflow runs the same checks on its tag.
+  # A release goes through the same checks.
   workflow_call:
+    inputs:
+      called:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,25 +24,52 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # A panic says its line without it, and the compiler and the linker have half the work.
+  CARGO_PROFILE_DEV_DEBUG: 0
   RUST_BACKTRACE: 1
 
 jobs:
-  tests:
-    name: Tests (${{ matrix.os }})
+  # A version that is not out yet is checked by the run that releases it, and not twice.
+  plan:
+    name: What is to be checked
     # A pull request from a branch of this repository was checked when the branch was pushed.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      # Actions are pinned to commits: a tag of somebody else's repository can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          CALLED: ${{ inputs.called }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$CALLED" != true ] && [ "$GITHUB_EVENT_NAME $GITHUB_REF" = "push refs/heads/main" ]; then
+            [ "$(packaging/is-new.sh)" = false ] || { echo "The run called Release checks this one."; run=false; }
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: Windows, on: windows-2025, exe: bolttext.exe, python: python }
-          - { os: macOS, on: macos-26, exe: bolttext, python: python3 }
+          # The pictures of a window that is never shown need a word more. The tests have it anyway.
+          - { os: macOS, on: macos-26, exe: bolttext, python: python3, features: "--features bolttext/pictures" }
           - { os: Linux, on: ubuntu-24.04, exe: bolttext, python: python3 }
           - { os: Linux on ARM, on: ubuntu-24.04-arm, exe: bolttext, python: python3 }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
-      # Actions are pinned to commits: a tag of somebody else's repository can be moved.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -47,33 +78,25 @@ jobs:
         if: runner.os == 'Linux'
         run: packaging/linux/ci-setup.sh build
 
-      # The toolchain the code is checked with locally; it is raised on purpose, so that a new lint of Clippy never turns
-      # CI red by itself.
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+      - uses: ./.github/actions/rust
+        id: rust
         with:
-          toolchain: "1.100.0"
+          name: tests-${{ runner.os }}-${{ runner.arch }}
           components: clippy, rustfmt
-
-      # Branches start from the cache of main and keep none of their own.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: tests
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format
         if: matrix.os == 'Linux'
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
+
+      # The tests and the program at once: they share all but the last step.
+      - name: Build
+        run: cargo build --locked --workspace --all-targets ${{ matrix.features }}
 
       - name: Test
-        run: cargo test --locked --workspace
-
-      # The program as it is, not in a test: it opens a text, takes keys, draws, ends. Each system draws its own window, and
-      # the pictures are kept to be looked at.
-      - name: Build the program
-        run: cargo build --locked --profile local -p bolttext ${{ runner.os == 'macOS' && '--features pictures' || '' }}
+        run: cargo test --locked --workspace ${{ matrix.features }}
 
       # Some of GitHub's Macs have no Metal, and without it GPUI draws nothing. Then it is only started and ended.
       - name: Is there a graphics card
@@ -86,9 +109,11 @@ jobs:
             echo "BLIND=--blind" >> "$GITHUB_ENV"
           fi
 
+      # The program as it is, not in a test: it opens a text, takes keys, draws, ends. Each system draws its own window, and
+      # the pictures are kept to be looked at.
       - name: Run it and take pictures of its window
         shell: bash
-        run: ${{ matrix.python }} tools/smoke.py "target/local/${{ matrix.exe }}" --out pictures ${BLIND:-}
+        run: ${{ matrix.python }} tools/smoke.py "target/debug/${{ matrix.exe }}" --out pictures ${BLIND:-}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -98,12 +123,20 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - uses: ./.github/actions/keep
+        with:
+          key: ${{ steps.rust.outputs.key }}
+          exact: ${{ steps.rust.outputs.exact }}
+
   # The list of what others made has to be of the crates that are in the program now.
   notices:
     name: Notices
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      CARGO_NET_RETRY: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

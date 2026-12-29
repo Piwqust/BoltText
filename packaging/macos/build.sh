@@ -52,10 +52,13 @@ cd "$root"
 # ---- the program ---------------------------------------------------------------------------------
 if [ -n "$build" ]; then
     say "BoltText $version ($profile)"
+    # Both processors at once: what one of them waits for the other one has work for.
+    set --
     for t in $triples; do
         if command -v rustup >/dev/null; then rustup target add "$t" >/dev/null 2>&1 || true; fi
-        cargo build --locked --profile "$profile" --target "$t" -p bolttext
+        set -- "$@" --target "$t"
     done
+    cargo build --locked --profile "$profile" "$@" -p bolttext
 fi
 cargo run --locked --release -p bolttext-icons -- "$work/icons" "$here/Info.plist"
 app=$work/image/BoltText.app

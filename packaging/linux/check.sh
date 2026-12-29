@@ -94,7 +94,13 @@ for name in "${where[@]}"; do
     # Named after what it is made of, and with the package in it after this run: two checks at a time do not get each other's.
     recipe=$(printf 'FROM %s\nRUN %s' "$image" "$get")
     base=bolttext-check:$name-$(sha256sum <<< "$recipe" | cut -c1-10) box=bolttext-check-$$
-    "${engine[@]}" image inspect "$base" >/dev/null 2>&1 || "${engine[@]}" build -q -t "$base" - <<< "$recipe" >/dev/null
+    for try in 1 2 3; do
+        "${engine[@]}" image inspect "$base" >/dev/null 2>&1 && break
+        "${engine[@]}" build -q -t "$base" - <<< "$recipe" >/dev/null && break
+        # The mirrors of a distribution do not always answer.
+        [ "$try" != 3 ] || { echo "$name could not be made" >&2; exit 1; }
+        sleep $((try * 10))
+    done
     # The package's own dependencies come from the network, before the start without one.
     case $name in
         ubuntu* | debian*) file=$(find "$dir" -maxdepth 1 -name '*.deb') install='apt-get update -qq && apt-get install -y -qq --no-install-recommends /p/*.deb' ;;

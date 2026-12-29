@@ -1,50 +1,69 @@
 name: Release
 
-# A tag like v0.4.0 makes a DRAFT release with everything people download: the installer and the zip for Windows, the disk image
-# for macOS, the packages for Linux, their checksums and the text from CHANGELOG.md. Nobody sees it until a person opens the
-# draft and presses Publish. See docs/RELEASING.md.
+# A push to main with a version in Cargo.toml that nobody has yet makes a DRAFT release with everything people download: the installer
+# and the zip for Windows, the disk image for macOS, the packages for Linux, their checksums and the text about it. Nobody sees it
+# until a person opens the draft and presses Publish, which also makes the tag. See docs/RELEASING.md. With any other push only the
+# first job runs, and it takes some seconds.
 #
 # Started by hand it builds and checks the same files and releases nothing: they are kept with the run for a week.
 #
 # Between the build and the draft no file passes through anything foreign. Each build job writes down the checksums of what it
 # made as an answer of the job, which nothing outside of it can change, and uploads at once. The packages for Linux are then
 # started in containers of other distributions, on a copy. The signature and the draft take only files with the checksums of the
-# build jobs.
+# build jobs. What was compiled before (.github/actions/rust) comes from runs on main alone: GitHub lets no other branch write there.
 #
 # `bolttext-update.json` is what installed copies read. It is signed with the secret BOLTTEXT_UPDATE_KEY, the private half of
 # the key in crates/update/public.key. Only the job `sign` gets it, and that job runs nothing that was built or downloaded.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Make the draft of a version that is not out yet
+        type: boolean
+        default: false
 
 permissions: {}
 
+# A newer push goes on with the same version, if that is not out yet.
 concurrency:
   group: release-${{ github.ref_name }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
 jobs:
-  # Before an hour of building: the tag, the program and both changelogs speak of one version.
+  # Before everything else: is there something to release, and do the program and both changelogs speak of one version?
   version:
-    name: Check the version
+    name: Is it a new version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+      build: ${{ steps.version.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: One version everywhere
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.release }}
         run: |
+          set -euo pipefail
           version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
-          echo "Cargo.toml: $version"
-          [ "$GITHUB_REF_TYPE" = tag ] || { echo "No tag: this run only builds."; exit 0; }
-          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, and Cargo.toml says $version"; exit 1; }
+          release=false build=true
+          if [ "$GITHUB_EVENT_NAME" = push ]; then release=$(packaging/is-new.sh); build=$release; fi
+          if [ "$WANTED $GITHUB_REF" = "true refs/heads/main" ]; then release=$(packaging/is-new.sh); fi
+          { echo "version=$version"; echo "release=$release"; echo "build=$build"; } | tee -a "$GITHUB_OUTPUT"
+          [ "$release" = true ] || exit 0
           for file in CHANGELOG.md CHANGELOG.ru.md; do
             python3 tools/release_notes.py "$version" "$file" > /dev/null || { echo "::error::$file says nothing about $version"; exit 1; }
           done
@@ -52,13 +71,17 @@ jobs:
   tests:
     name: Tests
     needs: version
+    if: needs.version.outputs.build == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
+    with:
+      called: true
 
   windows:
     name: Windows
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -69,9 +92,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+      - uses: ./.github/actions/rust
+        id: rust
         with:
-          toolchain: "1.100.0"
+          name: release-windows-x64
 
       # Without the secret nothing is signed, and Windows asks before the first start (docs/INSTALL.md).
       - name: Take the certificate, if there is one
@@ -116,10 +140,16 @@ jobs:
         shell: pwsh
         run: Remove-Item (Join-Path $env:RUNNER_TEMP 'sign.pfx') -ErrorAction SilentlyContinue
 
+      - uses: ./.github/actions/keep
+        with:
+          key: ${{ steps.rust.outputs.key }}
+          exact: ${{ steps.rust.outputs.exact }}
+
   # Few have such a computer yet. If this one fails, the release goes on without it.
   windows-arm:
     name: Windows on ARM
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 90
     continue-on-error: true
@@ -131,9 +161,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+      - uses: ./.github/actions/rust
+        id: rust
         with:
-          toolchain: "1.100.0"
+          name: release-windows-arm64
       - name: Build and pack
         shell: powershell
         run: packaging\windows\build.ps1 -Arch arm64 -Out out
@@ -156,9 +187,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - uses: ./.github/actions/keep
+        with:
+          key: ${{ steps.rust.outputs.key }}
+          exact: ${{ steps.rust.outputs.exact }}
+
   macos:
     name: macOS
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: macos-26
     timeout-minutes: 120
     permissions:
@@ -169,9 +206,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
+      - uses: ./.github/actions/rust
+        id: rust
         with:
-          toolchain: "1.100.0"
+          name: release-macos
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       # Without a certificate the app is signed ad hoc, and macOS asks before the first start (docs/INSTALL.md).
@@ -231,9 +269,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - uses: ./.github/actions/keep
+        with:
+          key: ${{ steps.rust.outputs.key }}
+          exact: ${{ steps.rust.outputs.exact }}
+
   linux:
     name: Linux (${{ matrix.arch }})
     needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -254,6 +298,11 @@ jobs:
           persist-credentials: false
       - name: What packing takes
         run: packaging/linux/ci-setup.sh pack
+      - uses: ./.github/actions/rust
+        id: rust
+        with:
+          name: release-linux-${{ matrix.arch }}-${{ hashFiles('packaging/linux/base.Containerfile', 'packaging/linux/compile.sh') }}
+          target: target/linux-packages
       - name: Build and pack
         run: packaging/linux/build.sh --out out
       - name: Write down what was built
@@ -267,6 +316,12 @@ jobs:
           path: out
           if-no-files-found: error
           retention-days: 7
+
+      - uses: ./.github/actions/keep
+        with:
+          key: ${{ steps.rust.outputs.key }}
+          exact: ${{ steps.rust.outputs.exact }}
+          target: target/linux-packages
 
   # The containers of other distributions are somebody else's programs. They get a copy, and nothing goes on from here but a yes.
   linux-check:
@@ -356,8 +411,8 @@ jobs:
   # Nothing of ours and nothing of anybody else runs beside the key: only what the machine brings, openssl and jq.
   sign:
     name: Sign
-    needs: [manifest, tests, linux-check]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.manifest.result == 'success' && needs.tests.result == 'success' && needs.linux-check.result == 'success' }}
+    needs: [version, manifest, tests, linux-check]
+    if: ${{ !cancelled() && needs.version.outputs.release == 'true' && needs.manifest.result == 'success' && needs.tests.result == 'success' && needs.linux-check.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
@@ -369,13 +424,13 @@ jobs:
         env:
           BOLTTEXT_UPDATE_KEY: ${{ secrets.BOLTTEXT_UPDATE_KEY }}
           SUM: ${{ needs.manifest.outputs.sum }}
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           umask 077
           [ -n "$BOLTTEXT_UPDATE_KEY" ] || { echo "::error::The secret BOLTTEXT_UPDATE_KEY is missing (docs/RELEASING.md)"; exit 1; }
           echo "$SUM  manifest.json" | sha256sum --strict -c -
-          jq -e --arg v "${VERSION#v}" '.product == "bolttext" and .version == $v' manifest.json
+          jq -e --arg v "$VERSION" '.product == "bolttext" and .version == $v' manifest.json
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           printf %s "$BOLTTEXT_UPDATE_KEY" | base64 -d > "$tmp/key"
@@ -394,7 +449,7 @@ jobs:
 
   draft:
     name: Draft release
-    needs: [windows, windows-arm, macos, linux, sign]
+    needs: [version, windows, windows-arm, macos, linux, sign]
     # Not for a run by hand: nothing is signed then. `sign` waits for the tests.
     if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -458,12 +513,13 @@ jobs:
       - name: Draft
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
-          python3 tools/release_notes.py "$version" CHANGELOG.md > notes.md
+          python3 tools/release_notes.py "$VERSION" CHANGELOG.md > notes.md
           # A draft of an earlier try is made anew; a release that people can see is never touched.
-          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)" = true ]; then
-            gh release delete "$GITHUB_REF_NAME" --yes
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null || echo none)" = true ]; then
+            gh release delete "v$VERSION" --yes
           fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "BoltText $version" --notes-file notes.md files/*
+          # The tag comes into being when somebody presses Publish.
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "BoltText $VERSION" --notes-file notes.md files/*

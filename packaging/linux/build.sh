@@ -79,7 +79,12 @@ if [ -n "$build" ]; then
     image=bolttext-base:$(sha256sum "$pack/base.Containerfile" | cut -c1-12)
     if ! "${engine[@]}" image inspect "$image" >/dev/null 2>&1; then
         say "the old distribution it is compiled in"
-        "${engine[@]}" build -q -t "$image" -f "$pack/base.Containerfile" "$pack"
+        # What breaks off on its way is no reason to stop.
+        for try in 1 2 3; do
+            ! "${engine[@]}" build -q -t "$image" -f "$pack/base.Containerfile" "$pack" || break
+            [ "$try" != 3 ] || stop "the old distribution could not be made"
+            sleep $((try * 10))
+        done
     fi
     say "BoltText $version for $arch, $profile"
     registry=${CARGO_HOME:-$HOME/.cargo}/registry

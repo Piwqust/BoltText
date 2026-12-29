@@ -1,0 +1,41 @@
+name: Again
+
+# GitHub has few Macs, and gives a job up that waited for one for a quarter of an hour. Sometimes a computer goes away in the middle, or
+# the network does. None of it is a mistake of ours, so such jobs are started again by themselves, up to four times. A job in which a
+# step of ours has failed is left as it is: somebody has to look at it.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  again:
+    name: Start again what GitHub has lost
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 5 && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          lost='not acquired by Runner|lost communication with the server|shutdown signal|The hosted runner encountered an error|internal error|Our services aren|HTTP 5[0-9][0-9]|connection was closed|Service Unavailable'
+          ours=0 theirs=0
+          while IFS=$'\t' read -r id name; do
+            said=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" --jq '.[].message' || true)
+            if grep -qiE "$lost" <<< "$said"; then
+              echo "lost: $name"; theirs=$((theirs + 1))
+            else
+              echo "failed: $name"; ours=$((ours + 1))
+            fi
+          done < <(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | [.id, .name] | @tsv')
+          if [ "$ours" = 0 ] && [ "$theirs" -gt 0 ]; then
+            gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
+            echo "Started again."
+          fi
