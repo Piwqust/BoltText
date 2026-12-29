@@ -42,7 +42,7 @@ take() { rm -f "$2"; }
 
 if [ -n "$remove" ]; then
     each take
-    rmdir "$prefix/lib/bolttext" "$share/doc/bolttext" 2>/dev/null || true
+    rmdir "$prefix/lib/bolttext" "$share/bolttext" "$share/doc/bolttext" 2>/dev/null || true
     echo "BoltText is removed. Your settings and drafts are still in ${XDG_CONFIG_HOME:-$HOME/.config}/bolttext."
 else
     each put
