@@ -196,7 +196,8 @@ jobs:
     name: macOS
     needs: version
     if: needs.version.outputs.build == 'true'
-    runs-on: macos-26
+    # The Macs of Apple's own processor are often all taken. Those of Intel wait in another line, and build the same.
+    runs-on: ${{ fromJSON('{"1":"macos-26","2":"macos-26-intel","3":"macos-26","4":"macos-26-intel","5":"macos-26"}')[github.run_attempt] }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -447,11 +448,65 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # BoltText as somebody has it, only that it says it is 0.0.1 and asks this computer for updates and not GitHub.
+  older:
+    name: An older BoltText
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # It takes what the tests have compiled, and keeps nothing of its own.
+      - uses: ./.github/actions/rust
+        with:
+          name: tests-${{ runner.os }}-${{ runner.arch }}
+      - run: python tools/update_test.py --older older.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: older
+          path: older.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The last question before people can have it: does an installed copy take these very files, with this very signature?
+  update:
+    name: An installed copy updates itself
+    needs: [older, windows, sign]
+    if: ${{ !cancelled() && needs.older.result == 'success' && needs.sign.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: older
+          path: older
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-windows
+          path: files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: files
+      - run: python tools/update_test.py --from older/older.exe --files files
+
   draft:
     name: Draft release
-    needs: [version, windows, windows-arm, macos, linux, sign]
+    needs: [version, windows, windows-arm, macos, linux, sign, update]
     # Not for a run by hand: nothing is signed then. `sign` waits for the tests.
-    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.update.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:

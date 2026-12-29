@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-29
+
+A calmer selection, a new icon, and the update looks the same on all three systems.
+
 ### Changed
 
 - On a Mac and on Linux an update looks as it does on Windows: the letters burn and throw rays, and the old window stands until the new

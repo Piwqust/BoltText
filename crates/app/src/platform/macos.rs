@@ -359,7 +359,7 @@ pub fn picture_of(window: &mut Window, file: &Path, cx: &mut App) -> bool {
     let size = image.dimensions();
     let mut pixels = image.into_raw();
     // Blue stands first in the file.
-    pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|dot| dot.swap(0, 2));
     super::write_bmp(file, size, &pixels)
 }
 

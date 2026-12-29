@@ -7,6 +7,12 @@ pressed, and the newer one takes its place with the text that was not saved.
 It builds the program twice with a key made for this check (`BOLTTEXT_BUILD_CHECK_KEY`), the second time as 9.9.9. Such a build is
 never for anybody: it listens to a server on this computer. Then it gives out a file that was changed on its way, which has to be
 refused. The first time it takes some minutes, for the builds. Needs openssl, which comes with Git.
+
+A release goes the same way with its own files, before anybody can see them (.github/workflows/release.yml):
+
+    python tools/update_test.py --older older.exe                  an installer of the same program that says it is 0.0.1
+    python tools/update_test.py --from older.exe --files <folder>  that one updates itself with bolttext-setup.exe and
+                                                                   bolttext-update.json, signed with the real key
 """
 import argparse
 import base64
@@ -24,7 +30,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NEXT = "9.9.9"
+NEXT, OLDER = "9.9.9", "0.0.1"
 QUIET = dict(creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -50,13 +56,14 @@ def key(work):
     return file, base64.b64encode(public[-32:]).decode()
 
 
-def build(work, public, version):
+def build(work, public, version, target=None, profile="local"):
     """The installer of this version."""
-    env = dict(os.environ, BOLTTEXT_BUILD_CHECK_KEY=public, CARGO_TARGET_DIR=str(work / "target"))
-    if version == NEXT:
+    target = target or work / "target"
+    env = dict(os.environ, BOLTTEXT_BUILD_CHECK_KEY=public, CARGO_TARGET_DIR=str(target))
+    if version in (NEXT, OLDER):
         env["BOLTTEXT_BUILD_VERSION"] = version
-    run("cargo", "build", "--locked", "--profile", "local", "-p", "bolttext", "-p", "bolttext-setup", "--bins", cwd=ROOT, env=env)
-    made, files = work / "target/local", work / f"files-{version}"
+    run("cargo", "build", "--locked", "--profile", profile, "-p", "bolttext", "-p", "bolttext-setup", "--bins", cwd=ROOT, env=env)
+    made, files = target / ("debug" if profile == "dev" else profile), work / f"files-{version}"
     files.mkdir(exist_ok=True)
     shutil.copy(made / "bolttext.exe", files / "BoltText.exe")
     shutil.copy(ROOT / "packaging/windows/types.txt", files)
@@ -129,13 +136,60 @@ def begin(base, box, exe, data, steps):
     return subprocess.Popen([exe, "--offscreen", "--data", data, "--do", box / "steps.txt"], env=env, stdout=out, stderr=out, **QUIET)
 
 
+STEPS = "size 912 760\nwait 500\ndo bolttext::New\nwait 300\ntype not saved yet\nwait 300\ndo bolttext::CheckForUpdates\n"
+
+
+def real(work, older, files):
+    """An installed copy takes the files of a release as they are."""
+    signed = json.loads((files / "bolttext-update.json").read_text(encoding="utf-8"))
+    version = json.loads(signed["manifest"])["version"]
+    pages = work / "real-pages"
+    shutil.rmtree(pages, ignore_errors=True)
+    latest, there = pages / "releases/latest/download", pages / f"releases/download/v{version}"
+    for folder, name in ((latest, "bolttext-update.json"), (there, "bolttext-setup.exe")):
+        folder.mkdir(parents=True)
+        shutil.copy(files / name, folder)
+    base, asked = serve(pages)
+    box, exe, data = install(work, older, "real")
+    try:
+        old = begin(base, box, exe, data, STEPS + "wait 15000\noffer press\nwait 60000\n")
+        wait("it has fetched the new version", lambda: (data / "updates/bolttext-update.json").is_file())
+        print("found and fetched:", *asked, sep="\n  ")
+        old.wait(90)
+        print("the old one has made way")
+        [new] = wait("one program runs", lambda: found if len(found := programs(exe)) == 1 else None)
+        said = subprocess.run([exe, "--version"], capture_output=True, text=True, **QUIET).stdout.split("\n")[0].strip()
+        time.sleep(3)
+        drafts = [file.read_text(encoding="utf-8") for file in (data / "drafts").glob("*.txt")]
+        print(f"{said}, process {new}, drafts {drafts}")
+        if new not in programs(exe):
+            sys.exit("the new one has not stayed")
+        subprocess.run([exe, "--data", data, "--quit"], **QUIET)
+        wait("it has ended", lambda: not programs(exe))
+        if said != f"BoltText {version}" or drafts != ["not saved yet"]:
+            sys.exit("that is not what was there before")
+    finally:
+        for running in programs(exe):
+            subprocess.run(["taskkill", "/F", "/PID", str(running)], capture_output=True, **QUIET)
+    print(f"An installed copy takes {version}.")
+
+
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("--work", type=Path, default=ROOT / "target/update-test")
     ask.add_argument("--keep", action="store_true", help="the installers of the last time are taken as they are")
+    ask.add_argument("--older", type=Path, help="only makes this installer, for --from")
+    ask.add_argument("--from", type=Path, dest="older_one", help="the installer that --older has made")
+    ask.add_argument("--files", type=Path, help="the folder with the files of a release")
     given = ask.parse_args()
     work = given.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
+    if given.older:
+        public = (ROOT / "crates/update/public.key").read_text(encoding="utf-8").strip()
+        target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target")
+        return shutil.copy(build(work, public, OLDER, target, "dev"), given.older)
+    if given.older_one:
+        return real(work, given.older_one.resolve(), given.files.resolve())
     private, public = key(work)
     version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
     setups = [work / f"setup-{v}.exe" for v in (version, NEXT)]
@@ -147,8 +201,7 @@ def main():
     try:
         box, exe, data = install(work, setups[0], "good")
         updates = data / "updates"
-        steps = "size 912 760\nwait 500\ndo bolttext::New\nwait 300\ntype not saved yet\nwait 300\ndo bolttext::CheckForUpdates\n"
-        old = begin(base, box, exe, data, steps + "wait 6000\noffer press\nwait 60000\n")
+        old = begin(base, box, exe, data, STEPS + "wait 6000\noffer press\nwait 60000\n")
         wait("it has fetched the new version", lambda: (updates / "bolttext-update.json").is_file())
         print("found and fetched:", *asked, sep="\n  ")
         old.wait(60)

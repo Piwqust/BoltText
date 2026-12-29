@@ -1,7 +1,7 @@
 name: Again
 
-# GitHub has few Macs, and gives a job up that waited for one for a quarter of an hour. Sometimes a computer goes away in the middle, or
-# the network does. None of it is a mistake of ours, so such jobs are started again by themselves, up to four times. A job in which a
+# GitHub has few Macs, and gives a job up that waited for one for a quarter of an hour. The next try asks for a Mac of the other kind.
+# Sometimes a computer goes away in the middle, or the network does. None of it is a mistake of ours, so such jobs are started again by themselves, up to four times. A job in which a
 # step of ours has failed is left as it is: somebody has to look at it.
 on:
   workflow_run:

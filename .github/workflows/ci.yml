@@ -64,7 +64,12 @@ jobs:
         include:
           - { os: Windows, on: windows-2025, exe: bolttext.exe, python: python }
           # The pictures of a window that is never shown need a word more. The tests have it anyway.
-          - { os: macOS, on: macos-26, exe: bolttext, python: python3, features: "--features bolttext/pictures" }
+          # The Macs of Apple's own processor are often all taken. Those of Intel wait in another line: every second try goes there.
+          - os: macOS
+            on: ${{ fromJSON('{"1":"macos-26","2":"macos-26-intel","3":"macos-26","4":"macos-26-intel","5":"macos-26"}')[github.run_attempt] }}
+            exe: bolttext
+            python: python3
+            features: --features bolttext/pictures
           - { os: Linux, on: ubuntu-24.04, exe: bolttext, python: python3 }
           - { os: Linux on ARM, on: ubuntu-24.04-arm, exe: bolttext, python: python3 }
     runs-on: ${{ matrix.on }}

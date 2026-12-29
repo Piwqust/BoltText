@@ -1,18 +1,41 @@
-"""The text of a release: what CHANGELOG.md says about a version, and how to check a download.
+"""The text of a release: its page with pictures, if there is one, what CHANGELOG.md says about the version, and how to check a
+download.
 
-    python tools/release_notes.py 0.4.0 CHANGELOG.md > notes.md
+    python tools/release_notes.py 0.6.1 CHANGELOG.md > notes.md
+
+The page is docs/releases/<version>.md, and its pictures lie in the folder of that name. There they have short names; for GitHub
+they get whole addresses, at the commit that is released (GITHUB_SHA) or at its tag.
 """
+import os
 import re
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+REPO = "Piwqust/BoltText"
 CHECK = """
 ---
 
 `SHA256SUMS.txt` has the checksums of all files. That a file was made by this repository can be asked with
-`gh attestation verify <file> --repo Piwqust/BoltText`. The first start on each system:
-[docs/INSTALL.md](https://github.com/Piwqust/BoltText/blob/v{version}/docs/INSTALL.md).
+`gh attestation verify <file> --repo {repo}`. The first start on each system:
+[docs/INSTALL.md](https://github.com/{repo}/blob/v{version}/docs/INSTALL.md).
 """
+
+
+def page(version):
+    """The page with whole addresses, or nothing. A picture that is not there stops the release, and not a reader."""
+    file = ROOT / f"docs/releases/{version}.md"
+    if not file.is_file():
+        return ""
+    at = f"https://raw.githubusercontent.com/{REPO}/{os.environ.get('GITHUB_SHA') or 'v' + version}/docs/releases/"
+
+    def whole(found):
+        if not (file.parent / found[2]).is_file():
+            sys.exit(f"{file.name}: there is no {found[2]}")
+        return f"{found[1]}{at}{found[2]}"
+
+    text = re.sub(rf"""((?:src|srcset)="|\]\()({re.escape(version)}/[^")\s]+)""", whole, file.read_text(encoding="utf-8"))
+    return f"{text.strip()}\n\n"
 
 
 def main():
@@ -21,9 +44,10 @@ def main():
     part = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |^\[[^\]\n]+\]: |\Z)", text, re.M | re.S)
     if not part or not part.group(1).strip():
         sys.exit(f"{file} says nothing about {version}")
+    head = page(version)
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    print(part.group(1).strip())
-    print(CHECK.format(version=version), end="")
+    print(head + ("## All that changed\n\n" if head else "") + part.group(1).strip())
+    print(CHECK.format(version=version, repo=REPO), end="")
 
 
 if __name__ == "__main__":
