@@ -24,6 +24,7 @@
 // The kit's own words for what GPUI's macros write.
 extern crate gpui_kit as gpui;
 
+mod card;
 mod commands;
 mod controls;
 mod desk;
@@ -247,7 +248,7 @@ fn main() {
                         "В keys.json ошибка, поэтому работают обычные клавиши. Ваш файл сохранён как keys.damaged.json.",
                     );
                     let _ = window
-                        .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(said, window, cx)));
+                        .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(card::Tone::Failed, said, window, cx)));
                 }
                 if refused {
                     let said = i18n::t(
@@ -255,7 +256,7 @@ fn main() {
                         "Другой BoltText запущен от имени администратора, поэтому этот работает сам по себе. Несохранённое он тоже сбережёт.",
                     );
                     let _ = window
-                        .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(said, window, cx)));
+                        .update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.say(card::Tone::Failed, said, window, cx)));
                 }
                 if let Some(script) = script {
                     cx.background_executor().timer(std::time::Duration::from_millis(500)).await;

@@ -129,7 +129,7 @@ impl Workspace {
                     "The draft could not be written: the disk may be full. Save your text yourself.",
                     "Черновик не записался: возможно, диск заполнен. Сохраните текст сами.",
                 );
-                this.update(cx, |this, cx| this.say(said, window, cx))
+                this.update(cx, |this, cx| this.say(Tone::Failed, said, window, cx))
             });
         });
     }
@@ -216,10 +216,10 @@ impl Workspace {
         });
         let save: Act = Rc::new(|this, window, cx| this.save_all(window, cx));
         let answers = vec![
-            (t("Close without saving", "Закрыть без сохранения"), Weight::Danger, lose),
-            (t("Save", "Сохранить"), Weight::Main, save),
+            Answer::costly(t("Close without saving", "Закрыть без сохранения"), lose),
+            Answer::main(t("Save", "Сохранить"), save),
         ];
-        self.ask(title, body, answers, window, cx);
+        self.ask(Sign::Careful, title, body, answers, window, cx);
         false
     }
 
@@ -257,7 +257,7 @@ impl Workspace {
         self.tell_whether_kept(kept, cx);
         let said =
             t("Unsaved tabs from the closed window are here now", "Несохранённые вкладки закрытого окна теперь здесь");
-        self.say(said, window, cx);
+        self.say(Tone::Note, said, window, cx);
     }
 
     pub fn take_tabs(&mut self, tabs: Vec<Tab>, window: &mut Window, cx: &mut Context<Self>) {

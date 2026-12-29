@@ -8,7 +8,7 @@ one after the other, and works on Windows alone.
 
 For the page of a release, into its folder:
 
-    python tools/brand/media.py target/local/bolttext.exe selection colours docs/releases/0.6.1
+    python tools/brand/media.py target/local/bolttext.exe selection colours closing cards docs/releases/0.6.1
 """
 import functools
 import json
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -52,8 +53,8 @@ BESIDE = {
 }
 
 
-def run(exe, steps, **settings):
-    """Runs the steps in a hidden window and gives back its pictures, in the order they were taken."""
+def run(exe, steps, meanwhile=None, **settings):
+    """Runs the steps in a hidden window and gives back its pictures, in the order they were taken. `meanwhile` is done after the first."""
     with tempfile.TemporaryDirectory(prefix="bolttext-media-") as folder:
         folder = Path(folder)
         given = {"language": "en", "stay_ready": False, "startup": "blank", "caret_glide": False, "light_theme": LIGHT, "dark_theme": DARK}
@@ -65,8 +66,13 @@ def run(exe, steps, **settings):
                 step = f"shot {shots[-1].as_posix()}"
             lines.append(step)
         (folder / "steps.txt").write_text("\n".join(lines) + "\n", "utf8")
-        subprocess.run([exe, "--offscreen", "--data", folder, "--do", folder / "steps.txt"], check=True, timeout=300,
-                       creationflags=HIDDEN, stdout=subprocess.DEVNULL)
+        program = subprocess.Popen([exe, "--offscreen", "--data", folder, "--do", folder / "steps.txt"], creationflags=HIDDEN, stdout=subprocess.DEVNULL)
+        while meanwhile and program.poll() is None and not shots[0].exists():
+            time.sleep(0.02)
+        if meanwhile:
+            meanwhile()
+        if program.wait(300):
+            sys.exit(f"the program ended with {program.returncode}")
         return [Image.open(shot).convert("RGB") for shot in shots]
 
 
@@ -293,6 +299,87 @@ def selection(exe, notes, to):
         film(to / f"selection-{look}.webp", frames, rate, 86)
 
 
+def closing(exe, notes, to):
+    """A hand closes a tab with something unsaved in it: the card comes right under it, and Save is pressed."""
+    wide, high, rate = 900, 470, 30
+    cross, save, rest = (260, 49), (354, 135), (520, 330)
+    soft = lambda t: t * t * (3 - 2 * t)
+    way = lambda a, b, steps: [(a[0] + (b[0] - a[0]) * soft(n / steps), a[1] + (b[1] - a[1]) * soft(n / steps)) for n in range(1, steps + 1)]
+    for dark in (False, True):
+        look = "dark" if dark else "light"
+        # The film before has saved it.
+        (notes / "Lighthouse.md").write_text(NOTE, "utf8")
+        k = larger(exe)
+        steps = [f"size {wide * k} {high * k}", *(f"open {(notes / name).as_posix()}" for name in ("Welcome.md", "Lighthouse.md")), "wait 900",
+                 f"click {330 * k} {200 * k}", "key end", "type  The glass is on its way.", "wait 500", f"move {rest[0] * k} {rest[1] * k}", "wait 300", "shot"]
+        places = [rest]
+
+        def go(spots, *more):
+            for x, y in spots:
+                steps.extend([f"move {x * k:.1f} {y * k:.1f}", *more, "wait 12", "shot"])
+                places.append((x, y))
+
+        # Not longer over the tab than its hint waits.
+        go(way(rest, cross, 13))
+        go([cross], f"click {cross[0] * k} {cross[1] * k}")
+        go([cross] * 22)
+        go(way(cross, save, 18))
+        go([save] * 6)
+        go([save], f"click {save[0] * k} {save[1] * k}")
+        go([save] * 24)
+        pictures = run(exe, steps, interface_zoom=k, appearance=look, looks=2, toc=False)
+        frames, dots = [], 1125 / wide
+        for (x, y), picture in zip(places, pictures):
+            picture = picture.resize((1125, round(picture.height * 1125 / picture.width)), Image.LANCZOS)
+            pointer(picture, x * dots, y * dots, dots)
+            frames.append(picture)
+        film(to / f"closing-{look}.webp", [frames[0]] * 16 + frames[:36] + [frames[36]] * 14 + frames[36:] + [frames[-1]] * 40, rate, 86)
+
+
+def cards(exe, notes, to):
+    """Three questions of the program, cut out of its window: one with several ways out, one with an answer that costs something, one more."""
+    text, old = notes / "Lighthouse.md", notes / "logbook 1996.txt"
+
+    for dark in (False, True):
+        look, k = "dark" if dark else "light", larger(exe)
+        room = [f"size {900 * k} {640 * k}", *(f"open {(notes / name).as_posix()}" for name in ("Welcome.md", "Lighthouse.md"))]
+        text.write_text(NOTE, "utf8")
+        # UTF-32, and one of its numbers is no letter: it cannot be written back.
+        old.write_bytes("\ufeffThe lamp was lit at dusk. ".encode("utf-32-le") + (0x110000).to_bytes(4, "little") + "\n".encode("utf-32-le"))
+        given = dict(interface_zoom=k, appearance=look, looks=2, toc=False)
+        steps = [
+            [*room, "wait 900", "key ctrl-end", "type One more line.", "wait 300", "shot", "wait 700", "key ctrl-s", "wait 1200", "shot"],
+            [*room, f"open {old.as_posix()}", "wait 900", "key ctrl-end", "type Fog again.", "wait 200", "key ctrl-s", "wait 1200", "shot"],
+            [*room, "wait 700", "do bolttext::ShowFiles", "wait 900", "key down", "wait 200", "key delete", "wait 1200", "shot"],
+        ]
+        found = []
+        for at, one in enumerate(steps):
+            # Another program writes into the file of the first one.
+            other = (lambda: text.write_text("# Notes from somebody else\n", "utf8")) if at == 0 else None
+            shot = run(exe, one, meanwhile=other, **given)[-1]
+            # It stands in the middle, 440 points wide. Along its left edge there is nothing but its ground.
+            left, middle = (shot.width - 880) // 2, shot.height // 2
+            ground = shot.getpixel((left + 12, middle))
+            edge = lambda step: next(y for y in range(middle, middle + step * 600, step) if shot.getpixel((left + 12, y)) != ground)
+            card = shot.crop((left, edge(-1), left + 880, edge(1) + 1)).convert("RGBA")
+            round_ = Image.new("L", (card.width * 4, card.height * 4), 0)
+            ImageDraw.Draw(round_).rounded_rectangle((0, 0, round_.width - 1, round_.height - 1), 29 * 4, fill=255)
+            card.putalpha(round_.resize(card.size, Image.LANCZOS))
+            found.append(card)
+        gap, side = 32, 56
+        right = found[1].height + gap + found[2].height
+        sheet = Image.new("RGBA", (found[0].width * 2 + gap + side * 2, max(found[0].height, right) + side * 2), "#0B0F0D" if dark else "#C9D0CC")
+        middle = lambda high: (sheet.height - high) // 2
+        for card, x, y in ((found[0], side, middle(found[0].height)), (found[1], side + found[0].width + gap, middle(right)),
+                           (found[2], side + found[0].width + gap, middle(right) + found[1].height + gap)):
+            sheet.alpha_composite(card, (x, y))
+        mask = Image.new("L", sheet.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, sheet.width - 1, sheet.height - 1), 32, fill=255)
+        sheet.putalpha(mask)
+        sheet.save(to / f"cards-{look}.webp", quality=92, method=6)
+        print(f"cards-{look}.webp", sheet.size, (to / f"cards-{look}.webp").stat().st_size // 1024, "KB")
+
+
 def main():
     exe, names = str(Path(sys.argv[1]).resolve()), set(sys.argv[2:])
     folders = {name for name in names if name.startswith("docs/")}
@@ -327,6 +414,10 @@ def take(exe, names, notes, to):
         colours(exe, notes, to)
     if "selection" in names:
         selection(exe, notes, to)
+    if "closing" in names:
+        closing(exe, notes, to)
+    if "cards" in names:
+        cards(exe, notes, to)
 
 
 if __name__ == "__main__":

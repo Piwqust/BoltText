@@ -17,7 +17,7 @@ use bolttext_core::kinds::FileKind;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WeakEntity, WindowBounds,
     WindowOptions,
-    component::{TitleBar, WindowExt as _, button::Button, notification::Notification},
+    component::{TitleBar, WindowExt as _},
     point, px, size,
 };
 
@@ -449,8 +449,8 @@ pub fn has_begun(cx: &mut App) {
             "BoltText ended right after its last start, so the tabs were not opened. Nothing is lost.",
             "В прошлый раз BoltText закрылся сразу после запуска, поэтому вкладки не открыты. Ничего не потеряно.",
         );
-        let notice = Notification::new().message(said).autohide(false).action(|_, _, cx| {
-            Button::new("open-doubtful").label(i18n::t("Open the tabs", "Открыть вкладки")).on_click(cx.listener(
+        let notice = crate::card::notice(crate::card::Tone::Note, said, cx).autohide(false).action(|_, _, cx| {
+            crate::card::small("open-doubtful", i18n::t("Open the tabs", "Открыть вкладки"), cx).on_click(cx.listener(
                 |notice, _, window, cx| {
                     notice.dismiss(window, cx);
                     cx.spawn(async move |_, cx| {

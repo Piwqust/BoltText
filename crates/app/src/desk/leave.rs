@@ -567,12 +567,16 @@ pub(super) fn tell_news(window: AnyWindowHandle, workspace: Entity<Workspace>, c
         cx.background_executor().timer(Duration::from_millis(2200)).await;
         let _ = window.update(cx, |_, window, cx| {
             let said = format!("BoltText {}", bolttext_update::VERSION);
-            let notice =
-                Notification::new().title(said).message(i18n::t("It is up to date now", "Обновление установлено"));
+            let notice = crate::card::titled_notice(
+                crate::card::Tone::Done,
+                Some(said.into()),
+                i18n::t("It is up to date now", "Обновление установлено"),
+                cx,
+            );
             let notice = notice.action(move |_, _, cx| {
                 let workspace = workspace.clone();
-                Button::new("whats-new").label(i18n::t("What’s new", "Что нового")).on_click(cx.listener(
-                    move |notice: &mut Notification, _, window, cx| {
+                crate::card::small("whats-new", i18n::t("What’s new", "Что нового"), cx).on_click(cx.listener(
+                    move |notice: &mut gpui_kit::component::notification::Notification, _, window, cx| {
                         notice.dismiss(window, cx);
                         workspace.update(cx, |workspace, cx| workspace.show_news(window, cx));
                     },

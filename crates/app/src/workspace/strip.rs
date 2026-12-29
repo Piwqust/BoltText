@@ -1,6 +1,6 @@
 //! The strip under a text: something about this file that waits for an answer and does not disturb.
 
-use gpui_kit::{assets::IconName, component::Sizable as _};
+use gpui_kit::assets::IconName;
 
 use super::*;
 use crate::ui::icon;
@@ -23,31 +23,31 @@ impl Workspace {
         let tab = self.active_tab()?;
         let (id, strip) = (tab.id, tab.strip.as_ref()?);
         let answer = strip.answer.clone().map(|(label, act)| {
-            Button::new("strip-answer").small().outline().label(label).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.put_strip(id, None, cx);
-                    act(this, window, cx);
-                },
-            ))
+            card::small("strip-answer", label, cx).on_click(cx.listener(move |this, _, window, cx| {
+                this.put_strip(id, None, cx);
+                act(this, window, cx);
+            }))
         });
         Some(motion::appear(
             ("strip", id),
             6.0,
             div()
                 .flex_none()
-                .mx(u(16.0))
-                .mb(u(6.0))
-                .min_h(u(40.0))
-                .pl(u(14.0))
+                .mx(u(12.0))
+                .mb(u(8.0))
+                .min_h(u(46.0))
+                .pl(u(16.0))
                 .pr(u(8.0))
-                .py(u(5.0))
+                .py(u(7.0))
                 .flex()
                 .items_center()
-                .gap(u(10.0))
-                .rounded(u(8.0))
-                .bg(theme::mix(look.yellow, look.paper, 0.12))
-                .text_size(u(13.0))
-                .child(icon(IconName::Info, 15.0).text_color(look.yellow))
+                .gap(u(12.0))
+                .rounded(u(CARD))
+                .border_1()
+                .border_color(look.line)
+                .bg(look.raised)
+                .text_size(u(13.5))
+                .child(icon(IconName::TriangleAlert, 17.0).flex_none().text_color(look.yellow))
                 .child(div().flex_1().min_w_0().child(strip.text.clone()))
                 .children(answer)
                 .child(

@@ -1,6 +1,7 @@
 //! Opening, saving, moving, and what others do to our files meanwhile.
 
 use bolttext_core::{folder, syntax::Language};
+use gpui_kit::assets::IconName;
 
 use super::{
     reading::{Part, Ways},
@@ -224,7 +225,7 @@ impl Workspace {
             "Some bytes in this file can’t be kept as they are. Saving will change them.",
             "Часть байтов этого файла не удастся сохранить такими, какие они есть: при сохранении они изменятся.",
         );
-        self.say(said, window, cx);
+        self.say(Tone::Failed, said, window, cx);
     }
 
     fn show_open(&mut self, path: &Path, request: &Request, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -290,7 +291,7 @@ impl Workspace {
                     format!("{}: {error}", t("Couldn’t open", "Не удалось открыть"))
                 };
                 desk::forget(Some(&path), cx);
-                return self.say(format!("{} — {what}", name_of(&path)), window, cx);
+                return self.say(Tone::Failed, format!("{} — {what}", name_of(&path)), window, cx);
             }
         }
         self.give_keys(keys, window, cx);
@@ -361,7 +362,7 @@ impl Workspace {
                             name.unwrap_or_else(|| t(" an unsaved page", " несохранённой страницы").into()),
                         );
                         let later = t("It will be back at the next start.", "Он вернётся при следующем запуске.");
-                        this.say(format!("{said}. {later}"), window, cx);
+                        this.say(Tone::Failed, format!("{said}. {later}"), window, cx);
                     });
                     continue;
                 };
@@ -519,11 +520,14 @@ impl Workspace {
                     Ok(()) => this.moved(&from, &to, window, cx),
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                         let said = t("This name is already taken there", "Это имя там уже занято");
-                        this.say(format!("{said}: {}", name_of(&to)), window, cx);
+                        this.say(Tone::Failed, format!("{said}: {}", name_of(&to)), window, cx);
                     }
-                    Err(error) => {
-                        this.say(format!("{}: {error}", t("Couldn’t move", "Не удалось переместить")), window, cx)
-                    }
+                    Err(error) => this.say(
+                        Tone::Failed,
+                        format!("{}: {error}", t("Couldn’t move", "Не удалось переместить")),
+                        window,
+                        cx,
+                    ),
                 }
                 this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
             });
@@ -585,7 +589,7 @@ impl Workspace {
                     }
                 } else {
                     let said = t("Couldn’t delete", "Не удалось удалить");
-                    this.say(format!("{said}: {}", name_of(&path)), window, cx);
+                    this.say(Tone::Failed, format!("{said}: {}", name_of(&path)), window, cx);
                 }
                 this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
             });
@@ -622,10 +626,8 @@ impl Workspace {
             true => format!("Файл {name} изменила другая программа"),
             false => format!("{name} was changed by another program"),
         };
-        let body = t(
-            "Replacing it throws away what was written there. A copy keeps both.",
-            "Если заменить, пропадёт то, что туда записали. Копия сохранит и то и другое.",
-        );
+        let body = t("There are two texts now: that one and yours.", "Теперь есть два текста: тот и ваш.");
+        let sign = Sign::file(&path);
         // Another text may be in front when the answer comes.
         let (theirs, both, after) = (editor.clone(), editor.clone(), then.clone());
         let take: Act = Rc::new(move |this, window, cx| this.reload_editor(theirs.clone(), None, None, window, cx));
@@ -635,11 +637,16 @@ impl Workspace {
         });
         // Enter costs nobody anything.
         let answers = vec![
-            (t("Reload from disk", "Загрузить с диска"), Weight::Plain, take),
-            (t("Replace with mine", "Заменить моим"), Weight::Danger, save),
-            (t("Save a copy…", "Сохранить копию…"), Weight::Main, copy),
+            Answer::main(t("Save a copy…", "Сохранить копию…"), copy)
+                .about(IconName::CopyPlus, t("Yours goes into another file", "Ваш текст попадёт в другой файл")),
+            Answer::plain(t("Reload from disk", "Загрузить с диска"), take).about(
+                IconName::RefreshCw,
+                t("Takes that text, Undo brings yours back", "Возьмёт тот текст, а ваш вернёт отмена"),
+            ),
+            Answer::costly(t("Replace with mine", "Заменить моим"), save)
+                .about(IconName::Replace, t("What was written there is lost", "То, что туда записали, пропадёт")),
         ];
-        self.ask(title, body, answers, window, cx);
+        self.ask(sign, title, body, answers, window, cx);
     }
 
     /// Saves the text into its file, unless something in the file would be lost by that.
@@ -667,10 +674,10 @@ impl Workspace {
         });
         let copy: Act = Rc::new(move |this, window, cx| this.save_as(editor.clone(), then.clone(), window, cx));
         let answers = vec![
-            (t("Save anyway", "Всё равно сохранить"), Weight::Danger, anyway),
-            (t("Save a copy…", "Сохранить копию…"), Weight::Main, copy),
+            Answer::costly(t("Save anyway", "Всё равно сохранить"), anyway),
+            Answer::main(t("Save a copy…", "Сохранить копию…"), copy),
         ];
-        self.ask(title, body, answers, window, cx);
+        self.ask(Sign::Careful, title, body, answers, window, cx);
     }
 
     fn save_as(&mut self, editor: Entity<Editor>, then: Option<Act>, window: &mut Window, cx: &mut Context<Self>) {
@@ -704,7 +711,7 @@ impl Workspace {
     fn write(&mut self, editor: Entity<Editor>, saving: Saving, window: &mut Window, cx: &mut Context<Self>) {
         if editor.read(cx).is_filling() {
             // Only its beginning is here. Written over the file it would be all that is left of it.
-            return self.say(t("The file is still being read.", "Файл ещё читается с диска."), window, cx);
+            return self.say(Tone::Note, t("The file is still being read.", "Файл ещё читается с диска."), window, cx);
         }
         if self.moving.iter().any(|from| saving.path.starts_with(from)) {
             // Its file is getting another name just now. Written under the old one there would be two of them.
@@ -834,7 +841,7 @@ impl Workspace {
                     return self.put_strip_on(editor, Some(strip), cx);
                 }
                 let body = t("UTF-8 can store any character.", "В UTF-8 можно записать любой знак.");
-                return self.ask(said, body, vec![(label, Weight::Main, act)], window, cx);
+                return self.ask(Sign::Careful, said, body, vec![Answer::main(label, act)], window, cx);
             }
             SaveError::Io(error) => error,
         };
@@ -848,7 +855,7 @@ impl Workspace {
             let answer = Some((t("Save as…", "Сохранить как…"), act));
             return self.put_strip_on(editor, Some(Strip { text: said.into(), answer }), cx);
         }
-        self.say(said, window, cx);
+        self.say(Tone::Failed, said, window, cx);
     }
 
     /// Saves every text that has changes. Those that need an answer first come to the front one after another.
@@ -933,9 +940,12 @@ impl Workspace {
                         editor.update(cx, |editor, cx| editor.reload(text, cx));
                         this.put_strip_on(&editor, None, cx);
                     }
-                    Err(error) if only.is_none() => {
-                        this.say(format!("{}: {error}", t("Couldn’t open", "Не удалось открыть")), window, cx)
-                    }
+                    Err(error) if only.is_none() => this.say(
+                        Tone::Failed,
+                        format!("{}: {error}", t("Couldn’t open", "Не удалось открыть")),
+                        window,
+                        cx,
+                    ),
                     Ok(Opened::Bytes { .. }) => {}
                     // The next look at the disk brings it up again.
                     _ => {

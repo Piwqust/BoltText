@@ -232,11 +232,6 @@ pub fn plain_icon(name: IconName, size: f32) -> Icon {
     Icon::empty().path(name.path()).size(u(size))
 }
 
-/// A quiet button beside a field.
-pub fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).outline().small().h(u(HEIGHT)).text_size(u(13.5)).child(label.into())
-}
-
 /// A hint with the key that does the same.
 pub fn hint_of(title: &str, action: &dyn gpui_kit::Action, cx: &App) -> SharedString {
     let key = crate::commands::by_action(action).map(|command| crate::commands::shown_key(command, cx));

@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ICONS = ROOT / "crates/app/icon"
 MEDIA = ROOT / "docs/media"
 SHEETS = (16, 20, 24, 32, 40, 48)  # what the window shows, by the dots a sixteenth of an inch may have
+ON_CARDS = (64, 96)  # larger ones, for the cards that ask something about a file
 ACROSS = 16
 SIGNS = (16, 20, 22, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256)
 
@@ -116,10 +117,15 @@ def large(name):
     flat = lambda size: small.small_file(name, size)
     frames = {size: packed(flat(size) if size <= 20 else few_colours(flat(size), 128)) for size in SHEETS}
     for size, count in ((64, 176), (256, 232)):
-        frames[size] = packed(few_colours(painted(design.file(name, 100 / size), size), count))
+        frames[size] = packed(few_colours(whole(name, size), count))
     file = ico(frames)
     (ICONS / f"files/{name}.ico").write_bytes(file)
     return len(file)
+
+
+def whole(name, size):
+    """The icon as it was designed, for sizes in which nothing has to be put right."""
+    return painted(design.file(name, 100 / size), size)
 
 
 def of_program(size):
@@ -132,12 +138,13 @@ def icons(names):
     (ICONS / "files").mkdir(parents=True, exist_ok=True)
     (ICONS / "sign").mkdir(exist_ok=True)
     with ProcessPoolExecutor(12) as many:
-        for size in SHEETS:
+        for size in SHEETS + ON_CARDS:
+            draw = small.small_file if size in SHEETS else whole
             sheet = Image.new("RGBA", (ACROSS * size, -(-len(design.PICTURES) // ACROSS) * size))
-            for at, image in enumerate(many.map(small.small_file, design.PICTURES, [size] * len(design.PICTURES))):
+            for at, image in enumerate(many.map(draw, design.PICTURES, [size] * len(design.PICTURES))):
                 sheet.paste(image, (at % ACROSS * size, at // ACROSS * size))
             (ICONS / f"files/{size}.png").write_bytes(packed(few_colours(sheet, 255)))
-        print("sheets", sum((ICONS / f"files/{size}.png").stat().st_size for size in SHEETS) // 1024, "KB")
+        print("sheets", sum((ICONS / f"files/{size}.png").stat().st_size for size in SHEETS + ON_CARDS) // 1024, "KB")
         print("icons", sum(many.map(large, [name for name in names or design.LARGE if name != "sign"])) // 1024, "KB")
         if not names or "sign" in names:
             list(many.map(of_program, (*SIGNS, 1024)))

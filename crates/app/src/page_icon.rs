@@ -24,13 +24,15 @@ const LIST: &str = include_str!("../icon/files.txt");
 const ACROSS: usize = 16;
 
 /// How many dots an icon has, and the sheet with all of them.
-const SHEETS: [(u32, &[u8]); 6] = [
+const SHEETS: [(u32, &[u8]); 8] = [
     (16, include_bytes!("../icon/files/16.png")),
     (20, include_bytes!("../icon/files/20.png")),
     (24, include_bytes!("../icon/files/24.png")),
     (32, include_bytes!("../icon/files/32.png")),
     (40, include_bytes!("../icon/files/40.png")),
     (48, include_bytes!("../icon/files/48.png")),
+    (64, include_bytes!("../icon/files/64.png")),
+    (96, include_bytes!("../icon/files/96.png")),
 ];
 
 /// The place on the sheets of every ending, and of the icons for those nobody knows by their names.

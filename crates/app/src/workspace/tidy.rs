@@ -18,7 +18,12 @@ impl Workspace {
         let (rope, range, path, version, caret) = {
             let editor = editor.read(cx);
             if editor.is_filling() {
-                return self.say(t("The file is still being read.", "Файл ещё читается с диска."), window, cx);
+                return self.say(
+                    Tone::Note,
+                    t("The file is still being read.", "Файл ещё читается с диска."),
+                    window,
+                    cx,
+                );
             }
             let range = if editor.has_selection() { editor.selected() } else { 0..editor.rope().len() };
             (editor.rope().clone(), range, editor.file.path.clone(), editor.version(), editor.caret())
@@ -61,7 +66,7 @@ impl Workspace {
                         true => format!("Это не совсем JSON: ошибка в строке {line}, курсор стоит на ней"),
                         false => format!("This isn’t quite JSON: the cursor is at the mistake, in line {line}"),
                     };
-                    this.say(said, window, cx);
+                    this.say(Tone::Failed, said, window, cx);
                 }
             });
         })

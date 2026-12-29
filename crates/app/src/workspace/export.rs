@@ -7,6 +7,8 @@ mod pandoc;
 
 use gpui_kit::ClipboardItem;
 
+use gpui_kit::assets::IconName;
+
 use self::{dialog::Dialog, make::Text};
 use super::*;
 use crate::{
@@ -62,10 +64,10 @@ impl Workspace {
     fn export(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_filling(cx) {
             // The first pages would pass for the whole.
-            return self.say(t("The file is still being read.", "Файл ещё читается с диска."), window, cx);
+            return self.say(Tone::Note, t("The file is still being read.", "Файл ещё читается с диска."), window, cx);
         }
         let Some(text) = self.outgoing(cx) else {
-            return self.say(t("Open a text first", "Сначала откройте текст"), window, cx);
+            return self.say(Tone::Note, t("Open a text first", "Сначала откройте текст"), window, cx);
         };
         let pandoc = match what {
             What::Other => match pandoc::find(&cx.global::<Settings>().pandoc) {
@@ -83,10 +85,11 @@ impl Workspace {
         let title = t("Pandoc is needed", "Нужен Pandoc").to_string();
         let copy: Act = Rc::new(|this, window, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(pandoc::HOME.into()));
-            this.say(t("The address is copied", "Адрес скопирован"), window, cx);
+            this.say(Tone::Done, t("The address is copied", "Адрес скопирован"), window, cx);
         });
         let body = format!("{}\n\n{}", pandoc::missing(), pandoc::HOME);
-        self.ask(title, body, vec![(t("Copy the address", "Скопировать адрес"), Weight::Main, copy)], window, cx);
+        let answers = vec![Answer::main(t("Copy the address", "Скопировать адрес"), copy)];
+        self.ask(Sign::Icon(IconName::FileOutput), title, body, answers, window, cx);
     }
 
     /// Says where the file is that has just been made.
@@ -95,9 +98,10 @@ impl Workspace {
         if !warning.is_empty() {
             said = format!("{said}\n{warning}");
         }
-        let notice = Notification::new().message(said).action(move |_, _, cx| {
+        let tone = if warning.is_empty() { Tone::Done } else { Tone::Note };
+        let notice = card::notice(tone, said, cx).action(move |_, _, cx| {
             let path = path.clone();
-            Button::new("show").label(t("Show in folder", "Показать в папке")).on_click(cx.listener(
+            card::small("show", t("Show in folder", "Показать в папке"), cx).on_click(cx.listener(
                 move |notice, _, window, cx| {
                     cx.reveal_path(&path);
                     notice.dismiss(window, cx);
@@ -153,7 +157,7 @@ impl Workspace {
                             editor.clone().update(cx, |editor, cx| editor.take_draft(&text, cx));
                         }
                     }
-                    Err(why) => this.say(format!("{name}: {why}"), window, cx),
+                    Err(why) => this.say(Tone::Failed, format!("{name}: {why}"), window, cx),
                 }
                 cx.notify();
             });

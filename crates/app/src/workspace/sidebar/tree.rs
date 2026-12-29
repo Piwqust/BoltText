@@ -339,6 +339,14 @@ impl Sidebar {
         }));
     }
 
+    /// What a question about it shows.
+    fn sign_of(&self, path: &Path) -> Sign {
+        match self.row(path).is_some_and(|row| row.kind != Kind::File) {
+            true => Sign::Icon(IconName::Folder),
+            false => Sign::file(path),
+        }
+    }
+
     fn row(&self, path: &Path) -> Option<&Row> {
         self.tree.rows.iter().find(|r| r.path == path)
     }
@@ -490,10 +498,7 @@ impl Sidebar {
         if self.tree.roots.is_empty() {
             // The start page beside it has a button for that already.
             let button = (!self.opened.is_empty()).then(|| {
-                Button::new("choose")
-                    .small()
-                    .outline()
-                    .label(t("Open folder…", "Открыть папку…"))
+                card::small("choose", t("Open folder…", "Открыть папку…"), cx)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ChooseFolder { add: false })))
             });
             return div()
@@ -555,7 +560,8 @@ impl Sidebar {
             }))
             .on_action(cx.listener(|this, _: &Remove, _, cx| {
                 if let Some(path) = this.tree.chosen.clone().filter(|p| !this.tree.roots.contains(p)) {
-                    cx.emit(SidebarEvent::Remove(path));
+                    let sign = this.sign_of(&path);
+                    cx.emit(SidebarEvent::Remove(path, sign));
                 }
             }))
             .on_action(
@@ -744,7 +750,7 @@ impl Sidebar {
                 line.on_drag(Carried(carried), |carried, _, _, cx| cx.new(|_| carried.clone()))
             })
             .drag_over::<Carried>(move |style, _, _, _| style.bg(over))
-            .on_drop(cx.listener(move |_, carried: &Carried, _, cx| {
+            .on_drop(cx.listener(move |this, carried: &Carried, _, cx| {
                 let to = target.join(carried.0.file_name().unwrap_or_default());
                 if carried.0.parent() == Some(&*target) || target.starts_with(&carried.0) {
                     return;
@@ -753,7 +759,7 @@ impl Sidebar {
                     let said = t("This name is already taken there", "Это имя там уже занято");
                     SidebarEvent::Say(format!("{said}: {}", name_of(&to)))
                 } else {
-                    SidebarEvent::Move(carried.0.clone(), to)
+                    SidebarEvent::Move(carried.0.clone(), to, this.sign_of(&carried.0))
                 });
             }))
             .when_some(hint, |line, hint| line.tooltip(crate::ui::long_hint(hint)))

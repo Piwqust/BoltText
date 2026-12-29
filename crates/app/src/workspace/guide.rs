@@ -3,6 +3,8 @@
 use super::*;
 use bolttext_core::file::OpenedText;
 
+use crate::card::Weight;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Guide {
     BoltText,
@@ -47,40 +49,47 @@ impl Workspace {
 
     pub(super) fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |shell, window, cx| {
+            // A low window has no room for the icon, and the name says the same.
+            let low = card::is_low(window, cx);
             let look = look(cx).clone();
-            let this = this.clone();
-            let wide = px(380.0 * cx.global::<Settings>().interface_zoom);
-            dialog.w(wide).p(u(20.0)).entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).child(
+            let leads_to = |id: &'static str, weight: Weight, label: &'static str, guide: Guide| {
+                let this = this.clone();
+                card::button(id, weight, label, cx).flex_1().on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.update(cx, |this, cx| this.open_guide(guide, window, cx));
+                })
+            };
+            let buttons = div()
+                .mt(u(22.0))
+                .w_full()
+                .flex()
+                .gap(u(8.0))
+                .child(leads_to("about-news", Weight::Plain, t("What’s new", "Что нового"), Guide::News))
+                .child(leads_to("about-guide", Weight::Plain, t("How to use it", "Как пользоваться"), Guide::BoltText));
+            let version = format!("{} {}", t("Version", "Версия"), bolttext_update::VERSION);
+            let about = t(
+                "An editor for Markdown and any other text. Written in Rust, inspired by MarkText.",
+                "Редактор для Markdown и любого другого текста. Написан на Rust по образцу MarkText.",
+            );
+            card::over_page(shell, 372.0, window, cx).child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(u(6.0))
-                    .pb(u(6.0))
-                    .child(div().mb(u(10.0)).child(page_icon::of_program(76.0)))
-                    .child(div().mb(u(4.0)).child(crate::ui::name_coming("name-about", 38.0, look.dark)))
-                    .child(div().text_size(u(13.0)).text_color(look.soft).child(format!(
-                        "{} {}",
-                        t("Version", "Версия"),
-                        bolttext_update::VERSION
-                    )))
-                    .child(div().pt(u(8.0)).text_center().text_size(u(13.0)).line_height(u(20.0)).child(t(
-                        "An editor for Markdown and any other text. Written in Rust, inspired by MarkText.",
-                        "Редактор для Markdown и любого другого текста. Написан на Rust по образцу MarkText.",
-                    )))
+                    .when(!low, |all| all.child(div().mt(u(10.0)).mb(u(10.0)).child(page_icon::of_program(84.0))))
+                    .child(div().mt(u(6.0)).child(crate::ui::name_coming("name-about", 40.0, look.dark)))
+                    .child(div().mt(u(10.0)).text_size(u(13.0)).text_color(look.soft).child(version))
                     .child(
-                        div().pt(u(10.0)).child(
-                            crate::controls::small_button(
-                                "about-guide",
-                                t("How to use BoltText", "Как пользоваться BoltText"),
-                            )
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = this.update(cx, |this, cx| this.open_guide(Guide::BoltText, window, cx));
-                            }),
-                        ),
-                    ),
+                        div()
+                            .mt(u(12.0))
+                            .px(u(10.0))
+                            .text_center()
+                            .text_size(u(14.0))
+                            .line_height(u(21.0))
+                            .child(about),
+                    )
+                    .child(buttons),
             )
         });
     }

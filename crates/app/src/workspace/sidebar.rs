@@ -45,9 +45,9 @@ pub enum SidebarEvent {
     /// Something was moved or renamed on the disk.
     Moved(PathBuf, PathBuf),
     /// Asks before these go into the recycle bin.
-    Remove(PathBuf),
+    Remove(PathBuf, Sign),
     /// Asks before something is moved.
-    Move(PathBuf, PathBuf),
+    Move(PathBuf, PathBuf, Sign),
     Say(String),
     Do(Box<dyn gpui_kit::Action>),
     /// The keys go back to the text.
@@ -436,23 +436,25 @@ impl Workspace {
                 cx.notify();
             }
             SidebarEvent::Moved(from, to) => self.moved(from, to, window, cx),
-            SidebarEvent::Move(from, to) => {
+            SidebarEvent::Move(from, to, sign) => {
                 let title = format!("{} {}?", t("Move", "Переместить"), quoted(&name_of(from)));
                 let to_folder = to.parent().map(name_of).unwrap_or_default();
                 let body = format!("{} {}.", t("It will move to", "Новое место — папка"), quoted(&to_folder));
                 let (from, to) = (from.clone(), to.clone());
                 let act: Act = Rc::new(move |this, window, cx| this.move_on_disk(&from, &to, window, cx));
-                self.ask(title, body, vec![(t("Move", "Переместить"), Weight::Main, act)], window, cx);
+                let answers = vec![Answer::main(t("Move", "Переместить"), act)];
+                self.ask(sign.clone(), title, body, answers, window, cx);
             }
-            SidebarEvent::Remove(path) => {
+            SidebarEvent::Remove(path, sign) => {
                 let title = format!("{} {}?", t("Delete", "Удалить"), quoted(&name_of(path)));
                 let body = t("You can restore it from the Recycle Bin.", "Из корзины это можно будет вернуть.");
                 let path = path.clone();
                 let act: Act = Rc::new(move |this, window, cx| this.recycle(&path, window, cx));
                 // It can be taken back, so it is an answer like any other.
-                self.ask(title, body, vec![(t("Delete", "Удалить"), Weight::Main, act)], window, cx);
+                let answers = vec![Answer::main(t("Move to the Recycle Bin", "Убрать в корзину"), act)];
+                self.ask(sign.clone(), title, body, answers, window, cx);
             }
-            SidebarEvent::Say(text) => self.say(text.clone(), window, cx),
+            SidebarEvent::Say(text) => self.say(Tone::Failed, text.clone(), window, cx),
             SidebarEvent::Do(action) => window.dispatch_action(action.boxed_clone(), cx),
             SidebarEvent::Back => self.focus_page(window, cx),
         }

@@ -413,10 +413,14 @@ fn wear(l: Look, zoom: f32, cx: &mut App) {
         // At the top they would lie over the tabs, the contents and what is being looked for.
         theme.notification.placement = Anchor::BottomRight;
         theme.notification.margins.bottom = px(36.0 * zoom);
+        // A sentence and a button beside it.
+        theme.notification.width = px(360.0 * zoom);
         let c = &mut theme.colors;
         c.background = l.paper;
         c.foreground = l.ink;
         c.border = l.line;
+        // The page behind a question steps back, and can still be read.
+        c.overlay = if l.dark { gpui_kit::black().opacity(0.46) } else { l.ink.opacity(0.24) };
         c.input = mix(l.soft, l.paper, 0.28);
         c.ring = l.edge();
         c.caret = l.accent;

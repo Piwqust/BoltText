@@ -11,6 +11,7 @@ const TEXTS: &[Words] = &[
     ["Show in folder", "Show in Finder", "Show in folder"],
     ["Показать в папке", "Показать в Finder", "Показать в папке"],
     ["You can restore it from the Recycle Bin.", "You can restore it from the Trash.", "You can restore it from the trash."],
+    ["Move to the Recycle Bin", "Move to the Trash", "Move to the trash"],
     ["Start with Windows", "Get ready at login", "Get ready at login"],
     ["Запускать вместе с Windows", "Готовиться при входе в систему", "Готовиться при входе в систему"],
     ["Windows manages this list.", "Makes BoltText the app for Markdown, plain text, logs, JSON and YAML.",

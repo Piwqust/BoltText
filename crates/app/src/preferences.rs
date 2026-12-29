@@ -15,7 +15,6 @@ use gpui_kit::{
         ActiveTheme as _, FocusableExt as _, IndexPath, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{InputEvent, InputState, Textarea, TextareaState},
-        notification::Notification,
         scroll::ScrollableElement as _,
         select::{SearchableVec, Select, SelectEvent, SelectState},
         tooltip::Tooltip,
@@ -296,7 +295,7 @@ impl Preferences {
                 };
                 let hint = t(hint.0, hint.1);
                 let field = self.fields.text(id, &get(&settings), hint, heard, window, cx);
-                let choose = controls::small_button(("path", n), t("Choose…", "Выбрать…"))
+                let choose = crate::card::small(("path", n), t("Choose…", "Выбрать…"), cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_path(folder, set, window, cx)));
                 div().flex().gap(u(8.0)).child(field.w(u(WIDTH))).child(choose).into_any_element()
             }
@@ -328,15 +327,15 @@ impl Preferences {
                 };
                 switch("sign-in", win::starts_at_login(), flip, window, cx).into_any_element()
             }
-            Control::Defaults => controls::small_button("defaults", t("Open the list…", "Открыть список…"))
+            Control::Defaults => crate::card::small("defaults", t("Open the list…", "Открыть список…"), cx)
                 .on_click(|_, window, cx| {
                     if win::be_default(cx) {
                         let said = t("These files open in BoltText now", "Теперь эти файлы открывает BoltText");
-                        window.push_notification(Notification::new().message(said), cx);
+                        crate::card::say(crate::card::Tone::Done, said, window, cx);
                     }
                 })
                 .into_any_element(),
-            Control::File => controls::small_button("file", t("Show in folder", "Показать в папке"))
+            Control::File => crate::card::small("file", t("Show in folder", "Показать в папке"), cx)
                 .on_click(|_, _, cx| {
                     // It may never have been written yet.
                     settings::change(cx, |_| ());
@@ -443,7 +442,7 @@ impl Preferences {
         });
         let now = look.dark;
         div().flex().flex_wrap().items_center().gap(u(14.0)).children(cards).child(
-            controls::small_button("themes", t("Choose…", "Выбрать…"))
+            crate::card::small("themes", t("Choose…", "Выбрать…"), cx)
                 .on_click(cx.listener(move |_, _, window, cx| choose_theme(now, window, cx))),
         )
     }
@@ -655,9 +654,9 @@ impl Preferences {
         self.follow_css(window, cx);
         let this = cx.entity().downgrade();
         let take = std::rc::Rc::new(take);
-        let notice = Notification::new().message(said).action(move |_, _, cx| {
+        let notice = crate::card::notice(crate::card::Tone::Done, said, cx).action(move |_, _, cx| {
             let (before, keys_before, this, take) = (before.clone(), keys_before.clone(), this.clone(), take.clone());
-            undo_button().on_click(cx.listener(move |notice, _, window, cx| {
+            crate::card::small("undo", t("Undo", "Вернуть"), cx).on_click(cx.listener(move |notice, _, window, cx| {
                 take(&before, cx);
                 if let Some(keys) = keys_before.clone() {
                     keys::put_back(keys, cx);
@@ -746,10 +745,6 @@ fn choose_theme(dark: bool, window: &mut Window, cx: &mut App) {
             window.activate_window();
         }
     });
-}
-
-fn undo_button() -> Button {
-    Button::new("undo").label(t("Undo", "Вернуть"))
 }
 
 fn page_title(title: &'static str, cx: &App) -> Div {

@@ -63,6 +63,7 @@ icon_assets!(
         Command,
         Copy,
         CopyPlus,
+        CircleCheck,
         CopyX,
         CornerDownLeft,
         CornerDownRight,

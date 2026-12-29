@@ -13,6 +13,7 @@ use gpui_kit::{
 use super::*;
 use crate::{
     controls::{hint_of, tool},
+    i18n::count,
     motion::{Line, Settle, Touch, lit},
     ui::icon,
 };
@@ -205,9 +206,6 @@ impl Workspace {
         }
         self.show(at, window, cx);
         let id = self.tabs[at].id;
-        let name = quoted(&self.tabs[at].title(cx));
-        let title = format!("{} {name}?", t("Save changes to", "Сохранить изменения в"));
-        let body = t("If you don’t save, your changes will be lost.", "Если не сохранить, изменения пропадут.");
         // By then other tabs may have come or gone.
         let place = move |this: &Self| this.tabs.iter().position(|tab| tab.id == id);
         let after = then.clone();
@@ -232,8 +230,28 @@ impl Workspace {
             this.save(false, Some(close), window, cx);
         });
         let answers =
-            vec![(t("Don’t save", "Не сохранять"), Weight::Danger, lose), (t("Save", "Сохранить"), Weight::Main, save)];
-        self.ask(title, body, answers, window, cx);
+            [Answer::costly(t("Don’t save", "Не сохранять"), lose), Answer::main(t("Save", "Сохранить"), save)];
+        let (said, bold) = self.what_is_unsaved(cx);
+        self.ask_at_tab(said, bold, answers, window, cx);
+    }
+
+    /// What closing the tab in front is about, as a question, and which words of it matter.
+    fn what_is_unsaved(&self, cx: &App) -> (SharedString, std::ops::Range<usize>) {
+        let what = match self.editor().map(|editor| editor.read(cx)) {
+            Some(editor) if editor.file.path.is_none() => t("this text", "этот текст").to_string(),
+            Some(editor) => match editor.lines_changed().filter(|count| *count > 0) {
+                Some(lines) => count(
+                    lines,
+                    ["changed line", "changed lines"],
+                    ["изменённую строку", "изменённые строки", "изменённых строк"],
+                ),
+                None => t("the changes", "изменения").to_string(),
+            },
+            None => String::new(),
+        };
+        let whole = t("Save {} before closing?", "Сохранить {} перед закрытием?");
+        let start = whole.find("{}").unwrap_or(0);
+        (whole.replace("{}", &what).into(), start..start + what.len())
     }
 
     pub(super) fn close_now(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -328,6 +346,9 @@ impl Workspace {
             self.tabs.iter().for_each(|tab| tab.id.hash(&mut all));
             all.finish()
         };
+        // While the row is drawn anew nobody knows where its tabs will stand: a card under one of them asks for this.
+        let front = self.tabs[self.active].id;
+        self.stood = self.place_in_row(front).map(|x| (front, x)).or(self.stood);
         let line = Line::new(order, &self.places);
         self.line = Some(line.clone());
         let tabs: Vec<Settle> = (0..self.tabs.len())
@@ -385,6 +406,12 @@ impl Workspace {
 
     pub(super) fn has_tab_row(&self, cx: &App) -> bool {
         cx.global::<Settings>().tab_bar && self.tabs.len() > 1
+    }
+
+    /// Where a tab began in the window when the row was drawn last.
+    pub(super) fn place_in_row(&self, id: usize) -> Option<f32> {
+        let place = self.places.borrow().iter().find(|place| place.0 == id)?.1;
+        Some(self.line.as_ref()?.first()? + place)
     }
 
     /// The hand has taken a tab.
@@ -451,7 +478,9 @@ impl Workspace {
         )
     }
 
-    fn tab(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn tab(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // It would lie over the menu of the tab, and over a card under it.
+        let hinted = self.held.is_none() && !self.tab_menu && !window.has_active_dialog(cx);
         let look = look(cx).clone();
         let tab = &self.tabs[at];
         let (id, active, changed, title) = (tab.id, at == self.active, tab.is_changed(cx), tab.title(cx));
@@ -514,7 +543,7 @@ impl Workspace {
                     cx.new(|_| Dragged)
                 }
             })
-            .when(self.held.is_none(), |tab| tab.tooltip(crate::ui::long_hint(hint)))
+            .when(hinted, |tab| tab.tooltip(crate::ui::long_hint(hint)))
             .child(
                 div()
                     .relative()
@@ -579,8 +608,23 @@ impl Workspace {
                     div().absolute().bottom_0().left(u(6.0)).right(u(6.0)).h(px(2.0)).rounded_full().bg(look.accent),
                 )
             })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.tab_menu = true;
+                    cx.notify();
+                }),
+            )
             .context_menu(move |menu, _, cx| {
                 let menu = menu::note_open(menu, cx);
+                let closed = view.clone();
+                cx.subscribe_self(move |_, _: &gpui_kit::DismissEvent, cx| {
+                    let _ = closed.update(cx, |this, cx| {
+                        this.tab_menu = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
                 let known = view.upgrade().and_then(|view| {
                     let this = view.read(cx);
                     let at = this.tabs.iter().position(|tab| tab.id == id)?;

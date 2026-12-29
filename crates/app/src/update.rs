@@ -5,15 +5,16 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use bolttext_update::{Fault, Found, Package, Standing, Under, Updates};
-use gpui_kit::{
-    App, AsyncApp, Global, SharedString, Window,
-    component::{
-        WindowExt as _,
-        notification::{Notification, NotificationType},
-    },
-};
+use gpui_kit::{App, AsyncApp, Global, SharedString, Window};
 
-use crate::{desk, i18n::t, light, settings::Settings, win};
+use crate::{
+    card::{self, Tone},
+    desk,
+    i18n::t,
+    light,
+    settings::Settings,
+    win,
+};
 
 /// The first look after a start: whoever has opened a file reads it first.
 const FIRST: Duration = Duration::from_secs(30);
@@ -80,7 +81,7 @@ pub fn begin(data: &Path, cx: &mut App) {
         });
         let begun = begun.await;
         if let Some(fault) = begun.fault {
-            say(words_of(&fault), NotificationType::Warning, cx);
+            say(words_of(&fault), Tone::Failed, cx);
         }
         if let Some(found) = begun.ready {
             cx.update(|cx| cx.global_mut::<Updating>().found = Some(found));
@@ -145,17 +146,17 @@ async fn look(cx: &mut AsyncApp) {
                 t("You have the latest version,", "У вас последняя версия,"),
                 bolttext_update::VERSION
             );
-            return answer(said.into(), NotificationType::Success, cx);
+            return answer(said.into(), Tone::Done, cx);
         }
         Err(fault) => {
             set(cx, was);
-            return answer(words_of(&fault), NotificationType::Warning, cx);
+            return answer(words_of(&fault), Tone::Failed, cx);
         }
     };
     cx.update(|cx| cx.global_mut::<Updating>().found = Some(found.clone()));
     if core.standing() != Standing::Updates {
         set(cx, Phase::New { ready: false });
-        return answer(how_to_get(core.standing()).into(), NotificationType::Info, cx);
+        return answer(how_to_get(core.standing()).into(), Tone::Note, cx);
     }
     let (tell, hear) = async_channel::unbounded();
     let fetched = cx.background_executor().spawn(async move {
@@ -180,23 +181,23 @@ async fn look(cx: &mut AsyncApp) {
         Err(fault) => {
             cx.update(|cx| cx.global_mut::<Updating>().found = None);
             set(cx, Phase::Rests);
-            answer(words_of(&fault), NotificationType::Warning, cx);
+            answer(words_of(&fault), Tone::Failed, cx);
         }
     }
 }
 
 /// Says it if somebody has asked.
-fn answer(said: SharedString, kind: NotificationType, cx: &mut AsyncApp) {
+fn answer(said: SharedString, tone: Tone, cx: &mut AsyncApp) {
     if cx.update(|cx| std::mem::take(&mut cx.global_mut::<Updating>().asked)) {
-        say(said, kind, cx);
+        say(said, tone, cx);
     }
 }
 
 /// In the window that was used last. If there is none nobody hears it.
-fn say(said: SharedString, kind: NotificationType, cx: &mut AsyncApp) {
+fn say(said: SharedString, tone: Tone, cx: &mut AsyncApp) {
     let Some(window) = cx.update(|cx| desk::in_front(cx)) else { return };
     let _ = window.update(cx, |_, window, cx| {
-        window.push_notification(Notification::new().message(said).with_type(kind), cx);
+        card::say(tone, said, window, cx);
     });
 }
 
@@ -216,7 +217,7 @@ pub fn ask(cx: &mut App) {
                 "The new version is here. Press “Update” at the bottom.",
                 "Новая версия уже здесь. Нажмите «Обновить» внизу.",
             );
-            say(said.into(), NotificationType::Info, cx);
+            say(said.into(), Tone::Note, cx);
         })
         .detach();
     }
@@ -366,7 +367,7 @@ pub fn press(window: &mut Window, cx: &mut App) {
         }
         set(cx, Phase::New { ready: !matches!(fault, Fault::Untrusted(_)) });
         if fault != Fault::Stopped {
-            say(words_of(&fault), NotificationType::Warning, cx);
+            say(words_of(&fault), Tone::Failed, cx);
         }
     })
     .detach();

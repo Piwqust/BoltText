@@ -2,22 +2,22 @@
 
 use bolttext_core::{search::Where, syntax::Language};
 
-use gpui_kit::component::{
-    FocusableExt as _,
-    dialog::DialogEntrance,
-    input::{Input, InputEvent, InputState},
+use gpui_kit::{
+    FontWeight, HighlightStyle, StyledText, WeakEntity,
+    assets::IconName,
+    component::{
+        dialog::Dialog,
+        input::{Input, InputEvent, InputState},
+    },
 };
 
 use super::*;
-use crate::{commands, settings::LastLine, ui::place_of};
-
-/// How an answer looks.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Weight {
-    Main,
-    Danger,
-    Plain,
-}
+use crate::{
+    card::{self, Sign, Weight},
+    commands,
+    settings::LastLine,
+    ui::place_of,
+};
 
 /// The same with what was written in the field.
 pub(super) type ActWithName = Rc<dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>)>;
@@ -27,58 +27,155 @@ pub(super) type Refuse = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub(super) type Act = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
+/// One of the answers to a question.
+#[derive(Clone)]
+pub(super) struct Answer {
+    pub label: &'static str,
+    weight: Weight,
+    act: Act,
+    /// What comes of it, for a question whose answers are not clear by themselves. They stand one under another then.
+    about: Option<(IconName, &'static str)>,
+}
+
+impl Answer {
+    /// The one that is meant. Enter gives it.
+    pub fn main(label: &'static str, act: Act) -> Self {
+        Self { label, weight: Weight::Main, act, about: None }
+    }
+
+    /// Something goes for good with it: Enter never gives it.
+    pub fn costly(label: &'static str, act: Act) -> Self {
+        Self { weight: Weight::Danger, ..Self::main(label, act) }
+    }
+
+    pub fn plain(label: &'static str, act: Act) -> Self {
+        Self { weight: Weight::Plain, ..Self::main(label, act) }
+    }
+
+    pub fn about(self, sign: IconName, what: &'static str) -> Self {
+        Self { about: Some((sign, what)), ..self }
+    }
+
+    fn button(&self, n: usize, this: &WeakEntity<Workspace>, low: bool, cx: &App) -> Button {
+        let (act, this) = (self.act.clone(), this.clone());
+        let button = match self.about {
+            Some((sign, what)) => card::way(("answer", n), self.weight, sign, (self.label, what), low, cx),
+            None => card::button(("answer", n), self.weight, self.label, cx),
+        };
+        button.on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            let _ = this.update(cx, |this, cx| {
+                this.focus_page(window, cx);
+                act(this, window, cx);
+            });
+        })
+    }
+}
+
+fn cancel(cx: &App) -> Button {
+    card::button("cancel", Weight::Plain, t("Cancel", "Отмена"), cx).on_click(|_, window, cx| window.close_dialog(cx))
+}
+
 impl Workspace {
-    /// Asks a question. The last answer is the one Enter gives, unless something goes for good with it: then Enter only closes the
-    /// question.
+    /// Asks something in the middle of the window. If no answer is the main one, Enter only closes the question.
     pub(super) fn ask(
         &mut self,
+        sign: Sign,
         title: String,
         body: impl Into<SharedString>,
-        answers: Vec<(&'static str, Weight, Act)>,
+        answers: Vec<Answer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (title, body): (SharedString, SharedString) = (title.into(), body.into());
+        self.put_question(answers, window, cx, move |shell, answers, this, window, cx| {
+            let low = card::is_low(window, cx);
+            let head = card::head(&sign, title.clone(), body.clone(), cx);
+            let buttons = |weight: Weight| {
+                let of_this = answers.iter().enumerate().filter(move |(_, answer)| answer.weight == weight);
+                of_this.map(|(n, answer)| answer.button(n, this, low, cx)).collect::<Vec<_>>()
+            };
+            let shell = card::over_page(shell, 440.0, window, cx).child(head);
+            if answers.iter().any(|answer| answer.about.is_some()) {
+                let ways = [Weight::Main, Weight::Plain, Weight::Danger].into_iter().flat_map(buttons);
+                return shell
+                    .child(
+                        div()
+                            .mt(u(if low { 12.0 } else { 18.0 }))
+                            .flex()
+                            .flex_col()
+                            .gap(u(if low { 4.0 } else { 6.0 }))
+                            .children(ways),
+                    )
+                    .child(div().mt(u(if low { 10.0 } else { 14.0 })).child(card::foot(None, vec![cancel(cx)])));
+            }
+            let (mut costly, main) = (buttons(Weight::Danger), buttons(Weight::Main));
+            // Alone it stands where one looks for the answer.
+            let (apart, alone) = if main.is_empty() { (None, costly.pop()) } else { (costly.pop(), None) };
+            let others = buttons(Weight::Plain).into_iter().chain([cancel(cx)]).chain(alone).chain(main);
+            shell.child(div().mt(u(22.0)).child(card::foot(apart, others.collect())))
+        });
+    }
+
+    /// Asks something about the tab in front, right under it. A press beside it or Esc leaves everything as it is.
+    pub(super) fn ask_at_tab(
+        &mut self,
+        said: SharedString,
+        bold: std::ops::Range<usize>,
+        answers: [Answer; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const WIDE: f32 = 304.0;
+        self.put_question(answers.into(), window, cx, move |shell, answers, this, window, cx| {
+            let look = look(cx);
+            let strong = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
+            let said = StyledText::new(said.clone()).with_highlights([(bold.clone(), strong)]);
+            let said = div().text_size(u(14.0)).line_height(u(20.0)).text_color(look.ink).child(said);
+            let buttons =
+                answers.iter().enumerate().map(|(n, answer)| answer.button(n, this, false, cx).flex_1().min_w_0());
+            card::beside(shell, WIDE, Self::under_the_tab(this, WIDE, window, cx), cx)
+                .child(said)
+                .child(div().mt(u(12.0)).flex().gap(u(8.0)).children(buttons))
+        });
+    }
+
+    /// Where a card of this width stands that belongs to the tab in front. Without a row of tabs it is under the name of the file.
+    fn under_the_tab(this: &WeakEntity<Self>, wide: f32, window: &Window, cx: &App) -> (f32, f32) {
+        let zoom = cx.global::<Settings>().interface_zoom;
+        let Some(this) = this.upgrade() else { return (0.0, TITLE * zoom) };
+        let this = this.read(cx);
+        let tab = this.tabs.get(this.active).filter(|_| this.has_tab_row(cx)).and_then(|tab| {
+            let x = this.place_in_row(tab.id).or_else(|| Some(this.stood.filter(|stood| stood.0 == tab.id)?.1))?;
+            Some(x - f32::from(crate::frame::around(window).left))
+        });
+        match tab {
+            Some(x) => (x, (TITLE + TABS + 7.0) * zoom),
+            None => ((f32::from(crate::frame::room(window).width) - wide * zoom) / 2.0, (TITLE + 4.0) * zoom),
+        }
+    }
+
+    fn put_question(
+        &mut self,
+        answers: Vec<Answer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        draw: impl Fn(Dialog, &[Answer], &WeakEntity<Self>, &Window, &App) -> Dialog + 'static,
+    ) {
         // What was said before would lie over the answers.
         window.clear_notifications(cx);
         let this = cx.entity().downgrade();
         let answers = Rc::new(answers);
-        let costly = answers.last().is_some_and(|answer| answer.1 == Weight::Danger);
         #[cfg(test)]
         {
             self.question = answers.clone();
         }
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let look = look(cx).clone();
-            // The main one stands first, as in Windows' own questions, and has the focus.
-            let buttons = answers.iter().enumerate().rev().map(|(n, (label, weight, act))| {
-                let (act, this) = (act.clone(), this.clone());
-                let button = Button::new(("answer", n)).label(*label).on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    let _ = this.update(cx, |this, cx| {
-                        this.focus_page(window, cx);
-                        act(this, window, cx);
-                    });
-                });
-                match weight {
-                    // It is seen that this is the one: it needs no line around it when the keys are there.
-                    Weight::Main => button.primary().focus_ring(false),
-                    // The keys begin at the first one that costs nothing.
-                    Weight::Danger => button.ghost().text_color(look.red).tab_index(1),
-                    Weight::Plain => button.ghost(),
-                }
-            });
-            let buttons: Vec<Button> = buttons.collect();
-            let (enter, back) = ((answers.last().map(|a| a.2.clone()), this.clone()), this.clone());
-            dialog
-                .title(div().text_size(u(16.0)).child(title.clone()))
-                .w(px(440.0 * cx.global::<Settings>().interface_zoom))
-                .p(u(20.0))
-                .entrance(DialogEntrance::FadeSlide)
-                .close_button(false)
-                .child(div().text_color(look.soft).text_size(u(14.0)).line_height(u(21.0)).child(body.clone()))
+        let main = answers.iter().find(|answer| answer.weight == Weight::Main).map(|answer| answer.act.clone());
+        window.open_dialog(cx, move |shell, window, cx| {
+            let (enter, back) = ((main.clone(), this.clone()), this.clone());
+            draw(shell, &answers, &this, window, cx)
                 .on_ok(move |_, window, cx| {
-                    let (act, this) = (enter.0.clone().filter(|_| !costly), enter.1.clone());
+                    let (act, this) = enter.clone();
                     window.defer(cx, move |window, cx| {
                         let _ = this.update(cx, |this, cx| {
                             this.focus_page(window, cx);
@@ -96,26 +193,18 @@ impl Workspace {
                     });
                     true
                 })
-                .footer(
-                    div().flex().w_full().justify_end().gap(u(8.0)).children(buttons).child(
-                        Button::new("cancel")
-                            .ghost()
-                            .label(t("Cancel", "Отмена"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ),
-                )
         });
     }
 
     #[cfg(test)]
     pub fn answer(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let (_, _, act) = self.question.iter().find(|answer| answer.0 == label).expect(label).clone();
+        let act = self.question.iter().find(|answer| answer.label == label).expect(label).act.clone();
         window.close_dialog(cx);
         self.focus_page(window, cx);
         act(self, window, cx);
     }
 
-    /// Asks for one line of text.
+    /// Asks for one line of text, under the tab in front.
     pub(super) fn ask_name(
         &mut self,
         title: &'static str,
@@ -125,11 +214,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        const WIDE: f32 = 372.0;
         window.clear_notifications(cx);
         let field = cx.new(|cx| InputState::new(window, cx).default_value(value));
         // Why the name was not taken. It stands under the field, and what was typed stays in it.
         let refused = Rc::new(std::cell::RefCell::new(None::<SharedString>));
         let this = cx.entity().downgrade();
+        let place = this.clone();
         let done = {
             let (field, refused) = (field.clone(), refused.clone());
             Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -172,40 +263,31 @@ impl Workspace {
         })
         .detach();
         let shown = field.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |shell, window, cx| {
             let (done, look) = (done.clone(), look(cx).clone());
-            // Its line is always there, or the buttons would jump.
-            let why = refused.borrow().clone().unwrap_or_default();
-            let why = div().h(u(18.0)).mt(u(6.0)).truncate().text_size(u(12.5)).text_color(look.red).child(why);
-            dialog
-                .title(div().text_size(u(16.0)).child(title))
-                .w(px(440.0 * cx.global::<Settings>().interface_zoom))
-                .p(u(20.0))
-                .entrance(DialogEntrance::FadeSlide)
-                .close_button(false)
-                .child(div().child(Input::new(&shown)).child(why))
-                // Enter is heard by the field. The question goes when the name is taken, and not before.
+            // It comes under everything else, so nothing gives way to it.
+            let why = refused.borrow().clone().map(|why| {
+                let sign = crate::ui::icon(IconName::TriangleAlert, 14.0).text_color(look.red);
+                let why = div().min_w_0().truncate().child(why);
+                div()
+                    .mt(u(9.0))
+                    .flex()
+                    .items_center()
+                    .gap(u(7.0))
+                    .text_size(u(12.5))
+                    .text_color(look.red)
+                    .child(sign)
+                    .child(why)
+            });
+            let button =
+                card::button("name-ok", Weight::Main, title, cx).on_click(move |_, window, cx| done(window, cx));
+            let input = Input::new(&shown).appearance(false).text_size(u(14.0));
+            let field = crate::controls::frame(true, cx).h(u(34.0)).rounded(u(9.0)).flex_1().min_w_0().child(input);
+            card::beside(shell, WIDE, Self::under_the_tab(&place, WIDE, window, cx), cx)
+                .child(div().flex().gap(u(8.0)).child(field).child(button))
+                .children(why)
+                // Enter is heard by the field. The card goes when the name is taken, and not before.
                 .on_ok(|_, _, _| false)
-                .footer(
-                    div()
-                        .flex()
-                        .w_full()
-                        .justify_end()
-                        .gap(u(8.0))
-                        .child(
-                            Button::new("name-ok")
-                                .primary()
-                                .focus_ring(false)
-                                .label(title)
-                                .on_click(move |_, window, cx| done(window, cx)),
-                        )
-                        .child(
-                            Button::new("name-cancel")
-                                .ghost()
-                                .label(t("Cancel", "Отмена"))
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
         });
         field.update(cx, |field, cx| {
             field.focus(window, cx);
@@ -487,10 +569,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut desk = crate::tests::open(dir.path(), &[], cx).await;
         let given = Rc::new(std::cell::Cell::new(0));
-        for (weight, after) in [(Weight::Danger, 0), (Weight::Main, 1)] {
+        for (answer, after) in [(Answer::costly as fn(_, _) -> _, 0), (Answer::main, 1)] {
             let count = given.clone();
             let act: Act = Rc::new(move |_, _, _| count.set(count.get() + 1));
-            desk.with(|this, window, cx| this.ask("?".into(), "", vec![("Да", weight, act)], window, cx));
+            desk.with(|this, window, cx| this.ask(Sign::Careful, "?".into(), "", vec![answer("Да", act)], window, cx));
             desk.settle();
             desk.settle();
             desk.press("enter");
@@ -498,6 +580,48 @@ mod tests {
             assert_eq!(given.get(), after);
             assert!(!desk.with(|_, window, cx| window.has_active_dialog(cx)), "the question is gone");
         }
+    }
+
+    #[gpui_kit::test]
+    async fn a_changed_tab_is_asked_about_right_under_it(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["a.txt", "b.txt"].map(|name| dir.path().join(name));
+        files.iter().for_each(|file| std::fs::write(file, "one\n").unwrap());
+        let mut desk = crate::tests::open(&dir.path().join("data"), &[&files[0], &files[1]], cx).await;
+        let place = |desk: &mut crate::tests::Desk| {
+            let this = desk.with(|_, _, cx| cx.entity().downgrade());
+            let place = |_, window: &mut Window, cx: &mut App| Workspace::under_the_tab(&this, 300.0, window, cx);
+            desk.cx.update_window(desk.window, place).expect("the window")
+        };
+        let asks = |desk: &mut crate::tests::Desk| desk.with(|_, window, cx| window.has_active_dialog(cx));
+        let open = |desk: &mut crate::tests::Desk| desk.with(|this, _, _| this.tabs.len());
+
+        desk.press("ctrl-end").write("two").press("ctrl-w");
+        desk.settle();
+        desk.settle();
+        assert!(asks(&mut desk));
+        let front = desk.with(|this, _, _| this.place_in_row(this.tabs[this.active].id).expect("a tab"));
+        assert_eq!(place(&mut desk), (front, TITLE + TABS + 7.0));
+        // Esc is the way back, and it costs nothing.
+        desk.press("escape");
+        desk.settle();
+        assert_eq!((asks(&mut desk), open(&mut desk)), (false, 2));
+        let written = files.iter().filter(|file| std::fs::read_to_string(file).unwrap() == "one\ntwo").count();
+        assert_eq!(written, 0);
+
+        // The button for saving is the one Enter presses, and then the tab goes.
+        desk.press("ctrl-w");
+        desk.settle();
+        desk.press("enter");
+        for _ in 0..4 {
+            desk.settle();
+        }
+        assert_eq!((asks(&mut desk), open(&mut desk)), (false, 1));
+        let written = files.iter().filter(|file| std::fs::read_to_string(file).unwrap() == "one\ntwo").count();
+        assert_eq!(written, 1);
+        // One text alone has no row of tabs. Its name stands in the middle of the title, and the card under that.
+        let wide = desk.with(|_, window, _| f32::from(crate::frame::room(window).width));
+        assert_eq!(place(&mut desk), ((wide - 300.0) / 2.0, TITLE + 4.0));
     }
 
     #[gpui_kit::test]

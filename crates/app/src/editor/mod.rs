@@ -593,6 +593,11 @@ impl Editor {
         self.buffer.is_changed()
     }
 
+    /// How many lines are not as they are in the file, if that is known.
+    pub fn lines_changed(&self) -> Option<usize> {
+        self.buffer.lines_changed()
+    }
+
     pub fn is_blank(&self) -> bool {
         self.file.path.is_none() && self.rope().len() == 0
     }

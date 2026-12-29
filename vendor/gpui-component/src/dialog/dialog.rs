@@ -208,6 +208,8 @@ pub(crate) struct DialogProps {
     max_width: Option<Pixels>,
     margin_top: Option<Pixels>,
     centered: bool,
+    // BoltText: a small one stands under what it is about, and nothing is dimmed for it.
+    at: Option<gpui::Point<Pixels>>,
     close_button: bool,
 
     overlay: bool,
@@ -222,6 +224,7 @@ impl Default for DialogProps {
         Self {
             margin_top: None,
             centered: false,
+            at: None,
             width: px(448.),
             max_width: None,
             overlay: true,
@@ -545,6 +548,12 @@ impl Dialog {
         self
     }
 
+    /// BoltText: puts its left upper corner there, as far as the window has room. What lies behind is not dimmed.
+    pub fn at(mut self, x: Pixels, y: Pixels) -> Self {
+        self.props.at = Some(point(x, y));
+        self
+    }
+
     /// Sets the width of the dialog, defaults to 448px.
     ///
     /// The dialog is never wider than the viewport minus a margin on each side.
@@ -731,7 +740,7 @@ impl RenderOnce for Dialog {
         // layer's opacity no longer applies, so the dim is painted here
         // instead: it then fades with the surface on the entrance too,
         // as it already did on the exit.
-        let paint_overlay = self.props.overlay_visible;
+        let paint_overlay = self.props.overlay_visible && self.props.at.is_none();
         let travel = motion.distance_short.to_pixels(window.rem_size());
         // `max_w` caps the surface below the requested width, so center the
         // width that actually paints instead of the one that was asked for.
@@ -741,6 +750,9 @@ impl RenderOnce for Dialog {
             .min(self.props.max_width.unwrap_or(self.props.width))
             .min((view_size.width - margin * 2.).max(px(0.)));
         let x = (view_size.width - width) / 2.;
+        // BoltText: or where it was told to stand.
+        let x = self.props.at.map_or(x, |at| at.x.min(view_size.width - width - margin).max(margin));
+        let (anchor, y) = self.props.at.map_or((anchor, y), |at| (Anchor::TopLeft, at.y));
         let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
 
         let base_size = window.text_style().font_size;

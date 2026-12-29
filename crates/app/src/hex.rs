@@ -7,11 +7,7 @@ use bolttext_core::file::Bytes;
 use gpui_kit::{
     Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, HighlightStyle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollEvent, SharedString, Styled as _, StyledText, Window, canvas,
-    component::{WindowExt as _, notification::Notification},
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    ScrollEvent, SharedString, Styled as _, StyledText, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -232,7 +228,7 @@ impl HexView {
         } else {
             t("The file can’t be read any more", "Файл больше не читается")
         };
-        window.push_notification(Notification::new().message(said), cx);
+        crate::card::say(crate::card::Tone::Failed, said, window, cx);
     }
 
     /// The byte under a point of the window, or the one nearest to it, and whether it is among the letters.

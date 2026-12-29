@@ -51,7 +51,6 @@ use gpui_kit::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
         menu::{ContextMenuExt as _, PopupMenu},
-        notification::Notification,
     },
     div,
     prelude::FluentBuilder as _,
@@ -60,7 +59,7 @@ use gpui_kit::{
 
 pub use self::menu::{CARD, bind};
 use self::{
-    ask::{Act, Weight},
+    ask::{Act, Answer},
     find_bar::FindBar,
     gallery::Gallery,
     sidebar::Sidebar,
@@ -68,6 +67,7 @@ use self::{
     toc::Contents,
 };
 use crate::{
+    card::{self, Sign, Tone},
     desk,
     editor::{Editor, EditorEvent},
     hex::HexView,
@@ -293,7 +293,11 @@ pub struct Workspace {
     /// The tab that is being carried along the row, and where the tabs stand.
     held: Option<tabs::Held>,
     places: motion::Places,
+    /// A tab and where it stood in the window, for the moment in which the row is drawn anew.
+    stood: Option<(usize, f32)>,
     line: Option<motion::Line>,
+    /// The menu of a tab is open: its hint would lie over it.
+    tab_menu: bool,
     next_id: usize,
     closed: Vec<PathBuf>,
     pub sidebar: Entity<Sidebar>,
@@ -331,7 +335,7 @@ pub struct Workspace {
     writing: HashMap<EntityId, Option<files::Saving>>,
     /// The answers to what was asked last.
     #[cfg(test)]
-    question: Rc<Vec<(&'static str, Weight, Act)>>,
+    question: Rc<Vec<Answer>>,
     /// Files and folders that are getting another name just now.
     moving: Vec<PathBuf>,
     /// Stamps a question was already asked about.
@@ -409,6 +413,8 @@ impl Workspace {
             active: 0,
             held: None,
             places: Default::default(),
+            stood: None,
+            tab_menu: false,
             line: None,
             next_id: 1,
             closed: Vec::new(),
@@ -555,8 +561,9 @@ impl Workspace {
         self.editor().is_some_and(|editor| editor.read(cx).is_filling())
     }
 
-    pub fn say(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-        window.push_notification(Notification::new().message(text), cx);
+    /// Says something in the corner.
+    pub fn say(&self, tone: Tone, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        card::say(tone, text, window, cx);
     }
 
     fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -596,7 +603,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            EditorEvent::Say(text) => self.say(text.clone(), window, cx),
+            EditorEvent::Say(text) => self.say(Tone::Note, text.clone(), window, cx),
             EditorEvent::OpenLink(address) => self.open_link(address.clone(), window, cx),
             EditorEvent::Look(source) if ours => self.look_at(source.clone(), window, cx),
             EditorEvent::Look(_) => {}
@@ -643,7 +650,7 @@ impl Workspace {
         }
         let nowhere = format!("{}: {file}", t("There is no such file", "Такого файла нет"));
         let Some(path) = editor.read(cx).local(file).filter(|path| !is_device(path)) else {
-            return self.say(nowhere, window, cx);
+            return self.say(Tone::Failed, nowhere, window, cx);
         };
         let here = editor.read(cx).file.path.as_deref().and_then(computer_of);
         match computer_of(&path).filter(|there| here.as_ref() != Some(there)) {
@@ -663,7 +670,7 @@ impl Workspace {
                 let act: Act = Rc::new(move |this, window, cx| {
                     this.go_to_file(path.clone(), heading.clone(), nowhere.clone(), false, window, cx);
                 });
-                self.ask(title, body, vec![(t("Open", "Открыть"), Weight::Danger, act)], window, cx);
+                self.ask(Sign::Careful, title, body, vec![Answer::costly(t("Open", "Открыть"), act)], window, cx);
             }
         }
     }

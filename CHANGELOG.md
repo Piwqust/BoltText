@@ -7,13 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [0.6.2] - 2026-12-29
 
-On a Mac the installing begins in BoltText itself.
+Questions, messages and everything else that comes up over the page look new. On a Mac the installing begins in BoltText itself.
 
 ### Changed
 
+- Closing a tab with something unsaved asks in a small card right under that tab, and says how much it is about: "Save 3 changed lines before
+  closing?" Enter saves, and a click beside it or Esc leaves everything as it is.
+- The new name of a file is written in the same place, under its tab.
+- When another program has changed your file, the three ways out stand one under another, and each says what comes of it.
+- All other questions, the export and **About BoltText** are cards over a page that steps back, with the icon of the file in question.
+- Messages in the corner have a sign and room for a whole sentence. The strip under a text is as calm as the rest of the window.
 - The window of the disk image for the Mac is a text that is open in BoltText: "Put it into Applications", with the last word selected. BoltText
   stands on the left, the folder on the right.
 - The disk has an icon of its own, and its name says which version is on it.
+
+### Fixed
+
+- In a question with several long answers a button stood out over the edge of its window.
+- "Done: name.html" after an export was broken into single letters.
+- The hint of a tab, with its whole path, no longer lies over the menu of that tab.
 
 ## [0.6.1] - 2026-12-29
 

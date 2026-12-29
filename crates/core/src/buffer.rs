@@ -111,13 +111,35 @@ pub struct Buffer {
     next_id: u64,
     /// The step the file on the disk stands at.
     saved: u64,
+    /// The text that stands there, if it is known and not long. It shares its pieces with the one above.
+    on_disk: Option<Rope>,
     /// The next edit begins a step of its own.
     sealed: bool,
 }
 
+/// How many lines of the two texts are not alike. None: it was not found out in time.
+fn lines_apart(old: &Rope, new: &Rope, within: Duration) -> Option<usize> {
+    let lines = |rope: &Rope| rope.lines(LF).map(|line| line.to_string()).collect::<Vec<_>>();
+    let (old, new) = (lines(old), lines(new));
+    let end = Instant::now() + within;
+    let steps = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &old, &new, Some(end));
+    let changed = |step: &similar::DiffOp| match step.tag() {
+        similar::DiffTag::Equal => 0,
+        _ => step.old_range().len().max(step.new_range().len()),
+    };
+    // Late, and it is only a guess.
+    (Instant::now() < end).then(|| steps.iter().map(changed).sum())
+}
+
+/// A text whose lines can be compared while somebody waits for it.
+fn short(rope: &Rope) -> Option<Rope> {
+    const MOST: usize = 1 << 20;
+    (rope.len() <= MOST).then(|| rope.clone())
+}
+
 impl Buffer {
     pub fn new(rope: Rope) -> Self {
-        Self { rope, next_id: 1, ..Self::default() }
+        Self { on_disk: short(&rope), rope, next_id: 1, ..Self::default() }
     }
 
     pub fn rope(&self) -> &Rope {
@@ -144,12 +166,19 @@ impl Buffer {
 
     pub fn mark_saved(&mut self) {
         self.saved = self.step();
+        self.on_disk = short(&self.rope);
         self.sealed = true;
     }
 
     /// Nothing on the disk is like this text any more.
     pub fn mark_unsaved(&mut self) {
         self.saved = u64::MAX;
+        self.on_disk = None;
+    }
+
+    /// How many lines are not as they stand in the file. None: nobody knows, or it would take too long to find out.
+    pub fn lines_changed(&self) -> Option<usize> {
+        lines_apart(self.on_disk.as_ref()?, &short(&self.rope)?, Duration::from_millis(40))
     }
 
     pub fn seal(&mut self) {
@@ -524,6 +553,27 @@ mod tests {
         buffer.redo();
         buffer.redo();
         assert_eq!(buffer.rope().to_string(), "один два");
+    }
+
+    #[test]
+    fn lines_that_are_not_as_in_the_file_are_counted() {
+        let count = |old: &str, new: &str| {
+            lines_apart(&Rope::from_str(old), &Rope::from_str(new), Duration::from_secs(60)).unwrap()
+        };
+        assert_eq!(count("a\nb\nc\n", "a\nb\nc\n"), 0);
+        // Written at the end, taken out, changed far from each other.
+        assert_eq!(count("a\nb\n", "a\nb\nc"), 1);
+        assert_eq!(count("a\nb\nc\nd\n", "a\nd\n"), 2);
+        assert_eq!(count("a\nb\nc\nd\ne\n", "A\nb\nc\nd\nE\n"), 2);
+
+        let mut buffer = Buffer::new(Rope::from_str("a\n"));
+        assert!(buffer.on_disk.is_some());
+        // Nobody knows what the file has, or the text is too long to wait for.
+        buffer.mark_unsaved();
+        assert_eq!(buffer.lines_changed(), None);
+        buffer.mark_saved();
+        assert!(buffer.on_disk.is_some());
+        assert!(Buffer::new(Rope::from_str(&"line\n".repeat(400_000))).on_disk.is_none());
     }
 
     #[test]

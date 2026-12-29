@@ -431,10 +431,7 @@ impl Sidebar {
             .when(folderless, |panel| {
                 panel.child(
                     div().px(u(14.0)).child(
-                        Button::new("choose-for-search")
-                            .small()
-                            .outline()
-                            .label(t("Open folder…", "Открыть папку…"))
+                        card::small("choose-for-search", t("Open folder…", "Открыть папку…"), cx)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ChooseFolder { add: false }))),
                     ),
                 )

@@ -1177,7 +1177,8 @@ impl ButtonVariant {
                 cx.theme().tokens.info_active.background.opacity(0.4)
             }
             (Self::Ghost | Self::Link | Self::Text, _) => cx.theme().transparent.into(),
-            (Self::Custom(colors), _) => colors.color.mix_oklab(cx.theme().transparent, 0.2).into(),
+            // BoltText: as it was given, and not a fifth of it.
+            (Self::Custom(colors), _) => colors.color.into(),
         }
     }
 
@@ -1195,7 +1196,8 @@ impl ButtonVariant {
             Self::Success => cx.theme().tokens.button_success.into(),
             Self::Info => cx.theme().tokens.button_info.into(),
             Self::Ghost | Self::Link | Self::Text => cx.theme().transparent.into(),
-            Self::Custom(colors) => colors.color.mix_oklab(cx.theme().transparent, 0.2).into(),
+            // BoltText: the same here.
+            Self::Custom(colors) => colors.color.into(),
         }
     }
 

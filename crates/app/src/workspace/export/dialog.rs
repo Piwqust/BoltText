@@ -3,7 +3,7 @@
 use gpui_kit::{
     Div, Stateful, WeakEntity,
     assets::IconName,
-    component::{Disableable as _, FocusableExt as _, Sizable as _, scroll::ScrollableElement as _},
+    component::{Disableable as _, scroll::ScrollableElement as _},
 };
 
 use super::{
@@ -14,6 +14,7 @@ use super::{
     pandoc::{self, Format},
 };
 use crate::{
+    card::{self, Weight},
     controls::{self, Fields, Range, WIDTH, choice, row, segments, switch},
     ui::{icon, place_of},
     workspace::*,
@@ -70,16 +71,9 @@ pub struct Dialog {
 pub fn show(dialog: Entity<Dialog>, window: &mut Window, cx: &mut Context<Workspace>) {
     let this = cx.entity().downgrade();
     window.clear_notifications(cx);
-    window.open_dialog(cx, move |shell, _, cx| {
-        let zoom = cx.global::<Settings>().interface_zoom;
+    window.open_dialog(cx, move |shell, window, cx| {
         let (enter, back) = (dialog.clone(), this.clone());
-        shell
-            .w(px(600.0 * zoom))
-            .p(u(22.0))
-            .bg(look(cx).raised)
-            .rounded(u(crate::workspace::CARD))
-            .entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide)
-            .close_button(false)
+        card::over_page(shell, 600.0, window, cx)
             .overlay_closable(false)
             .child(dialog.clone())
             .on_ok(move |_, window, cx| {
@@ -483,7 +477,7 @@ impl Dialog {
             .gap(u(7.0))
             .child(
                 div().flex().gap(u(8.0)).child(field.flex_1().min_w_0()).child(
-                    controls::small_button("place", t("Choose…", "Выбрать…"))
+                    card::small("place", t("Choose…", "Выбрать…"), cx)
                         .on_click(cx.listener(|this, _, window, cx| this.choose_place(window, cx))),
                 ),
             )
@@ -595,24 +589,18 @@ impl Render for Dialog {
                                     .child(div().min_w_0().child(error))
                             }),
                     )
+                    .child(card::button("cancel", Weight::Plain, t("Cancel", "Отмена"), cx).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = this.workspace.update(cx, |workspace, cx| workspace.focus_page(window, cx));
+                        },
+                    )))
                     .child(
-                        Button::new("go")
-                            .primary()
-                            .focus_ring(false)
-                            .small()
-                            .h(u(32.0))
-                            .px(u(16.0))
-                            .label(action)
+                        card::button("go", Weight::Main, action, cx)
                             .loading(self.busy)
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| this.go(window, cx))),
-                    )
-                    .child(Button::new("cancel").ghost().small().h(u(32.0)).label(t("Cancel", "Отмена")).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = this.workspace.update(cx, |workspace, cx| workspace.focus_page(window, cx));
-                        }),
-                    )),
+                    ),
             )
     }
 }

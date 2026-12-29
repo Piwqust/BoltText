@@ -14,9 +14,8 @@ use gpui_kit::{
     assets::IconName,
     canvas,
     component::{
-        Icon, Sizable as _, WindowExt as _,
+        Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
-        notification::Notification,
     },
     div, img,
     prelude::FluentBuilder as _,
@@ -28,6 +27,7 @@ use resvg::{
 };
 
 use crate::{
+    card::{self, Tone},
     i18n::t,
     theme::{self, look, u},
     ui::{home_folder, name_of},
@@ -278,7 +278,7 @@ impl PictureView {
             let _ = cx.update(|window, cx| {
                 let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png);
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
-                window.push_notification(Notification::new().message(t("Image copied", "Картинка скопирована")), cx);
+                card::say(Tone::Done, t("Image copied", "Картинка скопирована"), window, cx);
             });
         })
         .detach();
@@ -317,11 +317,11 @@ impl PictureView {
             // The system has asked about the name that was chosen, not about the one with an ending.
             let taken = path != chosen;
             let done = cx.background_spawn(async move { content.write(&path, taken) }).await;
-            let said = match done {
-                Ok(()) => format!("{}: {name}", t("Saved", "Сохранено")),
-                Err(error) => format!("{}: {error}", t("Couldn’t save", "Не удалось сохранить")),
+            let (tone, said) = match done {
+                Ok(()) => (Tone::Done, format!("{}: {name}", t("Saved", "Сохранено"))),
+                Err(error) => (Tone::Failed, format!("{}: {error}", t("Couldn’t save", "Не удалось сохранить"))),
             };
-            let _ = cx.update(|window, cx| window.push_notification(Notification::new().message(said), cx));
+            let _ = cx.update(|window, cx| card::say(tone, said, window, cx));
         })
         .detach();
     }

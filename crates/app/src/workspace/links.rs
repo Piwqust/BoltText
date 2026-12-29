@@ -38,7 +38,7 @@ impl Workspace {
             if offer && FileKind::of(&path) == FileKind::Markdown {
                 this.offer_note(path, nowhere, window, cx);
             } else {
-                this.say(nowhere, window, cx);
+                this.say(Tone::Failed, nowhere, window, cx);
             }
         });
     }
@@ -70,7 +70,7 @@ impl Workspace {
             Some(folder) if !name.contains(':') && FileKind::of(Path::new(&name)) == FileKind::Markdown => {
                 this.offer_note(folder.join(name), nowhere, window, cx);
             }
-            _ => this.say(nowhere, window, cx),
+            _ => this.say(Tone::Failed, nowhere, window, cx),
         });
     }
 
@@ -126,7 +126,7 @@ impl Workspace {
     fn offer_note(&mut self, path: PathBuf, nowhere: String, window: &mut Window, cx: &mut Context<Self>) {
         let path = links::clean(&path);
         if !folder::is_name(&name_of(&path)) {
-            return self.say(nowhere, window, cx);
+            return self.say(Tone::Failed, nowhere, window, cx);
         }
         let title = format!("{} {}?", t("Create", "Создать"), quoted(&name_of(&path)));
         let body = format!(
@@ -134,8 +134,9 @@ impl Workspace {
             t("There is no such file yet. It will be made here:", "Такого файла ещё нет. Он появится в папке:"),
             place_of(&path),
         );
-        let act: Act = Rc::new(move |this, window, cx| this.make_note(path.clone(), window, cx));
-        self.ask(title, body, vec![(t("Create", "Создать"), Weight::Main, act)], window, cx);
+        let new = path.clone();
+        let act: Act = Rc::new(move |this, window, cx| this.make_note(new.clone(), window, cx));
+        self.ask(Sign::file(&path), title, body, vec![Answer::main(t("Create", "Создать"), act)], window, cx);
     }
 
     fn make_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -159,6 +160,7 @@ impl Workspace {
                     this.open(vec![Request::new(path)], window, cx);
                 }
                 Err(error) => this.say(
+                    Tone::Failed,
                     format!("{}: {error}", t("Couldn’t create the file", "Не удалось создать файл")),
                     window,
                     cx,

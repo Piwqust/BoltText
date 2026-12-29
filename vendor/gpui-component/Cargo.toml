@@ -1,11 +1,13 @@
 # gpui-component 1.1.0 (https://crates.io/crates/gpui-component, Apache-2.0, see LICENSE-APACHE) with changes in its menus,
-# src/menu/popup_menu.rs and src/menu/menu_item.rs, and its buttons. The places are marked "BoltText:".
+# src/menu/popup_menu.rs and src/menu/menu_item.rs, its buttons and its dialog. The places are marked "BoltText:".
 #
 # - A submenu stays open while the pointer is on its way to it, also when that way leads over other rows.
 # - A menu comes in softly when the hand has opened it, and at once when a key has.
 # - What was open in a submenu is closed when the pointer goes to another one.
 # - Rows that cannot be chosen are clearly paler than the others.
-# - The colours of a button go from one state to the next instead of jumping there (src/button/button.rs).
+# - The colours of a button go from one state to the next instead of jumping there, and a button with colours of its own
+#   has the ground that was asked for (src/button/button.rs).
+# - A dialog can stand at a place of the window, under what it is about (src/dialog/dialog.rs).
 
 [package]
 edition = "2024"
