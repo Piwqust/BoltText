@@ -110,15 +110,15 @@ codesign --verify --strict --deep "$work/look/BoltText.app"
 say "$pack  $(du -h "$pack" | cut -f1)"
 
 # ---- the disk image ------------------------------------------------------------------------------
-ln -s /Applications "$work/image/Applications"
+# A window that is drawn, and an icon for the volume (dmg/make.py). Its two helpers come with their checksums, into a folder that goes away.
 image=$out/bolttext-macos-universal.dmg
-rm -f "$image"
-# On a busy computer the disk is sometimes still in use when it is let go: "Resource busy".
-for try in 1 2 3 4 5; do
-    ! hdiutil create -quiet -volname BoltText -srcfolder "$work/image" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$image" || break
-    [ "$try" != 5 ] || stop "the disk image could not be made"
-    sleep 5
+python3 -m venv "$work/tools"
+for try in 1 2 3; do
+    ! "$work/tools/bin/pip" install -q --disable-pip-version-check --require-hashes --no-deps -r "$here/dmg/requirements.txt" || break
+    [ "$try" != 3 ] || stop "what the disk image needs could not be fetched"
+    sleep $((try * 10))
 done
+"$work/tools/bin/python" "$here/dmg/make.py" "$app" "$image"
 hdiutil verify -quiet "$image"
 if [ "$sign" != - ]; then codesign --force --timestamp --sign "$sign" "$image" || stop "the disk image could not be signed"; fi
 if [ -n "${NOTARY_PASSWORD-}" ]; then

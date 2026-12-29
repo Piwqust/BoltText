@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-29
+
+On a Mac the installing begins in BoltText itself.
+
+### Changed
+
+- The window of the disk image for the Mac is a text that is open in BoltText: "Put it into Applications", with the last word selected. BoltText
+  stands on the left, the folder on the right.
+- The disk has an icon of its own, and its name says which version is on it.
+
 ## [0.6.1] - 2026-12-29
 
 A calmer selection, a new icon, and the update looks the same on all three systems.

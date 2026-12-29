@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "bolttext"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "bolttext-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "base64 0.22.1",
  "bolttext-diagrams",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "bolttext-diagrams"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "mermaid-svg",
  "resvg",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "bolttext-handover"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -934,18 +934,18 @@ dependencies = [
 
 [[package]]
 name = "bolttext-icons"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "tiny-skia",
 ]
 
 [[package]]
 name = "bolttext-light"
-version = "0.6.1"
+version = "0.6.2"
 
 [[package]]
 name = "bolttext-setup"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "async-channel",
  "bolttext-handover",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "bolttext-spell"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "encoding_rs",
  "objc2 0.6.5",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "bolttext-update"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

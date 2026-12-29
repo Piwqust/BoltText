@@ -17,6 +17,10 @@ mkdir "$work/mnt"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/mnt" "$image" && mnt=$work/mnt
 ditto "$mnt/BoltText.app" "$work/BoltText.app"
 [ "$(readlink "$mnt/Applications")" = /Applications ] || stop "there is no way to the Applications folder in it"
+# Its window is drawn: how Finder shows it, the picture and the icon of the volume. dmg/make.py has looked whether Finder finds the picture.
+for part in .DS_Store ._background.tiff .VolumeIcon.icns; do [ -s "$mnt/$part" ] || stop "its window has no $part"; done
+[ "$(sips -g pixelWidth "$mnt/._background.tiff" | awk '/pixelWidth/ { print $2 }')" -gt 0 ] || stop "the picture of its window cannot be read"
+[[ $(xattr -px com.apple.FinderInfo "$mnt" | tr -d ' \n') == ????????????????04* ]] || stop "the volume does not show its own icon"
 hdiutil detach -quiet "$mnt" && mnt=
 app=$work/BoltText.app
 exe=$app/Contents/MacOS/bolttext

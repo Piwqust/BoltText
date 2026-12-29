@@ -15,6 +15,7 @@ nobody sees it until you press Publish. Small versions often: 0.6.1, 0.6.2 and s
    python tools/brand/moving.py title 0.6.1 docs/releases/0.6.1      # the icon and the name, as an SVG that moves
    python tools/brand/moving.py files docs/releases/0.6.1            # the icons of files, the same way
    python tools/brand/media.py target/local/bolttext.exe selection colours docs/releases/0.6.1    # films out of the real program
+   python packaging/macos/dmg/draw.py film docs/releases/0.6.2/dmg.webp    # how the disk image for the Mac is used
    python tools/release_notes.py 0.6.1 CHANGELOG.md                  # the whole text, as it will stand there
    ```
 

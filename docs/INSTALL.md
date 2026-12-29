@@ -62,7 +62,8 @@ and unsaved texts when it starts for the first time.
 
 macOS 11 or later, on Apple silicon and on Intel.
 
-Open `bolttext-macos-universal.dmg` and drag BoltText into Applications.
+Open `bolttext-macos-universal.dmg` and drag BoltText into Applications: the window that opens says so too. After that the disk can be
+ejected and the file thrown away.
 
 **The first start.** macOS says that it cannot check the program for malicious software, because it carries no paid signature. Close that
 message, open **System Settings → Privacy & Security**, scroll down and press **Open Anyway** beside BoltText. Up to macOS 14 it is enough

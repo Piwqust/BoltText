@@ -73,7 +73,7 @@ Each system makes its own. They end up in `dist/`.
 | On | Command | Needs besides Rust |
 | --- | --- | --- |
 | Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1` | nothing |
-| macOS | `packaging/macos/build.sh` | nothing |
+| macOS | `packaging/macos/build.sh` | Python 3, which comes with the command line tools of Xcode |
 | Linux | `packaging/linux/build.sh` | podman or docker, and what `packaging/linux/ci-setup.sh pack` installs on Ubuntu |
 
 The installer for Windows is a program of its own, [crates/setup](../crates/setup/src/lib.rs). It draws its window with the same library as
@@ -88,6 +88,10 @@ bolttext-setup.exe --help
 
 `-Local` or `--local` makes them quicker, for a look. The packages for Linux are compiled in a container of AlmaLinux 8, so that they
 start on every distribution since 2018. The first time it is put together, which takes a while.
+
+The window of the disk image for the Mac is a photograph of BoltText with a text in it, and lies beside the script that draws it. After a
+change of the look make it anew: `python packaging/macos/dmg/draw.py target\local\bolttext.exe`. `make.py` beside it packs the image
+and tells Finder where everything stands, without opening Finder.
 
 Beside each of these lies a check that installs or starts what was made, without touching a BoltText you already use:
 `packaging\windows\check.ps1`, `packaging/macos/check.sh`, `packaging/linux/check.sh`.
