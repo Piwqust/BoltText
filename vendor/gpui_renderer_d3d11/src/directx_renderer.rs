@@ -409,6 +409,7 @@ impl D3D11Renderer {
         composition.set_swap_chain(&resources.swap_chain)?;
         self.shows_stand_in = false;
         crate::CARD.store(true, Ordering::Release);
+        bolttext_light::card_is_there(true);
         crate::SETTLED.store(true, Ordering::Release);
         Ok(())
     }

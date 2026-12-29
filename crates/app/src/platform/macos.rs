@@ -5,6 +5,7 @@
 //! AppKit tells GPUI about it at once, in the middle of the call.
 
 pub mod clipboard;
+pub mod stand;
 
 use std::{
     cell::{Cell, RefCell},
@@ -140,16 +141,34 @@ pub fn dress(window: &mut Window, cx: &mut App) -> isize {
     hwnd
 }
 
+thread_local! {
+    static PLACED: RefCell<HashMap<WindowId, f32>> = RefCell::default();
+}
+
 /// Puts the three buttons into the middle of a title line that is `height` tall.
 pub fn place_lights(window: &Window, height: f32) {
     /// How tall AppKit's buttons are.
     const BUTTON: f32 = 14.0;
-    thread_local! {
-        static PLACED: RefCell<HashMap<WindowId, f32>> = RefCell::default();
-    }
     let id = window.window_handle().window_id();
     if PLACED.with_borrow_mut(|placed| placed.insert(id, height)) != Some(height) {
         window.set_traffic_light_position(point(px(12.0), px(((height - BUTTON) / 2.0).round())));
+    }
+}
+
+/// AppKit has put the three buttons where it wants them: they go back into the middle of the line.
+pub fn lights_again(window: &Window) {
+    let id = window.window_handle().window_id();
+    if let Some(height) = PLACED.with_borrow_mut(|placed| placed.remove(&id)) {
+        place_lights(window, height);
+    }
+}
+
+/// What the renderer knows a window by.
+pub fn number_of(window: &Window) -> u64 {
+    match raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        // SAFETY: GPUI's own view, alive as long as the window that was passed in.
+        Ok(RawWindowHandle::AppKit(handle)) => stand::layer(unsafe { handle.ns_view.cast().as_ref() }),
+        _ => 0,
     }
 }
 

@@ -197,7 +197,7 @@ fn insets(frame: Decorations, shadow: Pixels) -> Edges<Pixels> {
     Edges { top: side(tiling.top), right: side(tiling.right), bottom: side(tiling.bottom), left: side(tiling.left) }
 }
 
-fn around(window: &Window) -> Edges<Pixels> {
+pub fn around(window: &Window) -> Edges<Pixels> {
     // The kit's shadow, until it has drawn the first one.
     insets(window.window_decorations(), window.client_inset().unwrap_or(px(20.0)))
 }

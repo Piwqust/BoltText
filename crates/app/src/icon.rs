@@ -1,6 +1,5 @@
-//! The icon of the program: the word "text" goes over to a second line, the selection goes with it, and its step is the
-//! lightning. Its pictures come from `tools/brand`. Up to 36 dots they are drawn dot by dot, so that the letters can be read,
-//! and above that they are a render.
+//! The icon of the program: a page, and one of its lines is selected. Its pictures come from `tools/brand`. Up to 48 dots they
+//! are put on whole dots by hand.
 
 use tiny_skia::{Pixmap, PremultipliedColorU8};
 

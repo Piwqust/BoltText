@@ -1,6 +1,7 @@
 //! A Mac: the app takes the place of itself. The new `BoltText.app` is unpacked on the same disk and looked at while BoltText still
-//! runs. A helper waits until that has ended, exchanges the two folders in one step of the file system, opens the new one and
-//! waits until it answers. One that does not start is exchanged back. At every moment there is a whole app in its place.
+//! runs. A helper waits until that has ended, or has let go of everything but its window (`bolttext_handover`), exchanges the two
+//! folders in one step of the file system, opens the new one and waits until it answers. One that does not start is exchanged back.
+//! At every moment there is a whole app in its place.
 //!
 //! The helper is the same program, in a session of its own: macOS ends what an app leaves behind in its own.
 
@@ -228,7 +229,7 @@ fn flush(file: &Path) -> io::Result<()> {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Job {
-    /// The BoltText that has to end first.
+    /// The BoltText that has to end first, or to let go of everything but its window.
     pub wait: i32,
     pub ready: PathBuf,
     pub app: PathBuf,
@@ -274,9 +275,12 @@ fn note(log: &Path, line: &str) {
 /// What the helper does to the computer. The tests have one of their own.
 trait World {
     fn runs(&self, process: i32) -> bool;
+    /// It runs, and nothing is left of it but its window.
+    fn stands(&self, process: i32) -> bool;
     /// A program of this path runs, whoever has started it.
     fn lives(&self, program: &Path) -> bool;
-    fn open(&self, app: &Path, words: &[String]) -> io::Result<()>;
+    /// `beside`: the one before it still stands, and keeps its place in front.
+    fn open(&self, app: &Path, words: &[String], beside: bool) -> io::Result<()>;
     fn rest(&self, wait: Duration);
 }
 
@@ -286,6 +290,10 @@ impl World for Live {
     fn runs(&self, process: i32) -> bool {
         // SAFETY: the signal 0 only asks.
         process > 0 && unsafe { libc::kill(process, 0) } == 0
+    }
+
+    fn stands(&self, process: i32) -> bool {
+        u32::try_from(process).is_ok_and(bolttext_handover::has_let_go)
     }
 
     fn lives(&self, program: &Path) -> bool {
@@ -302,7 +310,7 @@ impl World for Live {
         }
     }
 
-    fn open(&self, app: &Path, words: &[String]) -> io::Result<()> {
+    fn open(&self, app: &Path, words: &[String], beside: bool) -> io::Result<()> {
         #[link(name = "CoreServices", kind = "framework")]
         unsafe extern "C" {
             fn LSRegisterURL(url: *const c_void, update: u8) -> i32;
@@ -312,16 +320,31 @@ impl World for Live {
             // SAFETY: an NSURL is what the call takes. macOS reads anew which version this is and what it opens.
             unsafe { LSRegisterURL(Retained::as_ptr(&url).cast(), 1) };
         });
-        let out = Command::new("/usr/bin/open").arg(app).arg("--args").args(words).stdin(Stdio::null()).output()?;
-        match out.status.success() {
-            true => Ok(()),
-            false => Err(io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_owned())),
-        }
+        open(app, words, beside)
     }
 
     fn rest(&self, wait: Duration) {
         std::thread::sleep(wait);
     }
+}
+
+fn open(app: &Path, words: &[String], beside: bool) -> io::Result<()> {
+    let mut command = Command::new("/usr/bin/open");
+    if beside {
+        // Not in front, and a second one: macOS would only bring up the one that stands.
+        command.args(["-g", "-n"]);
+    }
+    let out = command.arg(app).arg("--args").args(words).stdin(Stdio::null()).output()?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_owned())),
+    }
+}
+
+/// Opens the app this program was started from once more.
+pub fn start_again(words: &[String]) -> io::Result<()> {
+    let program = std::env::current_exe()?;
+    open(app_of(&program).ok_or(io::ErrorKind::NotFound)?, words, true)
 }
 
 type Failed = (i32, String);
@@ -360,7 +383,7 @@ fn finish(job: &Job, world: &dyn World, log: &dyn Fn(&str)) -> i32 {
         code
     };
     let mut waited = Duration::ZERO;
-    while world.runs(job.wait) {
+    while world.runs(job.wait) && !world.stands(job.wait) {
         if waited >= LEAVE {
             log("BoltText has not ended; nothing was changed");
             return tell(code::RUNNING);
@@ -386,7 +409,11 @@ fn finish(job: &Job, world: &dyn World, log: &dyn Fn(&str)) -> i32 {
     };
     tell(done);
     let open = || {
-        let opened = world.open(&job.app, &job.words);
+        // Its window still stands: the new one takes the place of it.
+        let beside = world.runs(job.wait);
+        let after = beside.then(|| ["--after".to_string(), job.wait.to_string()]);
+        let words: Vec<String> = job.words.iter().cloned().chain(after.into_iter().flatten()).collect();
+        let opened = world.open(&job.app, &words, beside);
         if let Err(error) = &opened {
             log(&format!("not opened: {error}"));
         }

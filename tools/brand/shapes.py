@@ -1,8 +1,9 @@
-"""Outlines: shapes that can be joined and cut, letters as shapes, and flat pictures of them. No browser, no window.
+"""Outlines: shapes that can be joined and cut, letters as shapes, and pictures of them. No browser, no window.
 
-Needs skia-pathops, uharfbuzz, fontTools, numpy and Pillow.
+Needs skia-pathops, uharfbuzz, fontTools, numpy, scipy and Pillow.
 """
 import math
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pathops
 import uharfbuzz as hb
 from fontTools.pens.transformPen import TransformPen
 from PIL import Image, ImageDraw
+from scipy.ndimage import gaussian_filter
 
 HERE = Path(__file__).resolve().parent
 FONT = HERE / "Onest.ttf"
@@ -295,7 +297,7 @@ def cover(shape, size, field=100.0, fine=8):
     """How much of every dot of a picture of `size` x `size` a shape covers."""
     k = size * fine / field
     out = np.zeros((size * fine, size * fine), bool)
-    for ring in shape.outlines(6):
+    for ring in shape.outlines(6 if size <= 64 else 24):
         one = Image.new("1", (size * fine, size * fine), 0)
         ImageDraw.Draw(one).polygon([(x * k - 0.5, y * k - 0.5) for x, y in ring], fill=1)
         out ^= np.asarray(one)
@@ -311,6 +313,92 @@ def picture(layers, size, field=100.0):
         alpha = alpha * (1 - part) + part
     rgb = np.where(alpha[..., None] > 0, seen / np.maximum(alpha, 1e-6)[..., None], 0)
     return Image.fromarray(np.dstack([rgb, alpha * 255]).round().clip(0, 255).astype("uint8"), "RGBA")
+
+
+@dataclass
+class Layer:
+    """A shape with its paint: one colour, two of them from the top to the bottom, or a `Ball`. `alpha`: how much it covers.
+    `blur`: it is a shadow, so soft."""
+    shape: Shape
+    paint: object
+    alpha: float = 1.0
+    blur: float = 0.0
+
+
+@dataclass
+class Slope:
+    """From one colour to another, from one point of the field to another."""
+    colours: tuple
+    a: tuple
+    b: tuple
+
+    def at(self, x, y):
+        (ax, ay), (bx, by) = self.a, self.b
+        part = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)
+        return np.clip(part, 0, 1), (0.0, 1.0)
+
+
+@dataclass
+class Ball:
+    """Round: the light falls on it from above on the left."""
+    colours: tuple
+    middle: tuple
+    r: float
+
+    def at(self, x, y):
+        far = np.hypot(x - (self.middle[0] - 0.28 * self.r), y - (self.middle[1] - 0.4 * self.r)) / (1.6 * self.r)
+        return np.clip(far, 0, 1), (0.0, 0.55, 1.0)
+
+
+def down(shape, colours):
+    """The paint of a shape that goes over from one colour at its top to another at its foot."""
+    x0, y0, _, y1 = shape.box
+    return Slope(colours, (x0, y0), (x0, y1))
+
+
+def painted(layers, size, field=100.0):
+    """The layers, the lowest first, as a picture on nothing."""
+    k = field / size
+    y, x = np.mgrid[0:size, 0:size] * k + k / 2
+    seen, alpha = np.zeros((size, size, 3)), np.zeros((size, size, 1))
+    for layer in layers:
+        part = cover(layer.shape, size, field, 8 if size <= 256 else 4)
+        part = gaussian_filter(part, layer.blur / k) if layer.blur else part
+        part = part[..., None] * layer.alpha
+        if isinstance(layer.paint, str):
+            own = np.array(colour(layer.paint), float)
+        else:
+            share, stops = layer.paint.at(x, y)
+            own = np.dstack([np.interp(share, stops, band) for band in zip(*map(colour, layer.paint.colours))])
+        seen, alpha = seen * (1 - part) + own * part, alpha * (1 - part) + part
+    rgb = np.where(alpha > 0, seen / np.maximum(alpha, 1e-6), 0)
+    return Image.fromarray(np.dstack([rgb, alpha * 255]).round().clip(0, 255).astype("uint8"), "RGBA")
+
+
+def layers_as_svg(layers, box, more=""):
+    """The same as a picture that has no size."""
+    defs, out = "", ""
+    for at, layer in enumerate(layers):
+        paint, more_of_it = layer.paint, ""
+        if not isinstance(paint, str):
+            _, stops = paint.at(np.zeros(1), np.zeros(1))
+            stops = "".join(f'<stop offset="{number(stop)}" stop-color="{one}"/>' for stop, one in zip(stops, paint.colours))
+            if isinstance(paint, Slope):
+                places = zip(("x1", "y1", "x2", "y2"), (*paint.a, *paint.b))
+                kind = "linearGradient"
+            else:
+                (cx, cy), r = paint.middle, paint.r
+                places, kind = zip(("cx", "cy", "r"), (cx - 0.28 * r, cy - 0.4 * r, 1.6 * r)), "radialGradient"
+            places = " ".join(f'{name}="{number(value)}"' for name, value in places)
+            defs += f'<{kind} id="p{at}" gradientUnits="userSpaceOnUse" {places}>{stops}</{kind}>'
+            paint = f"url(#p{at})"
+        if layer.blur:
+            defs += f'<filter id="s{at}" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="{number(layer.blur)}"/></filter>'
+            more_of_it += f' filter="url(#s{at})"'
+        if layer.alpha < 1:
+            more_of_it += f' opacity="{number(layer.alpha)}"'
+        out += f'<path fill="{paint}"{more_of_it} d="{layer.shape.d}"/>'
+    return svg(f"<defs>{defs}</defs>{out}", box, more)
 
 
 def svg(markup, box, more=""):

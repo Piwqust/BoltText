@@ -1,7 +1,7 @@
 //! The two ends of what is selected: a bar with a ball, as on the icon of the program. Whoever has selected a letter too many
 //! pulls it back by them, and the other end stays where it is.
 
-use bolttext_core::{Selection, buffer::Lines as _};
+use bolttext_core::Selection;
 use gpui_kit::{Context, Pixels, Point, Window, point, px};
 
 use super::{Drag, Editor, EditorEvent, layout::Rect, shape::Figure};
@@ -48,10 +48,7 @@ impl Editor {
             return Vec::new();
         }
         let range = self.selection.range();
-        let first = self.rope().line_of(range.start);
-        // What goes as far as the end of a line ends there, and not before the next one.
-        let last = self.rope().line_of(range.end);
-        let last = if last > first && self.rope().line_range(last).start == range.end { last - 1 } else { last };
+        let [first, last] = self.lines_of(&range);
         // They come out of the selection once the hand has let go of it.
         let whole = motion::share("ends-there", self.drag.is_none() || self.ends.held, window, cx);
         let mut all = Vec::new();
@@ -67,7 +64,7 @@ impl Editor {
             };
             let origin = self.frame.bounds.origin;
             let at = |x: f32, y: f32| point(origin.x + px(left + x), origin.y + px(y));
-            self.ends.places[n] = Some((at(x, y), at(x, strip.y + strip.h / 2.0)));
+            self.ends.places[n] = Some((at(x, y), at(selected.letters[n], strip.y + strip.h / 2.0)));
             all.push(End {
                 bar: Rect { x: x - 1.0, y: strip.y, w: 2.0, h: strip.h },
                 ball: Rect { x: x - r, y: y - r, w: r * 2.0, h: r * 2.0 },

@@ -3,14 +3,15 @@
 //! the files change. Then the light leaves it and goes through the window: every letter it comes to burns and passes it on, and
 //! behind it is the new window.
 //!
-//! The graphics card draws all of it with a shader of its own over the finished frame (`update_light` in
-//! `vendor/gpui_renderer_d3d11`). Where there is none, or another system, the light is made of soft shadows (`plain`), and the
-//! letters lie still.
+//! The graphics card draws all of it with a shader of its own over the finished frame (`bolttext_light`, and `update_light` in the
+//! three renderers in `vendor/`). Where there is no graphics card the light is made of soft shadows (`plain`), and the letters lie
+//! still. Its colours are those of the theme (`colours`).
 //!
 //! The old window still stands when the new one is ready (`desk::leave`). The new one has a picture of it over itself and is at
 //! the same moment of the light, and lets the old one go, which nobody sees; then it lets the light burst. Where there is no old
 //! window any more, the light comes over the bare paper.
 
+mod colours;
 mod plain;
 
 use std::{
@@ -41,22 +42,18 @@ const EBBS: u64 = 320;
 /// Left, top, width and height, in points of the window.
 pub type Spot = [f32; 4];
 
-/// A window as it looked: rows from the top, blue first.
-#[derive(Clone, Default)]
-pub struct Picture {
-    pub px: Vec<u8>,
-    pub w: usize,
-    pub h: usize,
-}
+/// A window as it looked: rows from the top; blue, green, red and one more byte for each dot.
+pub use bolttext_light::Pixels as Picture;
 
 /// The word on the button.
 pub fn word() -> &'static str {
     t("Update", "Обновить")
 }
 
-/// The letters on the marker: dark in every theme, as in the name of the program.
-pub fn ink() -> gpui_kit::Hsla {
-    gpui_kit::hsla(0.42, 0.45, 0.07, 1.0)
+/// The letters on the marker: dark, as in the name of the program, or light where the marker is dark itself.
+pub fn ink_on(marker: gpui_kit::Hsla) -> gpui_kit::Hsla {
+    let [dark, light] = [gpui_kit::hsla(0.42, 0.45, 0.07, 1.0), gpui_kit::hsla(0.0, 0.0, 1.0, 1.0)];
+    if crate::theme::contrast(dark, marker) >= crate::theme::contrast(light, marker) { dark } else { light }
 }
 
 /// Milliseconds of the clock on the wall: two programs count them alike.
@@ -82,8 +79,7 @@ struct Moment {
 
 /// The window that goes, for whoever draws it.
 struct Old {
-    #[cfg(windows)]
-    pixels: Arc<gpui_renderer_d3d11::update_light::Pixels>,
+    picture: Arc<Picture>,
     whole: Option<Arc<RenderImage>>,
 }
 
@@ -91,27 +87,66 @@ impl Old {
     fn of(picture: &Picture) -> Self {
         // Without a shader it is a picture of GPUI's.
         let whole = || {
-            let px = image::RgbaImage::from_raw(picture.w as u32, picture.h as u32, picture.px.clone())?;
+            let px = image::RgbaImage::from_raw(picture.width, picture.height, picture.bytes.clone())?;
             Some(Arc::new(RenderImage::new(vec![image::Frame::new(px)])))
         };
-        Self {
-            whole: (!has_shader()).then(whole).flatten(),
-            #[cfg(windows)]
-            pixels: Arc::new(gpui_renderer_d3d11::update_light::Pixels {
-                bytes: picture.px.clone(),
-                width: picture.w as u32,
-                height: picture.h as u32,
-            }),
-        }
+        Self { whole: (!has_shader()).then(whole).flatten(), picture: Arc::new(picture.clone()) }
     }
 }
 
 /// Whether a graphics card draws the light. It draws the button as well then.
 pub fn has_shader() -> bool {
-    #[cfg(windows)]
-    return gpui_renderer_d3d11::has_card();
-    #[cfg(not(windows))]
-    false
+    bolttext_light::has_card()
+}
+
+/// The next frame that a window draws, before there is a light. It has to be asked to draw one. On Windows the system gives a
+/// picture of a window at any time.
+#[cfg(unix)]
+pub struct Frame {
+    frame: std::sync::mpsc::Receiver<Picture>,
+    around: [u32; 4],
+}
+
+#[cfg(unix)]
+impl Frame {
+    pub fn next(window: &Window) -> Self {
+        Self { frame: bolttext_light::next_frame(crate::win::number_of(window)), around: around(window) }
+    }
+
+    /// Not on the thread that draws. None: no frame came in this time.
+    pub fn wait(self, longest: Duration) -> Option<Picture> {
+        without_shadow(self.frame.recv_timeout(longest).ok()?, self.around)
+    }
+}
+
+/// How much of what is drawn is only shadow round the window, in dots: left, top, right and bottom.
+fn around(window: &Window) -> [u32; 4] {
+    let (edges, scale) = (crate::frame::around(window), window.scale_factor());
+    [edges.left, edges.top, edges.right, edges.bottom].map(|side| (f32::from(side) * scale).round() as u32)
+}
+
+/// A picture without so much at its sides. In the round corners of a window each row goes on in the colour it has where the window
+/// is whole.
+#[cfg(unix)]
+fn without_shadow(all: Picture, [left, top, right, bottom]: [u32; 4]) -> Option<Picture> {
+    let (width, height) = (all.width.checked_sub(left + right)?, all.height.checked_sub(top + bottom)?);
+    if width < 2 || height < 2 || !all.is_whole() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity((width * height * 4) as usize);
+    for row in top..top + height {
+        let from = ((row * all.width + left) * 4) as usize;
+        bytes.extend_from_slice(&all.bytes[from..from + width as usize * 4]);
+    }
+    for row in bytes.chunks_exact_mut(width as usize * 4) {
+        let dots = row.as_chunks_mut::<4>().0;
+        let whole = |dot: &[u8; 4]| dot[3] == 255;
+        let (Some(first), Some(last)) = (dots.iter().position(whole), dots.iter().rposition(whole)) else { continue };
+        let ends = [dots[first], dots[last]];
+        dots[..first].fill(ends[0]);
+        dots[last + 1..].fill(ends[1]);
+    }
+    Some(Picture { bytes, width, height })
 }
 
 enum Stage {
@@ -137,8 +172,8 @@ pub struct Light {
     own: Option<Picture>,
     /// The window with the button in it, before the light came: this one, or the one that goes.
     before: Option<Old>,
-    /// The window the shader is told of.
-    window: Option<isize>,
+    /// The window the shader is told of, as the renderer knows it.
+    window: Option<u64>,
 }
 
 impl Light {
@@ -172,19 +207,26 @@ impl Light {
         }
     }
 
+    /// The same window, as it is seen by now.
+    #[cfg(target_os = "macos")]
+    pub fn covers_anew(&mut self, old: &Picture, cx: &mut Context<Self>) {
+        if self.before.is_some() {
+            self.before = Some(Old::of(old));
+            cx.notify();
+        }
+    }
+
     /// How long the button glows at the least.
     pub fn needs() -> Duration {
         motion::time(LEAVES)
     }
 
     /// For the next program: the button, and since when it glows.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn held(&self) -> (Option<Spot>, Option<u64>) {
         (self.button, self.held)
     }
 
     /// This window as it looked before. It is given once.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn take_own(&mut self) -> Option<Picture> {
         self.own.take()
     }
@@ -205,12 +247,9 @@ impl Light {
     }
 
     fn leave_shader(&mut self) {
-        #[cfg(windows)]
         if let Some(window) = self.window.take() {
-            gpui_renderer_d3d11::update_light::clear(window);
+            bolttext_light::clear(window);
         }
-        #[cfg(not(windows))]
-        let _ = self.window.take();
     }
 
     /// Where the light is at this moment.
@@ -278,9 +317,7 @@ fn within(corner: gpui_kit::Point<Pixels>, [x, y, w, h]: Spot) -> Bounds<Pixels>
 }
 
 /// Tells the shader of this moment. False: there is none.
-#[cfg(windows)]
-fn tell_shader(hwnd: isize, [room, button]: [Spot; 2], moment: Moment, light: &Light, look: &Look, dot: f32) -> bool {
-    use gpui_renderer_d3d11::update_light::{self as shader, Pixels};
+fn tell_shader(window: &Window, [room, button]: [Spot; 2], moment: Moment, light: &Light, look: &Look) -> bool {
     if !has_shader() {
         return false;
     }
@@ -297,30 +334,31 @@ fn tell_shader(hwnd: isize, [room, button]: [Spot; 2], moment: Moment, light: &L
     // The bare paper is a picture of a single dot.
     let bare = || {
         let [r, g, b, _] = paper.map(|v| (v * 255.0).round() as u8);
-        Arc::new(Pixels { bytes: vec![b, g, r, 255], width: 1, height: 1 })
+        Arc::new(Picture { bytes: vec![b, g, r, 255], width: 1, height: 1 })
     };
-    let picture = light.before.as_ref().map(|before| before.pixels.clone());
+    let picture = light.before.as_ref().map(|before| before.picture.clone());
     let burst = moment.burst.unwrap_or(0.0);
     let glow = (moment.time * 2.2).min(1.0) * ((1.0 - burst) * 8.0).min(1.0) * moment.charge.min(0.3) / 0.3;
-    let told = shader::Moment {
+    let told = bolttext_light::Moment {
         time: moment.time,
         charge: moment.charge,
         button: middle,
         half: [w / 2.0, h / 2.0],
         paper,
         mark: colour(look.pen),
-        pen: colour(ink()),
+        pen: colour(ink_on(look.pen)),
         burst,
         far,
         full: (0..3).map(|n| (text[n] - paper[n]).abs()).fold(0.3, f32::max),
         night: f32::from(look.dark as u8),
         stands: f32::from(stands as u8),
         word: f32::from((light.button.is_some() && picture.is_some()) as u8),
-        dot,
+        dot: window.scale_factor(),
         glow: if look.dark { glow * 0.95 } else { 0.0 },
+        colours: colours::of(look.pen, look.dark),
         ..Default::default()
     };
-    shader::set(hwnd, told, picture.or_else(|| stands.then(bare)));
+    bolttext_light::set(crate::win::number_of(window), told, picture.or_else(|| stands.then(bare)), around(window));
     true
 }
 
@@ -344,17 +382,12 @@ impl Render for Light {
         // Nothing of a window that is only a picture can be pressed. While the light bursts the new one works already.
         let layer = div().absolute().inset_0().overflow_hidden();
         let layer = if moment.burst.is_some() { layer } else { layer.occlude() };
-        #[cfg(windows)]
-        {
-            let hwnd = crate::win::handle(window);
-            self.window = Some(hwnd);
-            let places = [[0.0, 0.0, room[0], room[1]], button];
-            if tell_shader(hwnd, places, moment, self, &look, window.scale_factor()) {
-                return layer;
-            }
+        self.window = Some(crate::win::number_of(window));
+        if tell_shader(window, [[0.0, 0.0, room[0], room[1]], button], moment, self, &look) {
+            return layer;
         }
         let (whole, paper) = (self.before.as_ref().and_then(|before| before.whole.clone()), look.paper);
-        let light = plain::Light::at(room, button, moment, look.dark);
+        let light = plain::Light::at(room, button, moment, colours::of(look.pen, look.dark), look.dark);
         let draw = move |all: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui_kit::App| {
             if stands && light.covered > 0.0 {
                 window.paint_layer(|window| match &whole {

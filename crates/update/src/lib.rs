@@ -502,6 +502,20 @@ pub fn helper(words: impl IntoIterator<Item = std::ffi::OsString>) -> Option<i32
     }
 }
 
+/// Starts this program anew with these words, beside the one that runs: whatever stands where it was started from by now.
+#[cfg(unix)]
+pub fn start_again(words: &[String]) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    return mac::start_again(words);
+    #[cfg(target_os = "linux")]
+    return linux::start_again(words);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = words;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// The word that makes the program its own helper.
 const HELPER: &str = "--finish-update";
 

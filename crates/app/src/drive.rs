@@ -63,7 +63,9 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                         println!("there is no button");
                         continue;
                     };
-                    let button = point(px(x + w / 2.0), px(y + h / 2.0));
+                    // On Linux the window begins inside of its shadow.
+                    let around = window.update(cx, |_, window, _| crate::frame::around(window)).unwrap_or_default();
+                    let button = point(around.left + px(x + w / 2.0), around.top + px(y + h / 2.0));
                     send(window, moved(button, None, modifiers), cx);
                     if words[1] == "press" {
                         send(window, down(button, MouseButton::Left, 1, modifiers), cx);

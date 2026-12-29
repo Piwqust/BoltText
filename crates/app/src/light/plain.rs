@@ -21,17 +21,18 @@ pub struct Light {
     pub covered: f32,
 }
 
-const DAY: [[f32; 3]; 3] = [[0.36, 0.91, 0.62], [0.75, 0.95, 0.36], [1.0, 0.99, 0.84]];
-const NIGHT: [[f32; 3]; 3] = [[0.0, 0.42, 0.36], [0.17, 0.70, 0.40], [0.80, 0.96, 0.50]];
-
 fn step(from: f32, to: f32, at: f32) -> f32 {
     let at = ((at - from) / (to - from)).clamp(0.0, 1.0);
     at * at * (3.0 - 2.0 * at)
 }
 
 impl Light {
-    pub fn at([wide, high]: [f32; 2], button: Spot, moment: Moment, dark: bool) -> Self {
-        let colours = if dark { NIGHT } else { DAY };
+    pub fn at([wide, high]: [f32; 2], button: Spot, moment: Moment, row: [[f32; 4]; 8], dark: bool) -> Self {
+        // Two of the light, and one that is nearly white on paper.
+        let [outer, inner, heart] =
+            if dark { [1, 2, 3] } else { [2, 3, 4] }.map(|at| [row[at][0], row[at][1], row[at][2]]);
+        let heart = if dark { heart } else { heart.map(|v| 1.0 - (1.0 - v) * 0.25) };
+        let colours = [if dark { outer.map(|v| v * 0.62) } else { outer }, inner, heart];
         let [x, y, w, h] = button;
         let (middle, burst) = ([x + w / 2.0, y + h / 2.0], moment.burst.unwrap_or(0.0));
         let far = middle[0].max(wide - middle[0]).hypot(middle[1].max(high - middle[1]));
@@ -100,7 +101,7 @@ mod tests {
     const BUTTON: Spot = [532.0, 1190.0, 77.0, 19.0];
 
     fn at(charge: f32, burst: Option<f32>) -> Light {
-        Light::at(ROOM, BUTTON, Moment { time: 1.0, charge, burst }, false)
+        Light::at(ROOM, BUTTON, Moment { time: 1.0, charge, burst }, [[0.5; 4]; 8], false)
     }
 
     /// The old window goes while the light is over all of the window, and not before.

@@ -466,7 +466,12 @@ pub fn dress(window: &mut Window, cx: &mut App) -> isize {
 
 /// A picture of the window as a BMP, also when it is parked outside the screen.
 pub fn picture(hwnd: isize, file: &Path) -> bool {
-    pixels(hwnd).is_some_and(|seen| super::write_bmp(file, (seen.w as u32, seen.h as u32), &seen.px))
+    pixels(hwnd).is_some_and(|seen| super::write_bmp(file, (seen.width, seen.height), &seen.bytes))
+}
+
+/// What the renderer knows a window by.
+pub fn number_of(window: &Window) -> u64 {
+    handle(window) as u64
 }
 
 /// What is inside the frame of a window, as it looks; that of another program too, if its thread answers.
@@ -496,7 +501,7 @@ pub fn pixels(hwnd: isize) -> Option<crate::light::Picture> {
             let mut px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
             // Windows leaves the fourth byte as it likes.
             px.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
-            seen = done.then_some(crate::light::Picture { px, w: w as usize, h: h as usize });
+            seen = done.then_some(crate::light::Picture { bytes: px, width: w as u32, height: h as u32 });
             SelectObject(dc, old);
             DeleteObject(bitmap);
         }

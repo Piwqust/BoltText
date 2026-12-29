@@ -13,13 +13,7 @@ use gpui_kit::{
     },
 };
 
-use crate::{
-    desk,
-    i18n::t,
-    light::{self, Light},
-    settings::Settings,
-    win,
-};
+use crate::{desk, i18n::t, light, settings::Settings, win};
 
 /// The first look after a start: whoever has opened a file reads it first.
 const FIRST: Duration = Duration::from_secs(30);
@@ -54,6 +48,9 @@ struct Updating {
 impl Global for Updating {}
 
 fn set(cx: &mut AsyncApp, phase: Phase) {
+    if phase == (Phase::New { ready: true }) {
+        bolttext_light::comes_soon();
+    }
     cx.update(|cx| {
         cx.global_mut::<Updating>().phase = phase;
         cx.refresh_windows();
@@ -64,7 +61,8 @@ fn set(cx: &mut AsyncApp, phase: Phase) {
 pub fn begin(data: &Path, cx: &mut App) {
     let core = Arc::new(Updates::new(data));
     let words = match bolttext_update::FOR_CHECKS {
-        Some(_) => vec!["--offscreen".into(), "--data".into(), win::word_of(data)],
+        Some(_) if win::is_hidden() => vec!["--offscreen".into(), "--data".into(), win::word_of(data)],
+        Some(_) => vec!["--data".into(), win::word_of(data)],
         None => Vec::new(),
     };
     cx.set_global(Updating {
@@ -353,10 +351,8 @@ pub fn press(window: &mut Window, cx: &mut App) {
                 }
             }
             Ok(Under::Waits) => {
-                cx.background_executor().timer(Light::needs()).await;
-                cx.update(desk::quit);
+                desk::leave::make_way(cx).await;
                 // Still here: something could not be written down, and the person is asked about it. The helper gives up by itself.
-                cx.background_executor().timer(Duration::from_secs(2)).await;
                 Fault::Stopped
             }
             Err(fault) => fault,

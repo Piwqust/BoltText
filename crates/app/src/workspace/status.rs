@@ -220,7 +220,7 @@ impl Workspace {
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .focus_visible(move |item| item.border_color(edge))
-            .text_color(if ready { light::ink() } else { look.ink })
+            .text_color(if ready { light::ink_on(look.pen) } else { look.ink })
             .child(div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(offer.label))
             .child(handles.absolute().top(px(-1.0)).left(px(-1.0)).right(px(-1.0)).bottom(px(-1.0)))
             .accessibility_label(offer.hint.clone())

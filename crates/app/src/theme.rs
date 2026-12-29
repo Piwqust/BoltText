@@ -109,7 +109,7 @@ fn hex(colour: u32) -> Hsla {
 }
 
 /// How far apart two colours are for the eye, as WCAG counts it.
-fn contrast(a: Hsla, b: Hsla) -> f32 {
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let light = |c: Hsla| {
         let c = c.to_rgb();
         let part = |x: f32| if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
@@ -117,6 +117,14 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
     };
     let (a, b) = (light(a) + 0.05, light(b) + 0.05);
     a.max(b) / a.min(b)
+}
+
+/// So much of a colour over the paper, or as much more as the eye needs to see where it ends.
+fn tint(colour: Hsla, much: f32, paper: Hsla) -> Hsla {
+    const SEEN: f32 = 1.24;
+    let steps = (0..=20).map(|step| (much + step as f32 * 0.02).min(1.0));
+    let seen = |share: &f32| contrast(mix(colour, paper, *share), paper) >= SEEN;
+    colour.opacity(steps.into_iter().find(seen).unwrap_or(1.0))
 }
 
 /// How strong a mark of `colour` may lie on `paper`: the places found and the one of them that is looked at.
@@ -175,10 +183,15 @@ impl Look {
             pressed: ink.opacity(if s.dark { 0.11 } else { 0.09 }),
             accent,
             on_accent: legible(hex(s.on_accent), accent, 4.5),
-            selection: match s.marker {
-                Some(marker) => hex(marker).opacity(if s.dark { 0.38 } else { 0.5 }),
-                None => accent.opacity(if s.dark { 0.28 } else { 0.18 }),
-            },
+            selection: tint(
+                s.marker.map_or(accent, hex),
+                match (s.marker, s.dark) {
+                    (Some(_), false) => 0.3,
+                    (None, false) => 0.15,
+                    _ => 0.2,
+                },
+                hex(s.paper),
+            ),
             pen: s.marker.map_or(accent, hex),
             here: ink.opacity(if s.dark { 0.035 } else { 0.03 }),
             found,

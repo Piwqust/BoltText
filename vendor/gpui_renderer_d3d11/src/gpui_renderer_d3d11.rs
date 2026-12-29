@@ -3,7 +3,7 @@
 mod directx_atlas;
 mod directx_devices;
 mod directx_renderer;
-pub mod update_light;
+mod update_light;
 
 use std::sync::{
     Arc, Mutex,
@@ -125,6 +125,7 @@ impl D3D11Session {
         let mut waits_for_frame = self.devices.is_stand_in;
         if !waits_for_frame {
             CARD.store(self.devices.is_hardware(), Ordering::Release);
+            bolttext_light::card_is_there(self.devices.is_hardware());
             SETTLED.store(true, Ordering::Release);
         }
         move || {

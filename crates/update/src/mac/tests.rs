@@ -78,6 +78,8 @@ impl Lab {
 #[derive(Default)]
 struct Pretend {
     leaves: Cell<Duration>,
+    /// It has let go of everything but its window.
+    stands: bool,
     /// The versions that start and stay.
     starts: Vec<&'static str>,
     opened: RefCell<Vec<String>>,
@@ -88,11 +90,16 @@ impl World for Pretend {
     fn runs(&self, _: i32) -> bool {
         !self.leaves.get().is_zero()
     }
+    fn stands(&self, _: i32) -> bool {
+        self.stands
+    }
     fn lives(&self, _: &Path) -> bool {
         self.opened.borrow().last().is_some_and(|version| self.starts.contains(&version.as_str()))
     }
-    fn open(&self, app: &Path, words: &[String]) -> io::Result<()> {
-        assert_eq!(words, ["--word"]);
+    fn open(&self, app: &Path, words: &[String], beside: bool) -> io::Result<()> {
+        // Beside a window that stands it is told whose place it takes.
+        assert_eq!(words, if beside { &["--word", "--after", "0"][..] } else { &["--word"] });
+        assert_eq!(beside, self.stands);
         self.opened.borrow_mut().push(Bundle::read(app).unwrap().version);
         if self.lives(app) {
             let _ = fs::remove_file(&self.result);
@@ -119,6 +126,22 @@ fn a_new_version_changes_places_with_the_old_one() {
     assert_eq!((lab.there(), world.opened.take()), (["0.7.0", "0.6.0"].map(String::from), vec!["0.7.0".into()]));
     clear(&lab.ready());
     assert_eq!(lab.there(), ["0.7.0", "nothing"]);
+}
+
+#[test]
+fn the_old_window_stands_until_the_new_one_is_there() {
+    let lab = Lab::new();
+    make_ready(&lab.pack(ID, "0.7.0"), &lab.ready(), &lab.app, "0.7.0").unwrap();
+    // Nobody waits for its end.
+    let world = Pretend {
+        leaves: Cell::new(Duration::from_secs(3600)),
+        stands: true,
+        starts: vec!["0.6.0", "0.7.0"],
+        result: lab.updates.join("result"),
+        ..Pretend::default()
+    };
+    assert_eq!(finish(&lab.job(), &world, &|_| {}), code::DONE);
+    assert_eq!((lab.there()[0].as_str(), world.opened.take()), ("0.7.0", vec!["0.7.0".into()]));
 }
 
 #[test]

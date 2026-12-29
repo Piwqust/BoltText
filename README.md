@@ -54,7 +54,7 @@ Every kind of file has an icon with its ending marked on it, and the colour says
 blue for data and settings, purple for code. They are in the window, and on Windows and macOS in your folders too, on the files that
 BoltText opens.
 
-<img src="docs/media/files.png" width="100%" alt="Icons of files: white pages with a strip of a marker over them, and on each strip an ending: md, txt, log, json, py and others.">
+<img src="docs/media/files.png" width="100%" alt="Icons of files: white pages with an even strip of colour, and on each strip an ending: md, txt, log, json, py and others.">
 
 ## Nothing gets lost
 

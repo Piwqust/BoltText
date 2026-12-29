@@ -116,14 +116,12 @@ fn main() {
         order.leave = win::leave();
     }
     // The one before this has let go of its folder and its pipe; only its window is still there.
-    #[cfg(windows)]
     if let Some(process) = order.after {
         bolttext_handover::wait_left(process, Duration::from_secs(20));
     }
     let pipe = win::pipe_name(data.as_deref());
     let mut answer = win::hand_over(&pipe, &order.lines());
-    if answer == Answer::Taken || order.quit {
-        #[cfg(windows)]
+    if answer == Answer::Taken || order.quit || order.make_way {
         if let Some(process) = order.after {
             // Another one was quicker and has the place.
             bolttext_handover::taken_over(process);
@@ -160,10 +158,12 @@ fn main() {
     }
     desk::read_early(&order);
     let note = order.after.and_then(|process| desk::leave::Note::take(&folder, process));
+    if note.is_some() {
+        bolttext_light::comes_soon();
+    }
     let (tell, hear) = async_channel::unbounded::<String>();
     #[cfg(target_os = "macos")]
     let from_finder = tell.clone();
-    #[cfg(windows)]
     {
         let tell = tell.clone();
         bolttext_handover::listen(move || drop(tell.try_send("--make-way".into())));
@@ -173,7 +173,12 @@ fn main() {
 
     let app = gpui_kit::application();
     #[cfg(target_os = "macos")]
-    let app = menu_bar::hear(app, from_finder, order.ready || offscreen);
+    let app = {
+        // Beside the one it comes after it would get a second icon in the Dock. The one that is kept there would stay without a
+        // program: this one takes it when that one has gone (`desk::leave`).
+        let beside = note.as_ref().is_some_and(desk::leave::Note::stands) && win::stand::kept_in_dock();
+        menu_bar::hear(app, from_finder, order.ready || offscreen || beside)
+    };
     tick("platform");
     app.with_assets(ui::Assets).run(move |cx| {
         tick("run");
@@ -196,6 +201,8 @@ fn main() {
         // Whatever ends the program: signing out and shutting down ask nobody.
         cx.on_app_quit(|cx| {
             desk::ends(cx);
+            #[cfg(unix)]
+            bolttext_handover::over();
             async {}
         })
         .detach();
@@ -219,7 +226,13 @@ fn main() {
         cx.spawn(async move |cx| {
             // On Linux one that only waits has no window.
             let (ready, waits) = (order.ready, order.ready && !win::CAN_HIDE);
-            if let Some((window, workspace, hwnd)) = desk::begin(order, note, cx).await {
+            let after = order.after;
+            let begun = desk::begin(order, note, cx).await;
+            if let Some(process) = after {
+                // Whatever has become of its window: it waits for nobody any more.
+                bolttext_handover::taken_over(process);
+            }
+            if let Some((window, workspace, hwnd)) = begun {
                 cx.update(desk::has_begun);
                 cx.update(|cx| {
                     if updates && !cx.global::<Desk>().is_apart() {

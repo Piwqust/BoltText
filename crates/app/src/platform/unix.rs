@@ -8,7 +8,10 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -115,6 +118,21 @@ pub fn hand_over(pipe: &str, text: &str) -> Answer {
     if sent.is_ok() { Answer::Taken } else { Answer::Nobody }
 }
 
+static LISTENS: AtomicBool = AtomicBool::new(false);
+
+/// The socket is free for another program after this.
+pub fn stop_listening(pipe: &str) {
+    if LISTENS.swap(false, Ordering::SeqCst) {
+        // The thread waits for somebody to come.
+        for _ in 0..100 {
+            if hand_over(pipe, "") == Answer::Nobody {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// Listens for others on a thread of its own.
 pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
     let path = PathBuf::from(pipe);
@@ -127,7 +145,11 @@ pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
         // Left by one that was ended from outside.
         let _ = fs::remove_file(&path);
         let Ok(listener) = UnixListener::bind(&path) else { return };
+        LISTENS.store(true, Ordering::SeqCst);
         for mut stream in listener.incoming().flatten() {
+            if !LISTENS.load(Ordering::SeqCst) {
+                break;
+            }
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let mut all = Vec::new();
             let _ = stream.read_to_end(&mut all);
@@ -135,8 +157,21 @@ pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
                 tell(String::from_utf8_lossy(&all).into_owned());
             }
         }
-        drop(lock);
+        let _ = fs::remove_file(&path);
+        drop((listener, lock));
     });
+}
+
+/// Starts the program anew, from where it was when this one was started.
+pub fn start_again(words: &[String]) {
+    // In a check it goes on in the same folder, and unseen.
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let at = given.iter().position(|word| word == "--data");
+    let own = at.map_or_else(Vec::new, |at| given[at..given.len().min(at + 2)].to_vec());
+    let own = own.into_iter().chain(given.iter().filter(|word| *word == "--offscreen").cloned());
+    if let Err(error) = bolttext_update::start_again(&own.chain(words.iter().cloned()).collect::<Vec<_>>()) {
+        eprintln!("BoltText could not be started again: {error}");
+    }
 }
 
 #[cfg(test)]

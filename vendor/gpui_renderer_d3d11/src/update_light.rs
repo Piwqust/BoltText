@@ -1,12 +1,11 @@
-//! BoltText: the light of an update, drawn over a finished frame of a window. The shader stands at the end of `shaders.hlsl`; the
-//! program says what it looks like at each moment (`set`), and the renderer of that window draws it.
+//! BoltText: the light of an update, drawn over a finished frame of a window. The shader stands at the end of `shaders.hlsl`;
+//! `bolttext_light` has what the program wants at each moment. The same stands in `gpui_platform_apple` for a Mac and in
+//! `gpui_renderer_wgpu` for Linux.
 
-use std::{
-    ffi::c_void,
-    sync::{Arc, Mutex},
-};
+use std::{ffi::c_void, sync::Arc};
 
 use anyhow::{Context as _, Result};
+use bolttext_light::{Moment, Pixels, Wanted};
 use windows::Win32::Graphics::{
     Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
     Direct3D11::*,
@@ -14,63 +13,6 @@ use windows::Win32::Graphics::{
         DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
     },
 };
-
-/// A picture for the graphics card: rows from the top; blue, green, red and one more byte for each dot.
-pub struct Pixels {
-    pub bytes: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// The same as `UpdateLight` in the shader, in its order. Lengths are in heights of the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[repr(C)]
-pub struct Moment {
-    /// The window in dots. Filled in here.
-    pub size: [f32; 2],
-    pub time: f32,
-    pub charge: f32,
-    pub button: [f32; 2],
-    pub half: [f32; 2],
-    pub paper: [f32; 4],
-    pub mark: [f32; 4],
-    pub pen: [f32; 4],
-    pub burst: f32,
-    pub far: f32,
-    pub full: f32,
-    pub night: f32,
-    pub stands: f32,
-    /// Filled in here.
-    pub word: f32,
-    pub dot: f32,
-    pub glow: f32,
-}
-
-#[derive(Clone)]
-struct Wanted {
-    window: isize,
-    moment: Moment,
-    before: Option<Arc<Pixels>>,
-}
-
-static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
-
-/// Every frame of this window (its HWND) is drawn with the light from now on, as it is at this moment. `before`: the window with
-/// the button in it, before the light came. If the window that goes `stands` over this one, that is what it looks like.
-pub fn set(window: isize, moment: Moment, before: Option<Arc<Pixels>>) {
-    if let Ok(mut wanted) = WANTED.lock() {
-        *wanted = Some(Wanted { window, moment, before });
-    }
-}
-
-/// The light of this window is over.
-pub fn clear(window: isize) {
-    if let Ok(mut wanted) = WANTED.lock()
-        && wanted.as_ref().is_some_and(|wanted| wanted.window == window)
-    {
-        *wanted = None;
-    }
-}
 
 /// What the light of one window needs on the graphics card, while it lasts.
 pub(crate) struct Light {
@@ -191,8 +133,8 @@ impl Light {
         if let Some(picture) = &wanted.before
             && self.before.as_ref().is_none_or(|before| !Arc::ptr_eq(&before.0, picture))
         {
+            anyhow::ensure!(picture.is_whole(), "a picture of another size");
             let row = picture.width * 4;
-            anyhow::ensure!(picture.bytes.len() == row as usize * picture.height as usize, "a picture of another size");
             let kept = Kept::new(device, [picture.width, picture.height], DXGI_FORMAT_B8G8R8A8_UNORM)?;
             unsafe {
                 context.UpdateSubresource(&kept.texture, 0, None, picture.bytes.as_ptr().cast::<c_void>(), row, 0);
@@ -202,11 +144,7 @@ impl Light {
         }
         let Frames { plain, inks, rays, scene, .. } = self.frames.as_ref().context("no frames")?;
         let before = self.before.as_ref().filter(|_| wanted.before.is_some()).map(|before| before.1.view.clone());
-        let moment = Moment {
-            size: size.map(|side| side as f32),
-            word: f32::from(before.is_some() as u8) * wanted.moment.word,
-            ..wanted.moment
-        };
+        let moment = wanted.moment.over(size, before.is_some());
         // What a pass reads stands from the fourth place on, in the order of the shader.
         let pass = |shader: &ID3D11PixelShader, reads: [Option<&Kept>; 4], into: &ID3D11RenderTargetView, part: f32| {
             let [plain, scene, inks, rays] = reads.map(|kept| kept.map(|kept| kept.view.clone()));
@@ -265,8 +203,7 @@ pub(crate) fn draw(
     sampler: &Option<ID3D11SamplerState>,
     shaders: impl FnOnce() -> Result<Shaders>,
 ) -> Result<()> {
-    let wanted = WANTED.lock().ok().and_then(|wanted| wanted.clone()).filter(|wanted| wanted.window == window);
-    let Some(wanted) = wanted else {
+    let Some(wanted) = bolttext_light::wanted(window as u64) else {
         *light = None;
         return Ok(());
     };

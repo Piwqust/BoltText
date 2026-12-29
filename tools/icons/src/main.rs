@@ -10,7 +10,7 @@
 
 use std::{fs, path::PathBuf};
 
-use tiny_skia::{Pixmap, PixmapPaint, Transform};
+use tiny_skia::Pixmap;
 
 #[path = "../../../crates/app/src/ico.rs"]
 mod ico;
@@ -70,13 +70,11 @@ fn icns(kinds: &Kinds, picture: impl Fn(u32) -> Result<Vec<u8>, Failure>) -> Res
     Ok(out)
 }
 
-/// The icons of macOS leave a free border around the tile, a tenth of the side.
+/// On a Mac the page lies on a tile with a free border around it, a tenth of the side. One without a tile macOS lays on a grey one.
 fn for_mac(side: u32) -> Pixmap {
-    let sheet = (side as f32 * 0.805).round() as u32;
-    let edge = ((side - sheet) / 2) as i32;
-    let mut out = Pixmap::new(side, side).expect("an icon has a size");
-    out.draw_pixmap(edge, edge, icon::render(sheet).as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-    out
+    const WHOLE: &[u8] = include_bytes!("../../../crates/app/icon/sign/mac.png");
+    let whole = Pixmap::decode_png(WHOLE).expect("the icon is a picture");
+    if side == whole.width() { whole } else { icon::smaller(&whole, side) }
 }
 
 /// What stands behind every `CFBundleTypeIconFile`.

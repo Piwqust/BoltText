@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+### Changed
+
+- On a Mac and on Linux an update looks as it does on Windows: the letters burn and throw rays, and the old window stands until the new
+  one is in its place. Before, there was a moment without a window.
+- The light of an update has the colours of your theme.
+- Selected text is calmer: a softer colour, a straight left side, a little air around the words and rounder corners. Rows that are nearly
+  of a length end at one line. Where the selection begins and ends you still see to the letter.
+- BoltText has a new icon: a page with one of its lines selected. In the taskbar it looks like what it is, an editor of texts.
+- The icons of files are simpler: an upright page with an even strip of colour, and the ending on it.
+
 ## [0.6.0] - 2026-12-29
 
 BoltText updates itself now: a button in the line at the bottom, one press, and your texts stay open. An installer of its own, menus

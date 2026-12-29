@@ -62,6 +62,8 @@ impl Lab {
 struct Pretend {
     /// How long the old BoltText still runs.
     leaves: Cell<Duration>,
+    /// It has let go of everything but its window.
+    stands: bool,
     /// What does not say which version it is.
     broken: Vec<&'static str>,
     /// What starts and stays. The others end at once.
@@ -75,11 +77,15 @@ impl World for Pretend {
     fn runs(&self, _: i32) -> bool {
         !self.leaves.get().is_zero()
     }
+    fn stands(&self, _: i32) -> bool {
+        self.stands
+    }
     fn tries(&self, image: &Path) -> bool {
         !self.broken.contains(&std::fs::read_to_string(image).unwrap().as_str())
     }
     fn open(&mut self, image: &Path, words: &[String]) -> io::Result<()> {
-        assert_eq!(words, ["--word"]);
+        // Beside a window that stands it is told whose place it takes.
+        assert_eq!(words, if self.stands { &["--word", "--after", "0"][..] } else { &["--word"] });
         let is = std::fs::read_to_string(image)?;
         self.up = self.starts.contains(&is.as_str());
         if self.up {
@@ -112,6 +118,21 @@ fn a_new_version_changes_places_with_the_old_one() {
     assert_eq!(lab.file.metadata().unwrap().mode() & 0o777, 0o755);
     clear(&lab.file);
     assert_eq!(lab.there(), [NEW, "nothing"]);
+}
+
+#[test]
+fn the_old_window_stands_until_the_new_one_is_there() {
+    let lab = lab(NEW);
+    // Nobody waits for its end.
+    let mut world = Pretend {
+        leaves: Cell::new(Duration::from_secs(3600)),
+        stands: true,
+        starts: vec![OLD, NEW],
+        result: lab.dir.path().join("result"),
+        ..Pretend::default()
+    };
+    assert_eq!(finish(&lab.job(), &mut world, &|_| {}), code::DONE);
+    assert_eq!((lab.there()[0].as_str(), world.opened.as_slice()), (NEW, &[NEW.to_string()][..]));
 }
 
 #[test]

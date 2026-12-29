@@ -55,7 +55,6 @@ pub struct Order {
     pub ready: bool,
     pub quit: bool,
     /// The files of the program are about to change: the next one is to stand where this one stood.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub make_way: bool,
     /// The program whose place this one takes.
     pub after: Option<u32>,
@@ -100,7 +99,13 @@ impl Order {
     /// The same for the pipe.
     pub fn lines(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
-        for (on, word) in [(self.new_window, "--new-window"), (self.ready, "--ready"), (self.quit, "--quit")] {
+        let words = [
+            (self.new_window, "--new-window"),
+            (self.ready, "--ready"),
+            (self.quit, "--quit"),
+            (self.make_way, "--make-way"),
+        ];
+        for (on, word) in words {
             if on {
                 lines.push(word.into());
             }
@@ -170,8 +175,9 @@ pub struct Desk {
     /// The program that was here last time was another version, and nobody has seen that yet.
     is_new_version: bool,
     /// Where others find this program.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pipe: String,
+    /// The next window has this light over itself from its first frame on.
+    covers: Option<crate::light::Light>,
 }
 
 impl Global for Desk {}
@@ -207,6 +213,7 @@ impl Desk {
             standing: false,
             is_new_version,
             pipe: String::new(),
+            covers: None,
         }
     }
 
@@ -393,20 +400,33 @@ pub async fn begin(
         // One window is made, and what was open is read when somebody asks for it.
         return open_window(WindowState { files: Vec::new(), ..last }, Vec::new(), false, cx).await;
     }
-    #[cfg(windows)]
+    // Whatever becomes of the old window: one with a note says what is new after its light and not beside it.
+    let tell_news = |opened: &(AnyWindowHandle, Entity<Workspace>, isize), cx: &mut AsyncApp| {
+        if cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desk>().is_new_version)) {
+            leave::tell_news(opened.0, opened.1.clone(), cx);
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if let Some(note) = note.filter(leave::can_come_over) {
+        let opened = leave::come_over(note, last, order.files, cx).await?;
+        tell_news(&opened, cx);
+        for state in states {
+            open_asleep(state, Vec::new(), true, cx).await;
+        }
+        return Some(opened);
+    }
+    #[cfg(not(target_os = "linux"))]
     if let Some(note) = note {
         let mut others = Vec::new();
         for state in states {
             others.extend(open_asleep(state, Vec::new(), false, cx).await);
         }
         let opened = open_asleep(last, order.files, false, cx).await?;
-        cx.update(|cx| cx.global_mut::<Desk>().is_new_version)
-            .then(|| leave::tell_news(opened.0, opened.1.clone(), cx));
-        cx.update(|cx| cx.global_mut::<Desk>().is_new_version = false);
+        tell_news(&opened, cx);
         leave::come_after(note, opened.clone(), others, cx).await;
         return Some(opened);
     }
-    let _ = note;
+    let _ = tell_news;
     for state in states {
         open_asleep(state, Vec::new(), true, cx).await;
     }
@@ -517,7 +537,18 @@ pub async fn open_window(
         };
         let workspace = {
             let state = state.clone();
-            move |window: &mut gpui_kit::Window, cx: &mut App| cx.new(|cx| Workspace::new(state, window, cx))
+            move |window: &mut gpui_kit::Window, cx: &mut App| {
+                #[cfg(target_os = "linux")]
+                win::stand::before_it_is_seen(window);
+                let covers = cx.global_mut::<Desk>().covers.take();
+                cx.new(|cx| {
+                    let mut workspace = Workspace::new(state, window, cx);
+                    if let Some(light) = covers {
+                        workspace.shine(light, cx);
+                    }
+                    workspace
+                })
+            }
         };
         (gpui_kit::open_window(options, cx, workspace), offscreen)
     });
@@ -674,7 +705,6 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if order.quit {
         return cx.update(quit);
     }
-    #[cfg(windows)]
     if order.make_way {
         return leave::make_way(cx).await;
     }
@@ -838,9 +868,9 @@ mod tests {
         } else {
             ("/тексты/письмо маме.txt", "/b.md")
         };
-        let words = ["-n", "--leave", "abc_TIME12", one, "--line", "12", two];
+        let words = ["-n", "--make-way", "--leave", "abc_TIME12", one, "--line", "12", two];
         let order = Order::read(words.map(String::from));
-        assert!(order.new_window && !order.quit && !order.ready && order.leave.is_some());
+        assert!(order.new_window && order.make_way && !order.quit && !order.ready && order.leave.is_some());
         assert_eq!(order.files[0].path, Path::new(one));
         assert_eq!(order.files.len(), 2);
         assert_eq!((order.files[0].place, order.files[1].place), (Some((11, 0)), None));

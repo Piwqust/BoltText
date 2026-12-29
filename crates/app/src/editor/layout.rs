@@ -845,6 +845,9 @@ impl Block {
     }
 }
 
+/// How wide the end of a line is where it is selected.
+pub const TAIL: f32 = 7.0;
+
 impl LineLayout {
     fn block_at(&self, src: usize) -> Option<&Block> {
         self.blocks.iter().find(|b| src < b.src.end).or(self.blocks.last())
@@ -904,8 +907,6 @@ impl LineLayout {
     /// The rows of what is selected between two bytes. `further`: the end of the line is selected too, and is seen as a
     /// little more than its letters. Of a table with several cells in it all of the row is.
     pub fn rows(&self, src: Range<usize>, further: bool) -> Vec<Rect> {
-        /// How wide the end of a line is.
-        const TAIL: f32 = 7.0;
         let mut rows = self.strips(src.clone());
         if self.drawn.is_some() || self.height == 0.0 {
             rows.retain(|_| self.height > 0.0);

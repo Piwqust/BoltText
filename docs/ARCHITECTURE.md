@@ -7,7 +7,8 @@ Seven crates. Only the program and its installer know that there is a window.
 | `crates/core` | Everything that works without a window: opening and saving (`file`, `encoding`), the text with its undo (`buffer`), colours of code (`syntax`), the structure of Markdown (`markdown`), HTML out and in (`html`, `from_html`), finding (`search`), links between files (`links`), tables from spreadsheets and their order (`columns`, `order`), JSON laid out for reading (`json`), what somebody means by the words they look for something with (`wish`), folders, counting |
 | `crates/diagrams` | Mermaid, flowchart, sequence, PlantUML and Vega-Lite: text in, SVG out. No network, no scripts |
 | `crates/spell` | Spelling with what the system has |
-| `crates/handover` | The signs by which one BoltText gives its place to the next one (Windows) |
+| `crates/handover` | The signs by which one BoltText gives its place to the next one |
+| `crates/light` | What the program tells the three renderers about the light of an update, and the picture of a window it gets back |
 | `crates/update` | How BoltText learns of a newer version on GitHub, fetches it, looks at its signature and puts it into place |
 | `crates/setup` | The installer for Windows: a library that plans, does and undoes every step, and a window over it |
 | `crates/app` | The window |
@@ -30,8 +31,8 @@ Inside `crates/app/src`:
 | `light` | The light of an update |
 | `drive` | Checks in a window nobody sees |
 
-The window is drawn by [GPUI](https://www.gpui.rs), the engine of the Zed editor, with controls from GPUI Kit. `vendor/` holds two of
-its crates for Windows, the controls and the rope with small changes, each described in its `Cargo.toml`.
+The window is drawn by [GPUI](https://www.gpui.rs), the engine of the Zed editor, with controls from GPUI Kit. `vendor/` holds its
+window of Windows, its three renderers, the controls and the rope with small changes, each described in its `Cargo.toml`.
 
 ## Why it is fast
 
@@ -88,43 +89,50 @@ words and signs on it read that shade (`motion::lit`, `motion::sign`), so that n
 its own, and pictures that take long to draw ask `Look::goal` for the one that stays.
 
 What is selected is one path over all its rows (`editor/shape`), because its colour lets through what lies under it: two pieces that
-touch would show.
+touch would show. How long a row of it is depends on the lines beside it and on nothing else, so nothing moves while one scrolls.
 
 ## How one version takes the place of another
 
-On Windows a program that runs can be renamed, so an update needs no moment without a window. `crates/handover` holds the three signs
-the programs give each other, `desk/leave` what they do with them:
+A program that runs can be renamed on Windows, and moved on a Mac and on Linux, so an update needs no moment without a window.
+`crates/handover` holds the signs the programs give each other, `desk/leave` what they do with them:
 
-1. The installer has the new files ready and asks the BoltText that runs to make way.
+1. The new files are ready. On Windows the installer asks the BoltText that runs to make way; on a Mac and on Linux that one knows, for
+   its button was pressed.
 2. That one writes everything down, lets the button in its window glow (`light`), leaves a note and a picture of the window and lets go of
    its folder and its pipe. The window stays.
-3. The files change their names, and the new BoltText starts with `--after <process>`. It opens its window unseen, waits for its text and
+3. The files change places, and the new BoltText starts with `--after <process>`. It opens its window unseen, waits for its text and
    for the graphics card, puts the picture of the old window over itself with the same glow, shows itself and says that it is there. The
    old one ends.
 4. The light leaves the button and goes through the window. The letters it comes to burn, and behind it is the new window.
 
-The light is a shader of our own over the finished frame (`update_light` in `vendor/gpui_renderer_d3d11`), in four passes: where the
-letters are, their rays in half the size, the light, and its glow. It takes less than a millisecond of a good graphics card. Without one,
-and on a Mac and Linux, it is made of soft shadows (`light/plain`).
+How the new window comes to the place of the old one differs. On Windows and on a Mac it stands right behind it until it is ready. A
+program on Wayland does not know where a window is, so there the new one opens over the old one: as a window that belongs to it, which
+desktops put in its middle, or, where the desktop tiles, in the moment the old one goes (`platform/linux/stand`). On a Mac the three buttons
+are AppKit's own and in no frame of ours, so they are put into the picture of the old window (`platform/macos/stand`).
+
+The light is a shader of our own over the finished frame, in four passes: where the letters are, their rays in half the size, the light,
+and its glow. It stands in each of the three renderers in `vendor/` (`update_light`: Direct3D, Metal, wgpu) and hears from the program
+through `crates/light`. It takes less than a millisecond of a good graphics card. Its colours are those of the marker of the theme
+(`light/colours`). Without a graphics card it is made of soft shadows (`light/plain`).
 
 The installer, `crates/setup`, sees files, registry, shell and programs only through traits, so its tests go through every way without
 touching the computer, and with `--root <folder>` all of it happens in a folder that stands for one. `bolttext-pack` puts the files of
 BoltText behind the end of its exe.
 
-The two never write into one folder at once. Without a note, after an older version or on another system, the first start of a new version
+The two never write into one folder at once. Without a note, after an older version, the first start of a new version
 lets the light come over the bare paper. `python tools/handover.py <program> --out <folder>` plays all of it with two programs that
 nobody sees.
 
 Where a new version comes from is the matter of `crates/update`. It reads one signed file of the latest release, twice a day, and fetches
 the file for this computer. On Windows that is the installer, and the button starts it. On a Mac and on Linux the program starts itself
-once more as a helper: that one waits until BoltText has ended, exchanges the old and the new one in a single step of the file system,
+once more as a helper: that one waits until BoltText has let go of everything but its window, exchanges the old and the new one in a single step of the file system,
 starts the new one, and exchanges them back if it does not answer. `python tools/update_test.py` goes the whole way on Windows, with a
 server of its own.
 
 ## Where the icons come from
 
-All of them are decided in one place, `tools/brand/design.py`: the colours, the sign, and which word and colour every ending has. Up
-to 40 dots they are put dot by dot or drawn on the grid, so that the letters can be read; the larger ones are rendered in Blender.
+All of them are decided in one place, `tools/brand/design.py`: the colours, the page, and which word and colour every ending has. Up
+to 48 dots they are put dot by dot or drawn on the grid, so that the letters can be read.
 What comes out lies in `crates/app/icon`: sheets for the window, an `.ico` for every kind of file, and `files.txt`, which says what is
 what. Windows finds the icon of a file by its number in the program, so a number is never given to another icon. A test compares it
 with `packaging/windows/types.txt`, which the installer reads. How a kind of file is added: [tools/brand](../tools/brand/README.md).

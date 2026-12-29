@@ -125,7 +125,7 @@ pub fn make_ready(ready: &Path, file: &Path) -> Result<(), Fault> {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Job {
-    /// The BoltText that has to end first.
+    /// The BoltText that has to end first, or to let go of everything but its window (`bolttext_handover`).
     pub wait: i32,
     /// The AppImage, and what was there when this was written.
     pub file: PathBuf,
@@ -182,6 +182,14 @@ fn on_its_own(mut command: Command) -> io::Result<Child> {
     command.spawn()
 }
 
+/// Starts the AppImage this program came out of once more, or the program itself where it is no AppImage.
+pub fn start_again(words: &[String]) -> io::Result<()> {
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|image| image.is_file());
+    let mut command = from_outside(&image.map_or_else(std::env::current_exe, Ok)?);
+    command.args(words);
+    on_its_own(command).map(drop)
+}
+
 /// Starts the helper.
 pub fn start(file: &Path, job: &Job) -> io::Result<()> {
     write_json(file, job)?;
@@ -208,6 +216,8 @@ fn note(log: &Path, line: &str) {
 /// What the helper does to the computer. The tests have one of their own.
 trait World {
     fn runs(&self, process: i32) -> bool;
+    /// It runs, and nothing is left of it but its window.
+    fn stands(&self, process: i32) -> bool;
     /// The new version starts here at all: everything it needs is there.
     fn tries(&self, image: &Path) -> bool;
     fn open(&mut self, image: &Path, words: &[String]) -> io::Result<()>;
@@ -225,6 +235,10 @@ impl World for Live {
         // name in brackets.
         std::fs::read_to_string(format!("/proc/{process}/stat"))
             .is_ok_and(|text| !text.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with(['Z', 'X'])))
+    }
+
+    fn stands(&self, process: i32) -> bool {
+        u32::try_from(process).is_ok_and(bolttext_handover::has_let_go)
     }
 
     fn tries(&self, image: &Path) -> bool {
@@ -322,7 +336,7 @@ fn finish(job: &Job, world: &mut dyn World, log: &dyn Fn(&str)) -> i32 {
     let ready = Stamp::of(&job.ready).ok();
     let starts = whole && world.tries(&job.ready);
     let mut waited = Duration::ZERO;
-    while world.runs(job.wait) {
+    while world.runs(job.wait) && !world.stands(job.wait) {
         if waited >= LEAVE {
             log("BoltText has not ended; nothing was changed");
             return tell(code::RUNNING);
@@ -358,7 +372,10 @@ fn finish(job: &Job, world: &mut dyn World, log: &dyn Fn(&str)) -> i32 {
         tell(done);
     }
     let open = |world: &mut dyn World| {
-        let opened = world.open(&job.file, &job.words);
+        // Its window still stands: the new one takes the place of it.
+        let after = world.runs(job.wait).then(|| ["--after".to_string(), job.wait.to_string()]);
+        let words: Vec<String> = job.words.iter().cloned().chain(after.into_iter().flatten()).collect();
+        let opened = world.open(&job.file, &words);
         if let Err(error) = &opened {
             log(&format!("not opened: {error}"));
         }

@@ -18,6 +18,8 @@ pictures = ["gpui-kit/test-support"]
 bolttext-core.workspace = true
 bolttext-spell.workspace = true
 bolttext-diagrams.workspace = true
+bolttext-handover.workspace = true
+bolttext-light.workspace = true
 bolttext-update.workspace = true
 ropey.workspace = true
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
@@ -38,7 +40,6 @@ regex = "1"
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
-bolttext-handover.workspace = true
 # What draws the windows, for one question: whether the graphics card has taken over from its stand-in (vendor/).
 gpui_renderer_d3d11 = "0.3.0"
 
@@ -75,6 +76,8 @@ features = [
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# What draws the windows: one that is there and not seen yet (vendor/).
+gpui_renderer_wgpu = { version = "0.3.0", default-features = false }
 # The feature is only for the other system of windows there. Wayland is on already.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["x11"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
@@ -94,10 +97,15 @@ features = [
     "std",
     "NSAppearance",
     "NSApplication",
+    "NSButton",
+    "NSControl",
+    "NSGraphics",
     "NSMenu",
     "NSMenuItem",
     "NSPasteboard",
     "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
     "NSView",
     "NSWindow",
     "NSWorkspace",
@@ -112,14 +120,18 @@ features = [
     "NSBundle",
     "NSDate",
     "NSDateFormatter",
+    "NSDictionary",
     "NSEnumerator",
     "NSError",
     "NSFileManager",
     "NSFormatter",
+    "NSGeometry",
     "NSLocale",
     "NSObject",
     "NSString",
     "NSURL",
+    "NSUserDefaults",
+    "NSValue",
 ]
 
 [dev-dependencies]

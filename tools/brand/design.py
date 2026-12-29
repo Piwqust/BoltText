@@ -1,23 +1,24 @@
-"""What BoltText looks like, decided in one place: the colours, the sign, the name, and what stands on the icon of every kind
-of file. Everything is drawn in a field of 100 x 100, y down.
+"""What BoltText looks like, decided in one place: the colours, the icon of the program, its name, and what stands on the icon of
+every kind of file. Everything is drawn in a field of 100 x 100, y down.
 
-The idea: text that is selected. A strip of a marker with a bar and a ball at both ends lies over a word. On a file the word is
-its ending. In the name of the program it is "Text". In the sign the same word goes over to a second line, the selection goes
-with it, and its step is the lightning.
+The idea: a page with text. On the icon of the program one of its lines is selected, with a bar and a ball at both ends. On a file a
+strip of the same marker lies over the page, and on it stands the ending. In the name of the program it is "Text" that is selected.
 """
 import math
 
-from shapes import Shape, small_height, union, word
+from shapes import Ball, Layer, Shape, Slope, down, small_height, union, word
 
 INK, WHITE = "#12171A", "#FFFFFF"
-GREEN, MINT, DEEP = "#19C877", "#5BE79F", "#008F50"
-# The marker and its bars. A colour says what kind of file it is.
+MINT, DEEP = "#5BE79F", "#008F50"
+# A line of text that nobody has to read.
+GREY = "#C3CCC8"
+# The marker, and its darker edge. A colour says what kind of file it is.
 GROUPS = {
-    "md": ("#5BE79F", "#008F50"),
-    "text": ("#FFD95A", "#C98A00"),
-    "data": ("#8FC5FF", "#1668DC"),
-    "code": ("#C7B2FF", "#6737E0"),
-    "pdf": ("#FF9E97", "#D9221C"),
+    "md": (MINT, DEEP),
+    "text": ("#FFD24A", "#C98A00"),
+    "data": ("#7DBBFF", "#1668DC"),
+    "code": ("#BBA2FF", "#6737E0"),
+    "pdf": ("#FF9189", "#D9221C"),
     "other": ("#C6CAD1", "#5F646D"),
 }
 
@@ -76,11 +77,10 @@ def look(ending):
 PICTURES = list(dict.fromkeys(look(ending) for ending in KINDS))
 LARGE = [name for name in PICTURES if KINDS[name]["large"]]
 
-# ---- a file
+# ---- a page
 
-PAGE = dict(x0=11, x1=89, y0=3, y1=97, fold=21, r=7)
-STRIP = dict(x0=11.6, x1=87.0, top=34.5, bottom=80.5)
-BAR, BALL = 3.3, 4.9
+PAGE = dict(x0=15.6, x1=84.4, y0=5.5, y1=94.5, fold=19.5, r=9.4)
+STRIP = (37.5, 71.1)
 
 
 def pin(top, bottom, ball, up):
@@ -93,6 +93,20 @@ def pin(top, bottom, ball, up):
 
 def pin_shapes(pins, bar, ball):
     return [shape for p in pins for shape in (Shape.bar(*p["line"], bar), Shape.circle(*p["ball"], ball))]
+
+
+def line(x, y, w, colour=GREY, high=5.9):
+    return Layer(Shape.rect(x, y, w, high, high / 2), colour)
+
+
+def page(edge=0.8, much=0.18):
+    """An empty page with its corner folded over. `edge`: a white one on a white ground needs a line round it, one dot at the least."""
+    x0, x1, y0, y1, fold, r = (PAGE[k] for k in ("x0", "x1", "y0", "y1", "fold", "r"))
+    sheet = Shape.rounded([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], [r, 0.8, 0.8, r, r])
+    corner = Shape.rounded([(x1 - fold, y0), (x1, y0 + fold), (x1 - fold, y0 + fold)], [0.6, 0.6, 6.2])
+    turned = Slope(("#C9D3CE", "#F7FAF9"), (x1 - fold * 0.4, y0 + fold * 0.4), (x1 - fold, y0 + fold))
+    return [Layer(sheet.moved(0, 1.7), "#000000", 0.28, 1.8), Layer(sheet.grown(edge), "#10201A", much), Layer(sheet, down(sheet, ("#FFFFFF", "#E9EFEC"))),
+            Layer(corner.grown(0.4) & sheet, "#10201A", 0.13), Layer(corner, turned)]
 
 
 def in_strip(text, cx, top, bottom, wide, size, edge=2.7, low=1.4):
@@ -113,50 +127,46 @@ def unreadable(x0, x1, y, high, parts=(5, 3), gap=5.6):
     return union(Shape.rect(x, y - high / 2, part * k, high, high * 0.28) for x, part in zip(starts, parts))
 
 
-def page(p=PAGE):
-    x0, x1, y0, y1, fold, r = p["x0"], p["x1"], p["y0"], p["y1"], p["fold"], p["r"]
-    return Shape.rounded([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], [r, 2.2, 2.2, r, r])
-
-
-def file(ending):
-    kind = KINDS[ending]
-    a, z, top, bottom = (STRIP[k] for k in ("x0", "x1", "top", "bottom"))
-    middle = (a + z) / 2
+def file(ending, dot=0.4):
+    """The icon of a kind of file. `dot`: how large a dot of the picture is."""
+    kind, (top, bottom) = KINDS[ending], STRIP
+    x0, x1, (strip, side) = PAGE["x0"], PAGE["x1"], GROUPS[kind["group"]]
+    middle = (x0 + 3.5 + x1) / 2
     if kind["word"]:
-        letters = in_strip(kind["word"], middle, top, bottom, z - a - BAR - 6.4, 43.5)
+        letters = in_strip(kind["word"], middle, top, bottom, x1 - x0 - 3.5 - 7.0, 33.5, edge=2.0, low=1.0)
     else:
-        letters = unreadable(middle - 25, middle + 25, (top + bottom) / 2, 9.6)
+        letters = unreadable(middle - 22, middle + 22, (top + bottom) / 2, 7.6)
     # The rest of the text. What is no text has none.
-    lines = [] if kind["group"] == "other" else [Shape.rect(22, y, w, 3.4, 1.7) for y, w in ((14.2, 31), (22.8, 43), (87.6, 38))]
-    return dict(page=page(), fold=PAGE, strip=Shape.rect(a, top, z - a, bottom - top, 0.6), word=letters, lines=lines,
-                pins=[pin((a, top), (a, bottom), BALL, True), pin((z, top), (z, bottom), BALL, False)], bar=BAR, ball=BALL,
-                colours=GROUPS[kind["group"]])
+    lines = [] if kind["group"] == "other" else [line(25.8, 21.9, 28), line(25.8, 80.5, 40.6)]
+    return [*page(max(0.8, dot), 0.18 if dot < 1.2 else 0.34), *lines, Layer(Shape.rect(x0, top, x1 - x0, bottom - top), strip),
+            Layer(Shape.rect(x0, top, 3.5, bottom - top), side), Layer(letters, INK)]
 
 
-# ---- the sign
+# ---- the icon of the program
 
 
-def sign(size=35.6, lead=30.6, lean=12.0, step=23.0, pad=(4.6, 5.0), base=0.872, r=2.4, bar=4.2, ball=5.9, scale=1.0):
-    """`step`: how far the upper line begins to the right of the lower one. `lead`: the height of a line."""
-    a, b = word("te", size), word("xt", size)
-    y0, y1, y2 = 50 - lead, 50.0, 50 + lead
-    a = a.moved(step + pad[0] + bar / 2 - a.box[0], y0 + lead * base)
-    b = b.moved(pad[1] - b.box[0], y1 + lead * base)
-    x1, end = a.box[2] + pad[1], b.box[2] + pad[0] + bar / 2
-    upper = Shape.rounded([(step, y0), (x1, y0), (x1, y1), (step, y1)], [0, r, r, 0])
-    lower = Shape.rounded([(0, y1), (end, y1), (end, y2), (0, y2)], [r, 0, 0, r])
-    slope, shift = math.tan(math.radians(lean)), 50 - x1 / 2
-    place = lambda shape: shape.moved(shift).leaning(lean, 50).scaled(scale, None, 50, 50)
-    at = lambda x, y: ((x + shift - (y - 50) * slope - 50) * scale + 50, (y - 50) * scale + 50)
-    pins = [pin(at(step, y0), at(step, y1), ball * scale, True), pin(at(end, y1), at(end, y2), ball * scale, False)]
-    return dict(tile=Shape.tile(2, 2, 96), strip=place(upper + lower), words=[place(a), place(b)], pins=pins, bar=bar * scale, ball=ball * scale)
+def sign(bar=3.9, ball=5.5):
+    """A page, and one of its lines is selected."""
+    x0, x1, top, bottom = 10.9, 89.1, 45.3, 64.8
+    strip = Shape.rect(x0, top, x1 - x0, bottom - top)
+    out = [*page(), line(25.8, 22.7, 27.3), line(25.8, 33.6, 40.6), line(25.8, 76.6, 45.3), Layer(strip.moved(0, 1.2), "#00331C", 0.3, 1.2),
+           Layer(strip, down(strip, ("#74F0B2", "#4FDE93"))), line(24.2, 52.0, 50, INK, 6.2)]
+    for p in (pin((x0, top), (x0, bottom), ball * 1.85, True), pin((x1, top), (x1, bottom), ball * 1.85, False)):
+        (x, y), (_, y1) = p["line"]
+        reach = Shape.rect(x - bar / 2, min(y, p["ball"][1]), bar, max(y1, p["ball"][1]) - min(y, p["ball"][1]))
+        out += [Layer(reach, DEEP), Layer(Shape.circle(*p["ball"], ball), Ball(("#2FC583", DEEP, "#006B3B"), p["ball"], ball))]
+    return out
 
 
-def flat_sign(ground=GREEN, strip=WHITE, ink=INK, bars=INK, **more):
-    """The sign without depth, as shapes with their colours."""
-    s = sign(**more)
-    out = [(s["tile"], ground)] if ground else []
-    return out + [(s["strip"], strip)] + [(w, ink) for w in s["words"]] + [(p, bars) for p in pin_shapes(s["pins"], s["bar"], s["ball"])]
+def sign_for_mac():
+    """macOS lays every icon on a tile of its own if it has none, and that one is grey. So the page lies on one of ours, with the room
+    round it that macOS wants."""
+    tile = Shape.tile(9.75, 9.75, 80.5)
+    much = 0.66
+    small = lambda paint: (Slope(paint.colours, *(tuple(50 + (v - 50) * much for v in at) for at in (paint.a, paint.b))) if isinstance(paint, Slope)
+                           else Ball(paint.colours, tuple(50 + (v - 50) * much for v in paint.middle), paint.r * much) if isinstance(paint, Ball) else paint)
+    page_ = [Layer(layer.shape.scaled(much, None, 50, 50), small(layer.paint), layer.alpha, layer.blur * much) for layer in sign()]
+    return [Layer(tile.moved(0, 1.0), "#000000", 0.3, 1.0), Layer(tile, down(tile, ("#E9FBF2", "#A9E9C8"))), *page_]
 
 
 # ---- the name

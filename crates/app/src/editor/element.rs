@@ -1,6 +1,11 @@
 //! Drawing. Everything is measured before the first thing is painted, so painting asks no questions.
 
-use std::{ops::Range, panic::Location, rc::Rc, time::Instant};
+use std::{
+    ops::{Range, RangeInclusive},
+    panic::Location,
+    rc::Rc,
+    time::Instant,
+};
 
 use bolttext_core::buffer::Lines as _;
 use gpui_kit::{
@@ -14,7 +19,7 @@ use super::{
     CaretMove, Editor, Frame, Maths, Placed, Setting, Ways,
     ends::End,
     layout::{Block, Env, Face, LineLayout, Mark, Object, Plate, Rect, Style as TextLook, Thing, Type, display_of},
-    shape::Figure,
+    shape::{Edges, Figure, Part},
     syntax_of,
     turn::Band,
 };
@@ -213,6 +218,13 @@ impl EditorElement {
     }
 }
 
+/// Code that is not broken goes no further than its panel.
+fn cut(strip: &mut Rect, (left, right): (f32, f32)) {
+    let end = (strip.x + strip.w).min(right);
+    strip.x = strip.x.max(left);
+    strip.w = (end - strip.x).max(0.0);
+}
+
 /// A point where nothing is.
 fn outside() -> Point<Pixels> {
     point(px(-1e6), px(-1e6))
@@ -291,7 +303,8 @@ impl Editor {
 
         let mut picture = Picture {
             left: left - self.scroll.x,
-            clip: if live { self.slid.min(0.0) } else { left - 6.0 },
+            // What is selected begins a little before the letters, and has a handle there.
+            clip: if live { self.slid.min(0.0) } else { left - 14.0 },
             row_height: row,
             ..Picture::default()
         };
@@ -393,7 +406,8 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Rect> {
-        self.rows_on_screen(range, height, window, cx, |layout, src, _| layout.strips(src))
+        let rows = self.rows_on_screen(range, height, window, cx, |layout, src, _| layout.strips(src));
+        rows.into_iter().map(|(_, row)| row).collect()
     }
 
     /// The same for what is selected: the ends of lines are too, and all rows are one figure.
@@ -405,11 +419,77 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Figure {
         let rows = self.rows_on_screen(range, height, window, cx, LineLayout::rows);
-        let mut figure = Figure::new(rows);
+        let [first, last] = self.lines_of(range);
+        let left = [first, last].map(|line| self.rows_of_line(line, window, cx).0.map(|edges| edges.left));
+        let left = left.into_iter().flatten().reduce(f32::min).unwrap_or(0.0);
+        let mut parts: Vec<Part> = Vec::with_capacity(rows.len());
+        let mut known = None;
+        for (number, rect) in rows {
+            let (line, whole, above, below) = match &known {
+                Some((of, line)) if *of == number => line,
+                _ => {
+                    let (line, whole) = self.rows_of_line(number, window, cx);
+                    let above = self.letters_beside(number, first..=last, false, window, cx);
+                    let below = self.letters_beside(number, first..=last, true, window, cx);
+                    &known.insert((number, (line, whole, above, below))).1
+                }
+            };
+            let top = self.frame.lines.iter().find(|p| p.number == number).map_or(0.0, |p| p.y as f32);
+            let row = whole.iter().position(|row| (row.y + top - rect.y).abs() < 1.0);
+            parts.push(Part {
+                rect,
+                whole: row.map_or(rect, |at| Rect { y: rect.y, h: rect.h, ..whole[at] }),
+                is_foot: row.is_none_or(|at| at + 1 == whole.len()),
+                line: *line,
+                above: *above,
+                below: *below,
+            });
+        }
+        let ends = self.frame.lines.last().is_none_or(|p| last <= p.number);
+        let mut figure = Figure::over(&parts, left, ends);
+        if !ends {
+            figure.goes_on();
+        }
         if self.frame.lines.first().is_some_and(|p| range.start < self.rope().line_range(p.number).start) {
             figure.comes_from_above();
         }
         figure
+    }
+
+    /// The lines a selection begins and ends in. What goes as far as the end of a line ends there, and not before the next one.
+    pub(super) fn lines_of(&self, range: &Range<usize>) -> [usize; 2] {
+        let [first, last] = [range.start, range.end].map(|at| self.rope().line_of(at));
+        [first, if last > first && self.rope().line_range(last).start == range.end { last - 1 } else { last }]
+    }
+
+    /// All rows of a line as if all of it were selected, from its own top, and how far its letters go.
+    fn rows_of_line(&mut self, line: usize, window: &mut Window, cx: &mut App) -> (Option<Edges>, Vec<Rect>) {
+        let layout = self.layout(line, window, cx);
+        if layout.grid.is_some() {
+            // Its rows are cut where the room ends, and all of them there.
+            return (None, Vec::new());
+        }
+        let mut rows = layout.rows(0..self.rope().line_range(line).len(), true);
+        if let Some(clip) = layout.clip {
+            rows.iter_mut().for_each(|row| cut(row, clip));
+        }
+        (Edges::of(&rows), rows)
+    }
+
+    /// The nearest line with letters above a line or below it, among the `lines` that are selected.
+    fn letters_beside(
+        &mut self,
+        line: usize,
+        lines: RangeInclusive<usize>,
+        down: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Edges> {
+        /// So many empty ones may stand between them.
+        const FAR: usize = 6;
+        let beside = |far: usize| if down { Some(line + far) } else { line.checked_sub(far) };
+        let mut near = (1..=FAR).filter_map(beside).filter(|line| lines.contains(line));
+        near.find_map(|line| self.rows_of_line(line, window, cx).0)
     }
 
     /// `of`: what is wanted of a line: its layout, the bytes in it, and whether the range goes on behind it.
@@ -420,7 +500,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
         of: impl Fn(&LineLayout, Range<usize>, bool) -> Vec<Rect>,
-    ) -> Vec<Rect> {
+    ) -> Vec<(usize, Rect)> {
         let mut out = Vec::new();
         for at in 0..self.frame.lines.len() {
             let Placed { number, y, layout } = &self.frame.lines[at];
@@ -451,14 +531,10 @@ impl Editor {
                     of(&layout, src, range.end > line.end).into_iter().map(|r| Rect { y: r.y + y as f32, ..r }),
                 );
             }
-            if let Some((left, right)) = layout.clip {
-                for strip in &mut strips {
-                    let end = (strip.x + strip.w).min(right);
-                    strip.x = strip.x.max(left);
-                    strip.w = (end - strip.x).max(0.0);
-                }
+            if let Some(clip) = layout.clip {
+                strips.iter_mut().for_each(|strip| cut(strip, clip));
             }
-            out.extend(strips);
+            out.extend(strips.into_iter().map(|strip| (number, strip)));
         }
         out
     }

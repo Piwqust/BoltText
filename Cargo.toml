@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/diagrams", "crates/spell", "crates/handover", "crates/setup", "crates/update", "crates/app", "tools/icons"]
-default-members = ["crates/core", "crates/diagrams", "crates/spell", "crates/handover", "crates/setup", "crates/update", "crates/app"]
+members = ["crates/core", "crates/diagrams", "crates/spell", "crates/handover", "crates/light", "crates/setup", "crates/update", "crates/app", "tools/icons"]
+default-members = ["crates/core", "crates/diagrams", "crates/spell", "crates/handover", "crates/light", "crates/setup", "crates/update", "crates/app"]
 exclude = ["vendor"]
 
 [workspace.package]
@@ -14,6 +14,7 @@ publish = false
 bolttext-core = { path = "crates/core" }
 bolttext-diagrams = { path = "crates/diagrams" }
 bolttext-handover = { path = "crates/handover" }
+bolttext-light = { path = "crates/light" }
 bolttext-spell = { path = "crates/spell" }
 bolttext-update = { path = "crates/update" }
 ropey = { version = "=2.0.0-beta.1", default-features = false, features = ["simd", "metric_lines_lf", "metric_chars", "metric_utf16"] }
@@ -23,6 +24,9 @@ ropey = { version = "=2.0.0-beta.1", default-features = false, features = ["simd
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 # BoltText: the first frames are drawn without waiting for the graphics driver, see its Cargo.toml.
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+# BoltText: the light of an update is a shader on a Mac and on Linux too, see their Cargo.toml.
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 # BoltText: a rope is put together from pieces that several threads have made, see its Cargo.toml.
 ropey = { path = "vendor/ropey" }
 # BoltText: a submenu stays open while the pointer is on its way to it, see its Cargo.toml.

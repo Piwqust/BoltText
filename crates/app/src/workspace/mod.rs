@@ -456,27 +456,40 @@ impl Workspace {
     }
 
     /// The button of an update glows up. This is over when it has begun.
-    pub fn glow(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+    pub fn glow(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::Task<()> {
         if self.light(cx).is_some() || cx.reduce_motion() {
             return gpui_kit::Task::ready(());
         }
         let button = self.offer_at.get();
+        // The next program gets a picture of the window without the light. It is not waited for longer than a hand notices.
+        const LONGEST: Duration = Duration::from_millis(80);
         #[cfg(windows)]
-        {
-            // The next program gets a picture of the window without the light. It is not waited for longer than a hand notices.
-            const LONGEST: Duration = Duration::from_millis(60);
+        let look = {
             let hwnd = crate::win::handle(window);
-            cx.spawn(async move |this, cx| {
-                let own = desk::leave::in_time(LONGEST, cx, move || crate::win::pixels(hwnd)).await.flatten();
-                let _ = this.update(cx, |this, cx| this.shine(Light::glows(button, own), cx));
-            })
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = window;
-            self.shine(Light::glows(button, None), cx);
-            gpui_kit::Task::ready(())
-        }
+            move || crate::win::pixels(hwnd)
+        };
+        #[cfg(unix)]
+        let look = {
+            let frame = crate::light::Frame::next(window);
+            #[cfg(target_os = "macos")]
+            let hwnd = crate::win::handle(window);
+            #[cfg(target_os = "macos")]
+            let (number, wide) =
+                (crate::win::stand::number(hwnd), crate::frame::room(window).width * window.scale_factor());
+            #[cfg(target_os = "macos")]
+            let buttons = crate::win::stand::buttons(hwnd, f32::from(wide).round() as u32);
+            window.refresh();
+            move || {
+                let own = frame.wait(LONGEST)?;
+                #[cfg(target_os = "macos")]
+                let own = desk::leave::with_buttons(own, number, buttons);
+                Some(own)
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let own = desk::leave::in_time(LONGEST, cx, look).await.flatten();
+            let _ = this.update(cx, |this, cx| this.shine(Light::glows(button, own), cx));
+        })
     }
 
     /// Where the button of an update is.
@@ -491,6 +504,13 @@ impl Workspace {
     pub fn burst(&mut self, cx: &mut Context<Self>) {
         if let Some(light) = &self.light {
             light.update(cx, |light, cx| light.burst(cx));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn covers_anew(&mut self, old: &crate::light::Picture, cx: &mut Context<Self>) {
+        if let Some(light) = &self.light {
+            light.update(cx, |light, cx| light.covers_anew(old, cx));
         }
     }
 

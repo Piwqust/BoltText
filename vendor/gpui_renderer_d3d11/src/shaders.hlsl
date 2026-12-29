@@ -1447,6 +1447,7 @@ cbuffer UpdateLight: register(b2) {
     float ul_word;          // there is a picture of the button
     float ul_dot;           // dots to a point
     float ul_glow;
+    float4 ul_colours[8];   // of the light from its front to its tail, in the way of the theme
 };
 
 Texture2D<float4> ul_window: register(t4);
@@ -1492,21 +1493,12 @@ float ul_soft(float at) {
     return at * at * at * (at * (6.0 * at - 15.0) + 10.0);
 }
 
-static const float3 UL_DAY[8] = {
-    float3(40, 196, 214), float3(46, 220, 176), float3(91, 231, 159), float3(158, 240, 92),
-    float3(224, 246, 40), float3(255, 224, 52), float3(255, 190, 84), float3(255, 160, 128)
-};
-static const float3 UL_NIGHT[8] = {
-    float3(0, 104, 190), float3(0, 170, 172), float3(52, 224, 138), float3(150, 242, 80),
-    float3(238, 250, 72), float3(170, 242, 70), float3(40, 208, 120), float3(0, 132, 160)
-};
 
-// The colours of the light from its front to its tail, mixed as light is.
+// The colours of the light, mixed as light is.
 float3 ul_ramp(float at) {
     at = saturate(at) * 7.0;
     int one = int(min(floor(at), 6.0));
-    float3 a = (ul_night > 0.5 ? UL_NIGHT[one] : UL_DAY[one]) / 255.0;
-    float3 b = (ul_night > 0.5 ? UL_NIGHT[one + 1] : UL_DAY[one + 1]) / 255.0;
+    float3 a = ul_colours[one].rgb, b = ul_colours[one + 1].rgb;
     return pow(max(lerp(pow(abs(a), 2.2), pow(abs(b), 2.2), at - one), 0.0), 1.0 / 2.2);
 }
 

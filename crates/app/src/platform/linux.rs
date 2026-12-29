@@ -1,9 +1,11 @@
 //! What is asked of a Linux desktop past GPUI. On Wayland a program knows no places of its windows and can neither hide
 //! nor raise them by itself, so a window that waits is one that is closed: what was open in it stands in the session.
 
+mod belongs;
 pub mod clipboard;
 mod desktop;
 mod recent;
+pub mod stand;
 mod start;
 
 use std::path::{Path, PathBuf};
@@ -113,6 +115,8 @@ pub fn handle(window: &Window) -> isize {
     }
 }
 
+pub use self::stand::number as number_of;
+
 /// The frame follows the theme by itself: it is ours, or the desktop's own.
 pub fn dress(window: &mut Window, _: &mut App) -> isize {
     start::opened();
@@ -189,12 +193,75 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
 }
 
 mod x11 {
-    use std::error::Error;
+    use std::{error::Error, sync::OnceLock};
 
     use x11rb::{
         connection::Connection as _,
-        protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, ImageFormat},
+        protocol::xproto::{
+            AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, ImageFormat,
+        },
+        rust_connection::RustConnection,
     };
+
+    use crate::desk::leave::Stood;
+
+    /// A connection of our own, with the window that all others lie in. GPUI's has to itself what it asked for.
+    fn line() -> Option<&'static (RustConnection, u32)> {
+        static LINE: OnceLock<Option<(RustConnection, u32)>> = OnceLock::new();
+        let connect = || {
+            let (x11, screen) = x11rb::connect(None).ok()?;
+            let root = x11.setup().roots.get(screen)?.root;
+            Some((x11, root))
+        };
+        LINE.get_or_init(connect).as_ref()
+    }
+
+    /// The upper left corner of what a program draws, in dots of the screen.
+    pub fn place(window: u64) -> Option<[f32; 2]> {
+        let (x11, root) = line()?;
+        let at = x11.translate_coordinates(u32::try_from(window).ok()?, *root, 0, 0).ok()?.reply().ok()?;
+        Some([at.dst_x, at.dst_y].map(f32::from))
+    }
+
+    fn move_to(window: u64, [x, y]: [f32; 2]) -> Option<()> {
+        let (x11, _) = line()?;
+        let to = ConfigureWindowAux::new().x(x as i32).y(y as i32);
+        x11.configure_window(u32::try_from(window).ok()?, &to).ok()?;
+        x11.flush().ok()
+    }
+
+    pub fn goes_to(window: u64, like: &Stood) {
+        move_to(window, [like.place[0], like.place[1]]);
+    }
+
+    /// It stands there. Otherwise it is moved by as much as it is off: a frame around it counts from its own corner.
+    pub fn is_there(window: u64, like: &Stood) -> bool {
+        let want = [like.place[0], like.place[1]];
+        let Some(is) = place(window) else { return true };
+        if is == want {
+            return true;
+        }
+        move_to(window, [want[0] * 2.0 - is[0], want[1] * 2.0 - is[1]]);
+        false
+    }
+
+    /// The window manager is one of those that give each window its place.
+    pub fn tiles() -> bool {
+        const THEY: [&str; 9] =
+            ["i3", "bspwm", "awesome", "dwm", "qtile", "xmonad", "herbstluftwm", "leftwm", "spectrwm"];
+        static IS: OnceLock<bool> = OnceLock::new();
+        *IS.get_or_init(|| manager().is_some_and(|name| THEY.iter().any(|one| name.to_lowercase().contains(one))))
+    }
+
+    fn manager() -> Option<String> {
+        let (x11, root) = line()?;
+        let atom = |name: &str| Some(x11.intern_atom(false, name.as_bytes()).ok()?.reply().ok()?.atom);
+        let check = atom("_NET_SUPPORTING_WM_CHECK")?;
+        let window = x11.get_property(false, *root, check, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
+        let window = window.value32()?.next()?;
+        let name = x11.get_property(false, window, atom("_NET_WM_NAME")?, AtomEnum::ANY, 0, 64).ok()?.reply().ok()?;
+        String::from_utf8(name.value).ok()
+    }
 
     pub fn keep_on_top(window: u32, on: bool) -> Result<(), Box<dyn Error>> {
         let (x11, screen) = x11rb::connect(None)?;

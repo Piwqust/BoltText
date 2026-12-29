@@ -30,7 +30,7 @@ BUNDLED = """\
 | KaTeX and its fonts, © 2013-2020 Khan Academy and other contributors | inside the crate `katex-native` | MIT; the fonts SIL Open Font License 1.1 |
 | Lucide icons, © Lucide Icons and Contributors; those that come from Feather © 2013-present Cole Bemis | inside the crate `gpui-kit-assets` | ISC; the ones from Feather MIT |
 | Definitions of languages for the colours of code, by their many authors | inside the crate `two-face` | MIT, BSD, Apache-2.0 and others: [the full list](https://github.com/CosmicHorrorDev/two-face/blob/main/generated/acknowledgements_full.md) |
-| The window of Windows and its drawing with Direct3D from GPUI, © Zed Industries and contributors, with small changes | `vendor/` | Apache-2.0 (the text stands in each folder) |
+| The window of Windows and the drawing with Direct3D, Metal and wgpu from GPUI, © Zed Industries and contributors, with small changes | `vendor/` | Apache-2.0 (the text stands in each folder) |
 | The controls gpui-component from GPUI Kit, © Longbridge and contributors, with a change in the menus | `vendor/gpui-component/` | Apache-2.0 (the text stands in the folder) |
 | The rope ropey, © 2023 Nathan Vegdahl, with one addition | `vendor/ropey/` | MIT or Apache-2.0 (the texts stand in the folder) |
 

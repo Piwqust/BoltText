@@ -157,6 +157,14 @@ impl Workspace {
         }
     }
 
+    /// The desktop is told the name of the window once more. The same one twice it would not hear.
+    #[cfg(target_os = "linux")]
+    pub fn name_anew(&self, window: &mut Window) {
+        let title = self.called.borrow();
+        window.set_window_title(&format!("{title}…"));
+        window.set_window_title(&title);
+    }
+
     pub fn new_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = Page::Text(cx.new(Editor::empty));
         let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
