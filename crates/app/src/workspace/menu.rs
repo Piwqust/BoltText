@@ -1,19 +1,24 @@
 //! What the commands of the window do, and the menus: the large one, that of a text and that of a tab.
 
-use gpui_kit::{Div, KeyBinding, Stateful, assets::IconName, component::menu::PopupMenuItem};
+use bolttext_core::syntax::Language;
+use gpui_kit::{
+    Div, KeyBinding, Stateful,
+    assets::IconName,
+    component::{Icon, menu::PopupMenuItem, tooltip::Tooltip},
+};
 
 use super::*;
 use crate::{
     commands::{self, Entry, Place},
     editor::spelling::suggestions,
     motion::Over,
-    settings::Appearance,
+    page_icon,
+    settings::{Appearance, Rail},
     ui::{icon, place_of},
     win,
 };
 
-/// Opened by the browser of the person, and only when he asks for them. BoltText itself never goes online.
-const NEWS: &str = "https://github.com/Piwqust/BoltText/releases";
+/// Opened by the browser of the person, and only when he asks for them. BoltText itself goes online for its own updates alone (`crate::update`).
 const PROBLEMS: &str = "https://github.com/Piwqust/BoltText/issues/new/choose";
 
 pub fn bind(cx: &mut App) {
@@ -124,6 +129,12 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         ShowFiles => |this, window, cx| this.go_to_side(sidebar::Side::Files, window, cx),
         ToggleTabBar => |this, window, cx| settings::change(cx, |s| s.tab_bar = !s.tab_bar),
         ToggleToc => |this, window, cx| settings::change(cx, |s| s.toc = !s.toc),
+        ToggleIcons => |this, window, cx| {
+            // The strip may be on its way out just now.
+            this.coming = Default::default();
+            settings::change(cx, |s| s.rail = if s.rail == Rail::Hidden { Rail::Bottom } else { Rail::Hidden });
+        },
+        ToggleHandles => |this, window, cx| settings::change(cx, |s| s.selection_ends = !s.selection_ends),
         ReloadImages => |this, window, cx| this.reload_pictures(window, cx),
     );
     let root = on!(root;
@@ -150,6 +161,10 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
         GoToHeading => |this, window, cx| this.open_palette(Mode::Headings, window, cx),
         ShowLinksHere => |this, window, cx| if this.active_path(cx).is_some() { this.open_palette(Mode::Links, window, cx) },
         PickLanguage => |this, window, cx| this.open_palette(Mode::Languages, window, cx),
+        TurnIntoMarkdown => |this, window, cx| if let Some(editor) = this.editor().cloned() {
+            let markdown = Language::all().into_iter().find(|language| language.is_markdown());
+            editor.update(cx, |editor, cx| markdown.into_iter().for_each(|markdown| editor.set_language(markdown, cx)));
+        },
         LayOutJson => |this, window, cx| this.tidy_json(true, window, cx),
         JsonInOneLine => |this, window, cx| this.tidy_json(false, window, cx),
         PickCharset => |this, window, cx| this.open_palette(Mode::Charsets, window, cx),
@@ -172,7 +187,8 @@ pub(super) fn listen(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Statef
             let file = cx.global::<Settings>().file();
             this.open(vec![Request::new(file)], window, cx);
         },
-        ShowNews => |this, window, cx| cx.open_url(NEWS),
+        ShowNews => |this, window, cx| this.show_news(window, cx),
+        CheckForUpdates => |this, window, cx| crate::update::ask(cx),
         ReportProblem => |this, window, cx| cx.open_url(PROBLEMS),
         About => |this, window, cx| this.about(window, cx),
     )
@@ -236,6 +252,56 @@ impl Now {
         }
     }
 
+    /// Whether it has anything to do with a text of this kind. What has not is left out of the menus.
+    fn belongs(&self, command: &commands::Command) -> bool {
+        match command.place {
+            _ if !self.text => true,
+            Place::Markdown => self.markdown,
+            Place::Code => !self.markdown,
+            _ => match command.id {
+                "view.source" | "view.reload-images" | "go.heading" | "view.fold-outline" | "view.unfold-outline" => {
+                    self.markdown
+                }
+                "text.json-apart" | "text.json-line" => self.json,
+                "text.markdown" => !self.markdown,
+                _ => true,
+            },
+        }
+    }
+
+    /// Why a command that belongs here can do nothing just now, in a few words.
+    fn why(&self, command: &commands::Command) -> Option<&'static str> {
+        Some(match command.id {
+            "edit.undo" if self.text => t("Nothing to undo", "Отменять нечего"),
+            "edit.redo" if self.text => t("Nothing to redo", "Повторять нечего"),
+            "file.save-all" => t("Everything is saved", "Всё уже сохранено"),
+            "file.close-folder" => t("No folder is open", "Папка не открыта"),
+            "file.search-recent" | "file.clear-recent" => t("Nothing was opened yet", "Вы ещё ничего не открывали"),
+            "tabs.reopen" => t("No tab was closed", "Закрытых вкладок нет"),
+            "tabs.keep" => t("This tab stays anyway", "Эта вкладка и так останется"),
+            "file.close-other-tabs" | "tabs.next" | "tabs.previous" => {
+                t("There is one tab only", "Вкладка только одна")
+            }
+            "file.move"
+            | "file.rename"
+            | "file.reveal"
+            | "file.reveal-in-sidebar"
+            | "file.copy-path"
+            | "file.reload"
+            | "go.links"
+                if self.tabs > 0 =>
+            {
+                t("Save the file first", "Сначала сохраните файл")
+            }
+            _ if !self.text => t("Open a text first", "Сначала откройте текст"),
+            _ if !self.belongs(command) => t("Works in Markdown files", "Работает в файлах Markdown"),
+            "edit.copy" | "edit.copy-rich" | "edit.copy-html" => t("Select some text first", "Сначала выделите текст"),
+            "edit.cut" if self.writing => t("Select some text first", "Сначала выделите текст"),
+            _ if !self.writing => t("This text is only for reading", "Этот текст открыт только для чтения"),
+            _ => return None,
+        })
+    }
+
     /// Whether this command can do anything.
     pub(super) fn allows(&self, command: &commands::Command) -> bool {
         let here = match command.place {
@@ -262,6 +328,7 @@ impl Now {
             "view.fold-outline" | "view.unfold-outline" => self.markdown,
             // A log is laid out in another tab, which can be done where one only reads too.
             "text.json-apart" | "text.json-line" => self.json,
+            "text.markdown" => self.text && !self.markdown,
             "file.reload" => self.text && self.file,
             "file.move" | "file.rename" | "file.reveal" | "go.links" => self.file,
             "file.reveal-in-sidebar" | "file.copy-path" => self.file,
@@ -280,58 +347,116 @@ impl Now {
     }
 }
 
-/// How a row of a menu is marked at its left.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
-    /// No row of this menu is.
+/// The picture at the beginning of a row.
+#[derive(Clone)]
+pub(super) enum Sign {
     None,
-    Off,
-    On,
+    Icon(IconName),
+    /// The icon of this file.
+    File(PathBuf),
 }
 
-/// A row of a menu: what it does, and its key at the right edge. The rows of the kit give way in a menu that is higher
-/// than the window, and their keys do not end on one line.
-fn any_row(label: SharedString, key: SharedString, mark: Mark, idle: bool) -> PopupMenuItem {
-    let on = |label: &str| SharedString::from(format!("{label}, {}", t("on", "включено")));
-    let spoken = if mark == Mark::On { on(&label) } else { label.clone() };
-    let row = PopupMenuItem::element(move |_, cx| {
-        let look = look(cx);
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .when(mark != Mark::None, |row| {
-                let check = icon(IconName::Check, 13.0).text_color(if idle { look.faint } else { look.accent });
-                row.child(div().w(u(20.0)).flex_none().when(mark == Mark::On, |place| place.child(check)))
-            })
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-            .when(!key.is_empty(), |row| {
-                let ink = if idle { look.faint } else { look.soft };
-                row.child(div().flex_none().pl(u(20.0)).text_size(u(12.0)).text_color(ink).child(key.clone()))
-            })
-    });
-    row.accessibility_label(spoken).disabled(idle)
-}
+/// How large it is, and how far the words are from it.
+const SIGN: f32 = 15.0;
+const BESIDE_SIGN: f32 = 9.0;
 
-/// A row without a key. What it does is still to be said.
-pub(super) fn plain_row(label: impl Into<SharedString>, idle: bool) -> PopupMenuItem {
-    any_row(label.into(), SharedString::default(), Mark::None, idle)
-}
-
-/// A row that does the same as a key. `focus`: where it is to be done.
-pub(super) fn row(
-    label: impl Into<SharedString>,
+/// A row of a menu. The rows of the kit give way in a menu that is higher than the window, and their keys do not end on one
+/// line.
+pub(super) struct Row {
+    label: SharedString,
+    sign: Sign,
     key: SharedString,
-    mark: Mark,
+    /// Whether it is switched on. Nothing: no row of this menu is, and no room is kept for the marks.
+    on: Option<bool>,
+    /// Nothing can be done with it now, and why.
     idle: bool,
-    action: Box<dyn gpui_kit::Action>,
-    focus: FocusHandle,
+    why: Option<&'static str>,
+}
+
+impl Row {
+    pub(super) fn new(label: impl Into<SharedString>, sign: Sign) -> Self {
+        Self { label: label.into(), sign, key: SharedString::default(), on: None, idle: false, why: None }
+    }
+
+    pub(super) fn key(self, key: SharedString) -> Self {
+        Self { key, ..self }
+    }
+
+    pub(super) fn idle(self, idle: bool) -> Self {
+        Self { idle, ..self }
+    }
+
+    /// What it does is still to be said.
+    pub(super) fn item(self) -> PopupMenuItem {
+        let Self { label, sign, key, on, idle, why } = self;
+        let (marks, on) = (on.is_some(), on == Some(true));
+        let spoken = match (on, why) {
+            (true, _) => format!("{label}, {}", t("on", "включено")).into(),
+            (_, Some(why)) => format!("{label}. {why}").into(),
+            _ => label.clone(),
+        };
+        let row = PopupMenuItem::element(move |_, cx| {
+            let look = look(cx);
+            let ink = match (on, idle) {
+                (true, false) => look.accent,
+                (_, true) => look.soft.opacity(0.5),
+                _ => look.soft,
+            };
+            let sign = match &sign {
+                Sign::None => None,
+                Sign::Icon(name) => Some(icon(*name, SIGN).text_color(ink).into_any_element()),
+                Sign::File(path) => Some(page_icon::of_file(path, 16.0)),
+            };
+            let place = div().w(u(SIGN)).mr(u(BESIDE_SIGN)).flex_none().flex().justify_center().children(sign);
+            div()
+                .id("row")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .child(place)
+                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                .when(!key.is_empty(), |row| {
+                    let ink = if idle { look.soft.opacity(0.5) } else { look.soft };
+                    row.child(div().flex_none().pl(u(20.0)).text_size(u(12.0)).text_color(ink).child(key.clone()))
+                })
+                .when(marks, |row| {
+                    let check = icon(IconName::Check, 14.0).text_color(ink);
+                    row.child(div().w(u(14.0)).ml(u(12.0)).flex_none().when(on, |place| place.child(check)))
+                })
+                .when_some(why, |row, why| row.tooltip(move |window, cx| Tooltip::new(why).build(window, cx)))
+        });
+        row.accessibility_label(spoken).disabled(idle)
+    }
+
+    /// It does the same as a key. `focus`: where it is to be done.
+    pub(super) fn does(self, action: Box<dyn gpui_kit::Action>, focus: FocusHandle) -> PopupMenuItem {
+        self.item().on_click(move |_, window, cx| {
+            window.focus(&focus, cx);
+            window.dispatch_action(action.boxed_clone(), cx);
+        })
+    }
+}
+
+/// The row of a command.
+fn command_row(
+    command: &commands::Command,
+    on: Option<bool>,
+    now: Now,
+    focus: &FocusHandle,
+    cx: &App,
 ) -> PopupMenuItem {
-    any_row(label.into(), key, mark, idle).on_click(move |_, window, cx| {
-        window.focus(&focus, cx);
-        window.dispatch_action(action.boxed_clone(), cx);
-    })
+    let idle = !now.allows(command);
+    let why = if idle { now.why(command) } else { None };
+    let row = Row::new(command.title(), Sign::Icon(command.icon)).key(commands::shown_key(command, cx));
+    Row { on, idle, why, ..row }.does(command.action(), focus.clone())
+}
+
+/// A row that opens another menu. The kit draws it, and it has to look like ours.
+fn more_row(name: IconName, tint: gpui_kit::Hsla, label: &'static str, inside: Entity<PopupMenu>) -> PopupMenuItem {
+    // Four points stand between them already.
+    let sign = Icon::empty().path(name.path()).size(u(SIGN)).mr(u(BESIDE_SIGN - 4.0)).text_color(tint);
+    PopupMenuItem::submenu(label, inside).icon(sign)
 }
 
 /// How much of the last row is seen in a menu that goes on: more than half, or its letters would hide under the edge.
@@ -364,64 +489,116 @@ struct Facts {
     most: f32,
 }
 
+/// The menus that are all about Markdown. In another text they say how to come to it.
+const OF_MARKDOWN: [&str; 2] = ["paragraph", "format"];
+
+/// A line of a menu as it is for the text that is open.
+#[derive(Clone, Copy)]
+enum Line {
+    Entry(&'static Entry),
+    /// Turns the text into Markdown, so that the rest of this menu can be used.
+    Markdown,
+}
+
 impl Facts {
     /// Whether nothing in this menu can be done.
     fn is_idle(&self, list: &[Entry]) -> bool {
         list.iter().all(|entry| match entry {
             Entry::Do(id) => commands::by_id(id).is_none_or(|command| !self.now.allows(command)),
-            Entry::More(_, _, inside) => self.is_idle(inside),
+            Entry::More(_, _, _, inside) => self.is_idle(inside),
             Entry::Line => true,
             Entry::Recent => self.recent.is_empty(),
         })
     }
 
-    fn row(&self, command: &commands::Command, marks: bool, cx: &App) -> PopupMenuItem {
-        let mark = match marks {
-            true if self.on.contains(&command.id) => Mark::On,
-            true => Mark::Off,
-            false => Mark::None,
+    /// The lines of this menu that mean anything for the text that is open.
+    fn lines(&self, group: Option<&str>, list: &'static [Entry]) -> Vec<Line> {
+        let of_markdown = group.is_some_and(|group| OF_MARKDOWN.contains(&group));
+        let belongs = |id: &str| commands::by_id(id).is_some_and(|c| c.is_here() && self.now.belongs(c));
+        let is_here = |entry: &&Entry| match entry {
+            Entry::Do(id) => of_markdown || belongs(id),
+            Entry::More(_, _, _, inside) => {
+                of_markdown || inside.iter().any(|entry| !matches!(entry, Entry::Do(id) if !belongs(id)))
+            }
+            _ => true,
         };
-        let key = commands::shown_key(command, cx);
-        row(command.title(), key, mark, !self.now.allows(command), command.action(), self.focus.clone())
+        let mut lines = Vec::new();
+        if of_markdown && self.now.text && !self.now.markdown {
+            lines.extend([Line::Markdown, Line::Entry(&Entry::Line)]);
+        }
+        for entry in list.iter().filter(is_here) {
+            // Lines only between others.
+            let after_line = matches!(lines.last(), None | Some(Line::Entry(Entry::Line)));
+            if !(after_line && matches!(entry, Entry::Line)) {
+                lines.push(Line::Entry(entry));
+            }
+        }
+        if matches!(lines.last(), Some(Line::Entry(Entry::Line))) {
+            lines.pop();
+        }
+        lines
     }
 
-    /// The menu of a list of commands.
-    fn menu(self: &Rc<Self>, list: &'static [Entry], window: &mut Window, cx: &mut App) -> Entity<PopupMenu> {
+    /// `marks`: something in this menu is switched on.
+    fn row(&self, command: &commands::Command, marks: bool, cx: &App) -> PopupMenuItem {
+        let on = marks.then(|| self.on.contains(&command.id));
+        command_row(command, on, self.now, &self.focus, cx)
+    }
+
+    /// The menu of a list of commands. `group`: its name, if it is one of the large ones.
+    fn menu(
+        self: &Rc<Self>,
+        group: Option<&str>,
+        list: &'static [Entry],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<PopupMenu> {
         let facts = self.clone();
-        let rows = list.iter().flat_map(|entry| match entry {
-            Entry::Recent => vec![true; self.recent.len().max(1)],
-            entry => vec![!matches!(entry, Entry::Line)],
+        let lines = self.lines(group, list);
+        let rows = lines.iter().flat_map(|line| match line {
+            Line::Entry(Entry::Recent) => vec![true; self.recent.len().max(1)],
+            Line::Entry(entry) => vec![!matches!(entry, Entry::Line)],
+            Line::Markdown => vec![true],
         });
         let high = height_of(rows, self.most, window.rem_size().into());
         PopupMenu::build(window, cx, move |menu, window, cx| {
             let menu = menu.min_w(window.rem_size() * 16.0).max_h(px(high)).scrollable(true);
-            facts.fill(menu, list, window, cx)
+            facts.fill(menu, lines, window, cx)
         })
     }
 
     fn fill(
         self: &Rc<Self>,
         menu: PopupMenu,
-        list: &'static [Entry],
+        lines: Vec<Line>,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let marks = list.iter().any(|entry| matches!(entry, Entry::Do(id) if self.on.contains(id)));
-        list.iter().fold(menu, |menu, entry| match entry {
-            Entry::Line => menu.separator(),
-            Entry::Do(id) => match commands::by_id(id).filter(|c| c.is_here()) {
-                Some(command) => menu.item(self.row(command, marks, cx)),
-                None => menu,
-            },
-            Entry::More(english, russian, inside) => {
-                let more = PopupMenuItem::submenu(t(english, russian), self.menu(inside, window, cx));
-                menu.item(more.disabled(self.is_idle(inside)))
+        let marks = lines.iter().any(|line| matches!(line, Line::Entry(Entry::Do(id)) if self.on.contains(id)));
+        let do_it = |menu: PopupMenu, id: &str, cx: &App| match commands::by_id(id) {
+            Some(command) => menu.item(self.row(command, marks, cx)),
+            None => menu,
+        };
+        lines.into_iter().fold(menu, |menu, line| match line {
+            Line::Markdown => do_it(menu, "text.markdown", cx),
+            Line::Entry(Entry::Line) => menu.separator(),
+            Line::Entry(Entry::Do(id)) => do_it(menu, id, cx),
+            Line::Entry(Entry::More(sign, english, russian, inside)) => {
+                let (idle, soft) = (self.is_idle(inside), look(cx).soft);
+                let tint = if idle { soft.opacity(0.5) } else { soft };
+                let more = more_row(*sign, tint, t(english, russian), self.menu(None, inside, window, cx));
+                menu.item(more.disabled(idle))
             }
-            Entry::Recent if self.recent.is_empty() => menu.item(plain_row(t("Nothing yet", "Пока ничего"), true)),
-            Entry::Recent => self.recent.iter().fold(menu, |menu, path| {
+            Line::Entry(Entry::Recent) if self.recent.is_empty() => {
+                menu.item(Row::new(t("Nothing yet", "Пока ничего"), Sign::None).idle(true).item())
+            }
+            Line::Entry(Entry::Recent) => self.recent.iter().fold(menu, |menu, path| {
                 let (view, open) = (self.view.clone(), path.clone());
                 let title = format!("{}  —  {}", name_of(path), place_of(path));
-                menu.item(plain_row(title, false).on_click(move |_, window, cx| {
+                // Asking the disk what it is could take its time: a folder has no ending.
+                let is_file = path.extension().is_some();
+                let sign = if is_file { Sign::File(path.clone()) } else { Sign::Icon(IconName::Folder) };
+                menu.item(Row::new(title, sign).item().on_click(move |_, window, cx| {
                     let request = Request::new(open.clone());
                     let _ = view.update(cx, |this, cx| this.open(vec![request], window, cx));
                 }))
@@ -441,10 +618,7 @@ pub(super) fn editor_menu(
     let (now, focus, reading) = (Now::of(editor), editor.focus.clone(), editor.reading);
     let keys = focus.clone();
     let put = |menu: PopupMenu, id: &str, cx: &App| match commands::by_id(id) {
-        Some(command) => {
-            let (key, idle) = (commands::shown_key(command, cx), !now.allows(command));
-            menu.item(row(command.title(), key, Mark::None, idle, command.action(), keys.clone()))
-        }
+        Some(command) => menu.item(command_row(command, None, now, &keys, cx)),
         None => menu.separator(),
     };
     let mistake = editor.mistake_here().filter(|_| !reading);
@@ -464,61 +638,64 @@ pub(super) fn editor_menu(
         menu
     } else if now.markdown {
         let state = Rc::new(shown.read(cx).format_state());
-        let make = |list: &'static [&'static str]| {
+        let tint = look(cx).soft;
+        let mut make = |menu: PopupMenu, group: &'static str, list: &'static [&'static str]| {
             let (focus, state) = (focus.clone(), state.clone());
-            move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
-                let marks = list.iter().any(|id| state.is_on(id) == Some(true));
+            let marks = list.iter().any(|id| state.is_on(id) == Some(true));
+            let inside = PopupMenu::build(window, cx, |menu, _, cx| {
                 list.iter().fold(menu, |menu, id| match commands::by_id(id) {
                     Some(command) => {
-                        let mark = match marks {
-                            true if state.is_on(id) == Some(true) => Mark::On,
-                            true => Mark::Off,
-                            false => Mark::None,
-                        };
-                        let (key, idle) = (commands::shown_key(command, cx), !now.allows(command));
-                        menu.item(row(command.title(), key, mark, idle, command.action(), focus.clone()))
+                        let on = marks.then(|| state.is_on(id) == Some(true));
+                        menu.item(command_row(command, on, now, &focus, cx))
                     }
                     None => menu.separator(),
                 })
-            }
+            });
+            menu.item(more_row(commands::group_icon(group), tint, commands::group_title(group), inside))
         };
-        let format = make(&[
-            "format.strong",
-            "format.emphasis",
-            "format.underline",
-            "format.strike",
-            "format.highlight",
-            "format.code",
-            "format.math",
-            "",
-            "format.link",
-            "format.image",
-            "",
-            "format.clear",
-        ]);
-        let block = make(&[
-            "paragraph.heading-1",
-            "paragraph.heading-2",
-            "paragraph.heading-3",
-            "paragraph.plain",
-            "",
-            "paragraph.bullet-list",
-            "paragraph.ordered-list",
-            "paragraph.task-list",
-            "",
-            "paragraph.quote",
-            "paragraph.code",
-            "paragraph.math",
-            "paragraph.table",
-            "paragraph.rule",
-        ]);
-        let menu = menu
-            .submenu(commands::group_title("format"), window, cx, format)
-            .submenu(commands::group_title("paragraph"), window, cx, block)
-            .separator();
+        let menu = make(
+            menu,
+            "format",
+            &[
+                "format.strong",
+                "format.emphasis",
+                "format.underline",
+                "format.strike",
+                "format.highlight",
+                "format.code",
+                "format.math",
+                "",
+                "format.link",
+                "format.image",
+                "",
+                "format.clear",
+            ],
+        );
+        let menu = make(
+            menu,
+            "paragraph",
+            &[
+                "paragraph.heading-1",
+                "paragraph.heading-2",
+                "paragraph.heading-3",
+                "paragraph.plain",
+                "",
+                "paragraph.bullet-list",
+                "paragraph.ordered-list",
+                "paragraph.task-list",
+                "",
+                "paragraph.quote",
+                "paragraph.code",
+                "paragraph.math",
+                "paragraph.table",
+                "paragraph.rule",
+            ],
+        );
+        let menu = menu.separator();
         let above = Box::new(crate::editor::keys::ParagraphBefore);
         let label = t("New paragraph above", "Новый абзац выше");
-        let menu = menu.item(row(label, SharedString::default(), Mark::None, !now.writing, above, focus.clone()));
+        let row = Row::new(label, Sign::Icon(IconName::ArrowUpToLine)).idle(!now.writing);
+        let menu = menu.item(row.does(above, focus.clone()));
         ["edit.create-paragraph", "edit.duplicate", "edit.delete-paragraph", ""]
             .iter()
             .fold(menu, |menu, id| put(menu, id, cx))
@@ -540,23 +717,25 @@ fn spelling_menu(
     let words = suggestions(&word, cx);
     let menu =
         if words.is_empty() {
-            menu.item(plain_row(t("No suggestions", "Нет вариантов"), true))
+            menu.item(Row::new(t("No suggestions", "Нет вариантов"), Sign::None).idle(true).item())
         } else {
             words.into_iter().fold(menu, |menu, better| {
                 let (editor, range) = (editor.clone(), range.clone());
-                menu.item(plain_row(better.clone(), false).on_click(move |_, _, cx| {
+                let row = Row::new(better.clone(), Sign::Icon(IconName::SpellCheck));
+                menu.item(row.item().on_click(move |_, _, cx| {
                     editor.update(cx, |editor, cx| editor.put_word(range.clone(), &better, cx))
                 }))
             })
         };
-    let accept = |label: &'static str, for_good: bool| {
+    let accept = |label: &'static str, sign: IconName, for_good: bool| {
         let (editor, word) = (editor.clone(), word.clone());
-        plain_row(label, false)
+        Row::new(label, Sign::Icon(sign))
+            .item()
             .on_click(move |_, _, cx| editor.update(cx, |editor, cx| editor.accept_word(word.clone(), for_good, cx)))
     };
     menu.separator()
-        .item(accept(t("Add to the dictionary", "Добавить в словарь"), true))
-        .item(accept(t("Ignore word", "Пропускать это слово"), false))
+        .item(accept(t("Add to the dictionary", "Добавить в словарь"), IconName::BookMarked, true))
+        .item(accept(t("Ignore word", "Пропускать это слово"), IconName::X, false))
         .separator()
 }
 
@@ -579,10 +758,7 @@ pub(super) fn tab_menu(menu: PopupMenu, now: Now, focus: FocusHandle, cx: &App) 
         "file.reveal-in-sidebar",
     ];
     list.iter().fold(menu.action_context(focus.clone()), |menu, id| match commands::by_id(id) {
-        Some(command) => {
-            let (key, idle) = (commands::shown_key(command, cx), !now.allows(command));
-            menu.item(row(command.title(), key, Mark::None, idle, command.action(), focus.clone()))
-        }
+        Some(command) => menu.item(command_row(command, None, now, &focus, cx)),
         None => menu.separator(),
     })
 }
@@ -627,6 +803,8 @@ impl Workspace {
             ("view.sidebar", settings.sidebar),
             ("view.tab-bar", settings.tab_bar),
             ("view.toc", settings.toc),
+            ("view.icons", settings.rail != Rail::Hidden),
+            ("view.handles", settings.selection_ends),
             ("view.wrap", settings.wrap),
             ("view.line-numbers", settings.line_numbers),
             ("view.spelling", settings.spelling),
@@ -671,7 +849,9 @@ impl Workspace {
 
     /// The menu behind the button at the top left.
     pub(super) fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
+        // A press on the button has closed it just now, as a press beside the menu does. The click must not open it again.
+        let was_open = std::mem::take(&mut self.menu_pressed);
+        if self.menu.take().is_some() || was_open {
             self.focus_page(window, cx);
             return cx.notify();
         }
@@ -680,10 +860,22 @@ impl Workspace {
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
             let rows = commands::MENUS.iter().map(|_| true).chain([false, true]);
             let high = height_of(rows, most, window.rem_size().into());
-            let menu = menu.min_w(window.rem_size() * 11.0).max_h(px(high)).scrollable(true);
+            // It comes in with its place, see `open_menu_layer`.
+            let menu = menu.min_w(window.rem_size() * 12.0).max_h(px(high)).scrollable(true).soft(false);
+            let look = look(cx).clone();
             let menu = commands::MENUS.iter().fold(menu, |menu, (group, list)| {
-                let inside = PopupMenuItem::submenu(commands::group_title(group), facts.menu(list, window, cx));
-                menu.item(inside.disabled(facts.is_idle(list)))
+                let idle = facts.is_idle(list) && !(OF_MARKDOWN.contains(group) && facts.now.text);
+                let tint = match *group {
+                    _ if idle => look.soft.opacity(0.5),
+                    "file" => look.blue,
+                    "edit" => look.purple,
+                    "paragraph" | "format" => look.green,
+                    "theme" => look.yellow,
+                    _ => look.soft,
+                };
+                let inside = facts.menu(Some(group), list, window, cx);
+                let row = more_row(commands::group_icon(group), tint, commands::group_title(group), inside);
+                menu.item(row.disabled(idle))
             });
             // Looked for more often than anything else: not a step further away than it has to be.
             match commands::by_id("file.preferences") {
@@ -914,6 +1106,27 @@ mod tests {
             zoom = next_zoom(zoom, false);
         }
         assert_eq!(zoom, 0.75);
+    }
+
+    #[test]
+    fn whatever_cannot_be_done_says_why() {
+        let text = Now { text: true, writing: true, file: true, tabs: 1, ..Now::default() };
+        let read = Now { writing: false, ..text };
+        for now in [Now::default(), text, read, Now { markdown: true, ..text }, Now { markdown: true, ..read }] {
+            for command in commands::COMMANDS.iter().filter(|c| now.belongs(c) && !now.allows(c)) {
+                // Those have no row in any menu.
+                if !command.id.starts_with("tabs.") && !command.id.starts_with("text.markdown") {
+                    assert!(now.why(command).is_some(), "{}", command.id);
+                }
+            }
+        }
+        let of = |id: &str| commands::by_id(id).unwrap();
+        assert!(
+            !text.belongs(of("edit.copy-html"))
+                && !text.belongs(of("text.json-apart"))
+                && !text.belongs(of("go.heading"))
+        );
+        assert!(Now { json: true, ..text }.belongs(of("text.json-apart")) && text.belongs(of("edit.copy")));
     }
 
     #[test]

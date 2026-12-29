@@ -46,7 +46,7 @@ async fn open_and<'a>(failing: bool, data: &Path, files: &[&Path], cx: &'a mut T
     });
     let order = Order { files: files.iter().map(|f| Request::new(f.to_path_buf())).collect(), ..Order::default() };
     let mut later = cx.to_async();
-    let (window, workspace, _) = desk::begin(order, &mut later).await.expect("a window");
+    let (window, workspace, _) = desk::begin(order, None, &mut later).await.expect("a window");
     let mut desk = Desk { window, workspace, cx };
     desk.settle();
     desk
@@ -996,6 +996,28 @@ async fn a_window_closed_before_it_was_read_hands_on_its_drafts(cx: &mut TestApp
     assert!(drafts(dir.path()).contains(&"два".to_string()), "{:?}", drafts(dir.path()));
 }
 
+/// After an update the new window is not shown before its text is there: the light would uncover an empty page.
+#[gpui_kit::test]
+async fn a_window_knows_that_its_text_is_still_on_its_way(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut desk = open(dir.path(), &[], cx).await;
+        desk.new_page("").write("раз");
+        desk.close();
+    }
+    let state = Session::load(dir.path()).windows.remove(0);
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.second_window().await;
+    let waits = desk.with(|workspace, window, cx| {
+        let before = workspace.waits_for_text();
+        workspace.begin_again(state, Vec::new(), window, cx);
+        (before, workspace.waits_for_text())
+    });
+    assert_eq!(waits, (false, true));
+    desk.settle();
+    assert!(desk.with(|workspace, _, _| !workspace.waits_for_text() && workspace.active_tab().is_some()));
+}
+
 #[gpui_kit::test]
 async fn what_others_wrote_while_bolttext_was_closed_is_asked_about(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -1392,6 +1414,7 @@ async fn while_one_reads_nothing_is_written(cx: &mut TestAppContext) {
 mod carets;
 mod links;
 mod markdown;
+mod menus;
 
 #[gpui_kit::test]
 async fn undo_does_not_throw_away_what_was_written_the_last_time(cx: &mut TestAppContext) {

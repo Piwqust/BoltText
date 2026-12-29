@@ -14,11 +14,12 @@ BoltText itself is under the MIT License (`LICENSE`). The programs built from th
 | Lucide icons, © Lucide Icons and Contributors; those that come from Feather © 2013-present Cole Bemis | inside the crate `gpui-kit-assets` | ISC; the ones from Feather MIT |
 | Definitions of languages for the colours of code, by their many authors | inside the crate `two-face` | MIT, BSD, Apache-2.0 and others: [the full list](https://github.com/CosmicHorrorDev/two-face/blob/main/generated/acknowledgements_full.md) |
 | The window of Windows and its drawing with Direct3D from GPUI, © Zed Industries and contributors, with small changes | `vendor/` | Apache-2.0 (the text stands in each folder) |
+| The controls gpui-component from GPUI Kit, © Longbridge and contributors, with a change in the menus | `vendor/gpui-component/` | Apache-2.0 (the text stands in the folder) |
 | The rope ropey, © 2023 Nathan Vegdahl, with one addition | `vendor/ropey/` | MIT or Apache-2.0 (the texts stand in the folder) |
 
 The idea and the set of functions come from [MarkText](https://github.com/marktext/marktext) (MIT). No code of it is in here.
 
-## Crates from crates.io (799)
+## Crates from crates.io (811)
 
 By licence expression (as each crate declares it):
 
@@ -26,13 +27,13 @@ By licence expression (as each crate declares it):
 | --- | --- |
 | MIT OR Apache-2.0 | 352 |
 | MIT | 178 |
-| Apache-2.0 OR MIT | 64 |
+| Apache-2.0 OR MIT | 70 |
 | Apache-2.0 | 45 |
-| MIT/Apache-2.0 | 32 |
+| MIT/Apache-2.0 | 33 |
 | Unicode-3.0 | 22 |
 | Zlib OR Apache-2.0 OR MIT | 19 |
 | Unlicense OR MIT | 18 |
-| BSD-3-Clause | 8 |
+| BSD-3-Clause | 12 |
 | MIT OR Apache-2.0 OR Zlib | 6 |
 | Apache-2.0/MIT | 5 |
 | MPL-2.0 | 5 |
@@ -59,6 +60,7 @@ By licence expression (as each crate declares it):
 | MIT AND OFL-1.1 | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
+| BSD-3-Clause AND BSD-2-Clause | 1 |
 
 <details>
 <summary>Every crate, its version and licence</summary>
@@ -130,6 +132,7 @@ By licence expression (as each crate declares it):
 | base62 | 2.3.0 | MIT | https://github.com/fbernier/base62 |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
+| base64ct | 1.8.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | bincode | 1.3.3 | MIT | https://github.com/servo/bincode |
 | bit-set | 0.11.1 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec |
 | bit-vec | 0.10.2 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec |
@@ -205,10 +208,13 @@ By licence expression (as each crate declares it):
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | ctor | 1.0.15 | Apache-2.0 OR MIT | https://github.com/mmastrac/linktime |
 | ctutils | 0.4.9 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
+| curve25519-dalek | 5.1.1 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek |
+| curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | https://github.com/dalek-cryptography/curve25519-dalek |
 | darling | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | darling_core | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | darling_macro | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | data-url | 0.3.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| der | 0.8.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | https://github.com/jhpratt/deranged |
 | derive_more | 2.1.1 | MIT | https://github.com/JelteF/derive_more |
 | derive_more-impl | 2.1.1 | MIT | https://github.com/JelteF/derive_more |
@@ -225,6 +231,8 @@ By licence expression (as each crate declares it):
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://gitlab.com/kornelski/dunce |
 | dwrote | 0.11.5 | MPL-2.0 | https://github.com/servo/dwrote-rs |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | https://github.com/dtolnay/dyn-clone |
+| ed25519 | 3.0.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/signatures |
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
 | either | 1.19.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/either |
 | embed-resource | 3.0.12 | MIT | https://github.com/nabijaczleweli/rust-embed-resource |
 | emojis | 0.9.1 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/rossmacarthur/emojis |
@@ -532,6 +540,7 @@ By licence expression (as each crate declares it):
 | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
 | piper | 0.2.5 | MIT OR Apache-2.0 | https://github.com/smol-rs/piper |
+| pkcs8 | 0.11.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs |
 | plotters | 0.3.7 | MIT | https://github.com/plotters-rs/plotters |
 | plotters-backend | 0.3.7 | MIT | https://github.com/plotters-rs/plotters |
@@ -632,6 +641,7 @@ By licence expression (as each crate declares it):
 | shellexpand | 3.1.2 | MIT/Apache-2.0 | https://gitlab.com/ijackson/rust-shellexpand |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | https://github.com/comex/rust-shlex |
 | signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
+| signature | 3.0.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/traits |
 | simd-adler32 | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 |
 | simd_helpers | 0.1.1 | MIT | https://github.com/lu-zero/simd_helpers |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | https://github.com/rusticstuff/simdutf8 |
@@ -651,6 +661,7 @@ By licence expression (as each crate declares it):
 | spin | 0.10.1 | MIT | https://github.com/mvdnes/spin-rs.git |
 | spin | 0.9.9 | MIT | https://github.com/mvdnes/spin-rs.git |
 | spirv | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | https://github.com/gfx-rs/rspirv |
+| spki | 0.8.1 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | https://github.com/storyyeller/stable_deref_trait |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | https://github.com/nvzqz/static-assertions-rs |
 | str_indices | 0.4.4 | MIT OR Apache-2.0 | https://github.com/cessen/str_indices |
@@ -858,6 +869,9 @@ By licence expression (as each crate declares it):
 | zocket | 0.2.1 | MIT | https://github.com/z-galaxy/zocket |
 | zoter | 0.3.0 | MIT | https://github.com/z-galaxy/zoter |
 | zruntime | 0.2.5 | MIT | https://github.com/z-galaxy/zruntime |
+| zstd | 0.13.6 | BSD-3-Clause | https://github.com/gyscos/zstd-rs |
+| zstd-safe | 7.4.2 | BSD-3-Clause | https://github.com/gyscos/zstd-rs |
+| zstd-sys | 2.2.0+zstd.1.6.0 | BSD-3-Clause AND BSD-2-Clause | https://github.com/gyscos/zstd-rs |
 | zune-core | 0.5.6 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image |
 | zune-inflate | 0.2.56 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate |
 | zune-jpeg | 0.5.19 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
@@ -875,7 +889,7 @@ Each licence text as the crates ship it, given once, followed by the crates that
 
 ### 1. Apache License
 
-Used by 307 crate(s), with their copyright lines:
+Used by 314 crate(s), with their copyright lines:
 
 - addr2line 0.27.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - aes 0.9.4: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -904,6 +918,7 @@ Used by 307 crate(s), with their copyright lines:
 - backtrace 0.3.77: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - base64 0.22.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - base64 0.23.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- base64ct 1.8.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - bit-set 0.11.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - bit-vec 0.10.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - bitflags 1.3.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -949,11 +964,14 @@ Used by 307 crate(s), with their copyright lines:
 - crossbeam-utils 0.8.23: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - crypto-common 0.2.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - ctutils 0.4.9: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- curve25519-dalek-derive 0.1.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - data-url 0.3.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- der 0.8.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - deranged 0.5.9: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2024 Jacob Pratt et al.
 - digest 0.11.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - displaydoc 0.2.7: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - downcast-rs 1.2.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- ed25519 3.0.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2018-2022 RustCrypto Developers
 - either 1.19.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - emojis 0.9.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - encoding_rs 0.8.44: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1051,6 +1069,7 @@ Used by 307 crate(s), with their copyright lines:
 - perf-event-data 0.1.8: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - petgraph 0.8.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - piper 0.2.5: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- pkcs8 0.11.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - pkg-config 0.3.34: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - png 0.18.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - polling 3.12.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1085,6 +1104,7 @@ Used by 307 crate(s), with their copyright lines:
 - sha2 0.11.3: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - shellexpand 3.1.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - signal-hook-registry 1.4.9: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- signature 3.0.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - similar 2.7.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - simplecss 0.2.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - siphasher 1.0.5: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1092,6 +1112,7 @@ Used by 307 crate(s), with their copyright lines:
 - smol 2.0.2: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - smol_str 0.3.7: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - socket2 0.6.7: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
+- spki 0.8.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - stable_deref_trait 1.2.1: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - static_assertions 1.1.0: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
 - string_cache 0.8.9: copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright [yyyy] [name of copyright owner]
@@ -1387,7 +1408,7 @@ limitations under the License.
 
 ### 2. Permission is hereby granted, free of charge, to any
 
-Used by 407 crate(s), with their copyright lines:
+Used by 414 crate(s), with their copyright lines:
 
 - addr2line 0.27.1: Copyright (c) 2016-2018 The gimli Developers
 - adler2 2.0.1
@@ -1426,6 +1447,7 @@ Used by 407 crate(s), with their copyright lines:
 - autocfg 1.5.2: Copyright (c) 2018 Josh Stone
 - backtrace 0.3.77: Copyright (c) 2014 Alex Crichton
 - base62 2.3.0: Copyright (c) 2015 François Bernier
+- base64ct 1.8.3: Copyright (c) 2014 Steve "Sc00bz" Thomas (steve at tobtu dot com); Copyright (c) 2021-2025 The RustCrypto Project Developers
 - bit-set 0.11.1: Copyright (c) 2023 The Rust Project Developers
 - bit-vec 0.10.2: Copyright (c) 2023 The Rust Project Developers
 - bitflags 1.3.2: Copyright (c) 2014 The Rust Project Developers
@@ -1470,7 +1492,9 @@ Used by 407 crate(s), with their copyright lines:
 - crypto-common 0.2.2: Copyright (c) 2021-2026 RustCrypto Developers
 - ctor 1.0.15
 - ctutils 0.4.9: Copyright (c) 2025-2026 The RustCrypto Project Developers
+- curve25519-dalek-derive 0.1.1
 - data-url 0.3.2: Copyright (c) 2013-2025 The rust-url developers
+- der 0.8.3: Copyright (c) 2020-2026 The RustCrypto Project Developers
 - deranged 0.5.9: Copyright (c) 2024 Jacob Pratt et al.
 - digest 0.11.3: Copyright (c) 2017-2025 RustCrypto Developers; Copyright (c) 2017 Artyom Pavlov
 - dirs 5.0.1: Copyright (c) 2018-2019 dirs-rs contributors
@@ -1482,6 +1506,7 @@ Used by 407 crate(s), with their copyright lines:
 - document-features 0.2.12: Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>
 - downcast-rs 1.2.1: Copyright (c) 2020 Ashish Myles and contributors
 - dyn-clone 1.0.20
+- ed25519 3.0.0: Copyright (c) 2018-2026 RustCrypto Developers
 - either 1.19.0: Copyright (c) 2015
 - emojis 0.9.1
 - encoding_rs 0.8.44: Copyright Mozilla Foundation
@@ -1614,6 +1639,7 @@ Used by 407 crate(s), with their copyright lines:
 - pin-project-internal 1.2.0
 - pin-project-lite 0.2.19
 - piper 0.2.5
+- pkcs8 0.11.0: Copyright (c) 2020-2026 The RustCrypto Project Developers
 - pkg-config 0.3.34: Copyright (c) 2014 Alex Crichton
 - png 0.18.1: Copyright (c) 2015 nwin
 - polling 3.12.0
@@ -1680,6 +1706,7 @@ Used by 407 crate(s), with their copyright lines:
 - serde_urlencoded 0.7.1: Copyright (c) 2016 Anthony Ramine
 - sha2 0.11.3: Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare
 - signal-hook-registry 1.4.9: Copyright (c) 2017 tokio-jsonrpc developers
+- signature 3.0.0: Copyright (c) 2018-2026 RustCrypto Developers
 - siphasher 1.0.5
 - skrifa 0.40.0: Copyright (c) 2019 Colin Rothfels
 - skrifa 0.44.0: Copyright (c) 2019 Fontations Developers
@@ -1689,6 +1716,7 @@ Used by 407 crate(s), with their copyright lines:
 - smol 2.0.2
 - smol_str 0.3.7
 - socket2 0.6.7: Copyright (c) 2014 Alex Crichton
+- spki 0.8.1: Copyright (c) 2021-2026 The RustCrypto Project Developers
 - stable_deref_trait 1.2.1: Copyright (c) 2017 Robert Grosse
 - strict-num 0.1.1: Copyright (c) 2022 Yevhenii Reizner
 - string_cache 0.8.9: Copyright (c) 2012-2013 Mozilla Foundation
@@ -3853,7 +3881,48 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### 24. Apache License
+### 24. Redistribution and use in source and binary forms, with or without
+
+Used by 7 crate(s), with their copyright lines:
+
+- curve25519-dalek 5.1.1: Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.; Copyright (c) 2016-2021 Henry de Valence. All rights reserved.; Copyright (c) 2022-2026 Tony Arcieri. All rights reserved.; Copyright (c) 2022-2026 Michael Rosenberg. All rights reserved.; Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
+- ed25519-dalek 3.0.0: Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
+- encoding_rs 0.8.44: Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+- lebe 0.5.3: Copyright (c) 2022 Contributors to the lebe Project. All rights reserved.
+- moxcms 0.8.2: Copyright (c) Radzivon Bartoshyk. All rights reserved.
+- pxfm 0.2.3: Copyright (c) Radzivon Bartoshyk. All rights reserved.
+- subtle 2.6.1: Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
+
+```text
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 25. Apache License
 
 Used by 4 crate(s), with their copyright lines:
 
@@ -4036,7 +4105,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 ```
 
-### 25. Creative Commons Legal Code
+### 26. Creative Commons Legal Code
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -4168,7 +4237,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### 26. UNICODE LICENSE V3
+### 27. UNICODE LICENSE V3
 
 Used by 3 crate(s), with their copyright lines:
 
@@ -4216,7 +4285,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### 27. encoding_rs is copyright Mozilla Foundation.
+### 28. encoding_rs is copyright Mozilla Foundation.
 
 Used by 1 crate(s), with their copyright lines:
 
@@ -4240,43 +4309,6 @@ source code, are licensed under the BSD 3-Clause License
 
 Test code within encoding_rs is dedicated to the Public Domain when so
 designated (see the individual files for PD/CC0-dedicated sections).
-```
-
-### 28. Redistribution and use in source and binary forms, with or without
-
-Used by 5 crate(s), with their copyright lines:
-
-- encoding_rs 0.8.44: Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
-- lebe 0.5.3: Copyright (c) 2022 Contributors to the lebe Project. All rights reserved.
-- moxcms 0.8.2: Copyright (c) Radzivon Bartoshyk. All rights reserved.
-- pxfm 0.2.3: Copyright (c) Radzivon Bartoshyk. All rights reserved.
-- subtle 2.6.1: Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
-
-```text
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### 29. This project is licensed under either of
@@ -8155,4 +8187,118 @@ DEALINGS IN THE SOFTWARE.
 The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
 benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 (https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+```
+
+### 81. BSD 3-Clause License
+
+Used by 3 crate(s), with their copyright lines:
+
+- zstd 0.13.6: Copyright (c) 2026, Alexandre Bury
+- zstd-safe 7.4.2: Copyright (c) 2026, Alexandre Bury
+- zstd-sys 2.2.0+zstd.1.6.0: Copyright (c) 2026, Alexandre Bury
+
+```text
+BSD 3-Clause License
+
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 82. The decoders for legacy formats, in zstd/lib/legacy/, include code und
+
+Used by 1 crate(s), with their copyright lines:
+
+- zstd-sys 2.2.0+zstd.1.6.0: Copyright (C) 2013-2016, Yann Collet.; copyright notice, this list of conditions and the following disclaimer
+
+```text
+The decoders for legacy formats, in zstd/lib/legacy/, include code under the
+2-clause BSD license:
+
+BSD 2-Clause License
+
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+in the documentation and/or other materials provided with the
+distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 83. The auto-generated bindings are under the 3-clause BSD license:
+
+Used by 1 crate(s), with their copyright lines:
+
+- zstd-sys 2.2.0+zstd.1.6.0: Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+```text
+The auto-generated bindings are under the 3-clause BSD license:
+
+BSD License
+
+For Zstandard software
+
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```

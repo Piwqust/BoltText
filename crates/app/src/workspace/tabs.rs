@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::*;
 use crate::{
     controls::{hint_of, tool},
-    motion::{Line, Settle, Touch},
+    motion::{Line, Settle, Touch, lit},
     ui::icon,
 };
 
@@ -471,7 +471,6 @@ impl Workspace {
         }
         div()
             .id(("tab", id))
-            .group(group.clone())
             .relative()
             // The others give way to the one in front.
             .flex_shrink(if active { 0.0 } else { 1.0 })
@@ -481,11 +480,13 @@ impl Workspace {
             .flex()
             .items_center()
             .text_size(u(12.5))
-            .text_color(if active { look.ink } else { look.soft })
             .when(tab.preview, |tab| tab.italic())
             .when(there < 1.0, |tab| tab.opacity(there))
             .when(held, |tab| tab.bg(look.paper))
-            .when(!active, |tab| tab.child(Touch::new([look.hover, look.pressed], 6.0).away(0.0, 3.5)))
+            .child(match active {
+                true => Touch::unseen(group.clone()),
+                false => Touch::new([look.hover, look.pressed], 6.0).away(0.0, 3.5).named(group.clone()),
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
@@ -518,7 +519,11 @@ impl Workspace {
                     .gap(u(6.0))
                     .rounded(u(6.0))
                     .child(sign)
-                    .child(div().min_w_0().truncate().child(title))
+                    .child(
+                        div().min_w_0().truncate().child(
+                            lit(title).ink(if active { look.ink } else { look.soft }, look.ink).of(group.clone()),
+                        ),
+                    )
                     .child(
                         div()
                             .id(("close", id))
@@ -533,9 +538,10 @@ impl Workspace {
                             .map(|close| match active || changed {
                                 true => close.relative(),
                                 false => {
-                                    let ground = theme::mix(look.ink, look.paper, 0.05);
-                                    let close = close.absolute().right(u(4.0)).bg(ground).opacity(0.0);
-                                    close.group_hover(group.clone(), |close| close.opacity(1.0))
+                                    let ground = div().size_full().rounded(u(4.0));
+                                    let ground = ground.bg(theme::mix(look.ink, look.paper, 0.05));
+                                    let ground = lit(ground).shows(0.0, 1.0).of(group.clone());
+                                    close.absolute().right(u(4.0)).child(div().absolute().inset_0().child(ground))
                                 }
                             })
                             .child(Touch::new([look.pressed, look.ink.opacity(0.17)], 4.0))
@@ -544,20 +550,19 @@ impl Workspace {
                             // A dot says that something is not saved; under the pointer it turns into the cross.
                             .when(changed, |close| {
                                 close.child(
-                                    div()
-                                        .absolute()
-                                        .size(u(7.0))
-                                        .rounded_full()
-                                        .bg(look.accent)
-                                        .group_hover(group.clone(), |dot| dot.opacity(0.0)),
+                                    div().absolute().size(u(7.0)).child(
+                                        lit(div().size_full().rounded_full().bg(look.accent))
+                                            .shows(1.0, 0.0)
+                                            .of(group.clone()),
+                                    ),
                                 )
                             })
                             .child(
-                                div()
-                                    .when(changed, |cross| {
-                                        cross.opacity(0.0).group_hover(group, |cross| cross.opacity(1.0))
-                                    })
-                                    .child(icon(IconName::X, 12.0).text_color(look.soft)),
+                                div().size(u(12.0)).child(
+                                    lit(motion::sign(IconName::X, 12.0, look.soft, look.ink))
+                                        .shows(if active && !changed { 1.0 } else { 0.0 }, 1.0)
+                                        .of(group),
+                                ),
                             ),
                     ),
             )

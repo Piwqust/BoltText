@@ -78,7 +78,7 @@ fn items(list: &'static [Entry], facts: &Facts) -> Vec<MenuItem> {
                     disabled: false,
                 }));
             }
-            Entry::More(english, russian, inside) => {
+            Entry::More(_, english, russian, inside) => {
                 all.push(MenuItem::submenu(Menu::new(t(english, russian)).items(items(inside, facts))));
             }
             Entry::Recent => {
@@ -130,7 +130,7 @@ mod here {
     use crate::{
         desk::{self, Desk, Order},
         i18n, platform,
-        settings::{Appearance, Settings},
+        settings::{Appearance, Rail, Settings},
         workspace::{self as w, Request},
     };
 
@@ -195,6 +195,8 @@ mod here {
                 ("view.sidebar", settings.sidebar),
                 ("view.tab-bar", settings.tab_bar),
                 ("view.toc", settings.toc),
+                ("view.icons", settings.rail != Rail::Hidden),
+                ("view.handles", settings.selection_ends),
                 ("view.wrap", settings.wrap),
                 ("view.line-numbers", settings.line_numbers),
                 ("view.spelling", settings.spelling),
@@ -270,7 +272,7 @@ mod tests {
             for entry in entries {
                 match entry {
                     Entry::Do(id) => out.push(id),
-                    Entry::More(_, _, inside) => of(inside, out),
+                    Entry::More(_, _, _, inside) => of(inside, out),
                     _ => {}
                 }
             }

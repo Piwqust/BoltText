@@ -1,12 +1,15 @@
 # How BoltText is put together
 
-Four crates. Only one of them knows that there is a window.
+Seven crates. Only the program and its installer know that there is a window.
 
 | Crate | What is in it |
 | --- | --- |
 | `crates/core` | Everything that works without a window: opening and saving (`file`, `encoding`), the text with its undo (`buffer`), colours of code (`syntax`), the structure of Markdown (`markdown`), HTML out and in (`html`, `from_html`), finding (`search`), links between files (`links`), tables from spreadsheets and their order (`columns`, `order`), JSON laid out for reading (`json`), what somebody means by the words they look for something with (`wish`), folders, counting |
 | `crates/diagrams` | Mermaid, flowchart, sequence, PlantUML and Vega-Lite: text in, SVG out. No network, no scripts |
 | `crates/spell` | Spelling with what the system has |
+| `crates/handover` | The signs by which one BoltText gives its place to the next one (Windows) |
+| `crates/update` | How BoltText learns of a newer version on GitHub, fetches it, looks at its signature and puts it into place |
+| `crates/setup` | The installer for Windows: a library that plans, does and undoes every step, and a window over it |
 | `crates/app` | The window |
 
 Inside `crates/app/src`:
@@ -23,10 +26,12 @@ Inside `crates/app/src`:
 | `frame`, `menu_bar` | The buttons of the window; the menu bar of a Mac |
 | `page_icon` | The icons of files in the window: which ending has which, painted dot on dot |
 | `motion` | How things move, in one place for the whole window: the times, the shade under the pointer, tabs and rows that go to their new places |
+| `update` | The button of a newer version, and what is said about it |
+| `light` | The light of an update |
 | `drive` | Checks in a window nobody sees |
 
 The window is drawn by [GPUI](https://www.gpui.rs), the engine of the Zed editor, with controls from GPUI Kit. `vendor/` holds two of
-its crates for Windows and the rope with small changes, each described in its `Cargo.toml`.
+its crates for Windows, the controls and the rope with small changes, each described in its `Cargo.toml`.
 
 ## Why it is fast
 
@@ -78,8 +83,43 @@ Motion answers a hand or shows where something has gone, and nothing moves by it
   a window at rest asks for no picture at all; a test holds that.
 
 What lies over the window goes through `motion::over`: it stays for a moment after it was closed, as it was, and takes no clicks any
-more. What can be pressed gets its shade from `motion::Touched`. For the colours of a theme on its way `Look::between` makes a look of
+more; the cards over the text do the same in `editor/tools/ghost`. What can be pressed gets its shade from `motion::Touched`, and the
+words and signs on it read that shade (`motion::lit`, `motion::sign`), so that nothing runs ahead of anything else. For the colours of a theme on its way `Look::between` makes a look of
 its own, and pictures that take long to draw ask `Look::goal` for the one that stays.
+
+What is selected is one path over all its rows (`editor/shape`), because its colour lets through what lies under it: two pieces that
+touch would show.
+
+## How one version takes the place of another
+
+On Windows a program that runs can be renamed, so an update needs no moment without a window. `crates/handover` holds the three signs
+the programs give each other, `desk/leave` what they do with them:
+
+1. The installer has the new files ready and asks the BoltText that runs to make way.
+2. That one writes everything down, lets the button in its window glow (`light`), leaves a note and a picture of the window and lets go of
+   its folder and its pipe. The window stays.
+3. The files change their names, and the new BoltText starts with `--after <process>`. It opens its window unseen, waits for its text and
+   for the graphics card, puts the picture of the old window over itself with the same glow, shows itself and says that it is there. The
+   old one ends.
+4. The light leaves the button and goes through the window. The letters it comes to burn, and behind it is the new window.
+
+The light is a shader of our own over the finished frame (`update_light` in `vendor/gpui_renderer_d3d11`), in four passes: where the
+letters are, their rays in half the size, the light, and its glow. It takes less than a millisecond of a good graphics card. Without one,
+and on a Mac and Linux, it is made of soft shadows (`light/plain`).
+
+The installer, `crates/setup`, sees files, registry, shell and programs only through traits, so its tests go through every way without
+touching the computer, and with `--root <folder>` all of it happens in a folder that stands for one. `bolttext-pack` puts the files of
+BoltText behind the end of its exe.
+
+The two never write into one folder at once. Without a note, after an older version or on another system, the first start of a new version
+lets the light come over the bare paper. `python tools/handover.py <program> --out <folder>` plays all of it with two programs that
+nobody sees.
+
+Where a new version comes from is the matter of `crates/update`. It reads one signed file of the latest release, twice a day, and fetches
+the file for this computer. On Windows that is the installer, and the button starts it. On a Mac and on Linux the program starts itself
+once more as a helper: that one waits until BoltText has ended, exchanges the old and the new one in a single step of the file system,
+starts the new one, and exchanges them back if it does not answer. `python tools/update_test.py` goes the whole way on Windows, with a
+server of its own.
 
 ## Where the icons come from
 
@@ -92,7 +132,9 @@ with `packaging/windows/types.txt`, which the installer reads. How a kind of fil
 ## What never happens
 
 - **A file is not changed beyond what was typed.** Encoding, byte order mark and line breaks are remembered and written as they were.
-- **Nothing goes online.** There is no update check, no statistics, and pictures with an address on the internet are not loaded.
+- **Nothing you write leaves the computer.** BoltText goes online for one thing: it asks GitHub for a newer version of itself, and says
+  no more there than its name and its version. **Settings → Look for new versions** switches that off. There are no statistics, and
+  pictures with an address on the internet are not loaded. `crates/update/src/fetch.rs` is the only place that opens a connection.
 - **No text is lost.** What is not saved is written to a draft while you type, and comes back at the next start. One program holds the
   folder of drafts; another that cannot reach it has a folder of its own, and what is left there is taken in later. A draft nobody
   has written down is opened, not thrown away, and a file that cannot be read is never written over.

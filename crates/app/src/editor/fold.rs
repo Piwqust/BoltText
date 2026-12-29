@@ -34,6 +34,7 @@ pub(super) fn section(doc: &Doc, line: usize, count: usize) -> Option<Range<usiz
 impl Editor {
     /// Hides what stands under the heading in this line, or shows it again.
     pub fn toggle_fold(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.begin_turn(line, self.is_folded(line), cx);
         match self.folds.lines.iter().position(|l| *l == line) {
             Some(at) => drop(self.folds.lines.remove(at)),
             None => {

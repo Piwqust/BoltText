@@ -12,7 +12,7 @@ use bolttext_core::{
 };
 use gpui_kit::{ClipboardItem, Context, Pixels, Point, Window};
 
-use super::{Bring, Editor, EditorEvent, clipboard::for_others, layout::Rect};
+use super::{Bring, Editor, EditorEvent, clipboard::for_others, layout::Rect, shape::Figure};
 
 /// More carets than this nobody has put there on purpose.
 const MOST: usize = 2000;
@@ -456,7 +456,7 @@ impl Editor {
         height: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Vec<Rect>, Vec<Rect>) {
+    ) -> (Vec<Rect>, Vec<Figure>) {
         let (mut carets, mut selected) = (Vec::new(), Vec::new());
         if self.others.is_empty() {
             return (carets, selected);
@@ -469,7 +469,7 @@ impl Editor {
             self.other_selections().filter(|s| s.range().start <= shown.end && s.range().end >= shown.start).collect();
         for selection in seen {
             if !selection.is_empty() {
-                selected.extend(self.strips(&selection.range(), true, height, window, cx));
+                selected.push(self.figure(&selection.range(), height, window, cx));
             }
             let line = self.rope().line_of(selection.head);
             let Some(y) = self.frame.lines.iter().find(|p| p.number == line).map(|p| p.y as f32) else { continue };

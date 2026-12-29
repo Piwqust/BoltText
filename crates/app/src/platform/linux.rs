@@ -156,6 +156,11 @@ pub fn trim() {
     }
 }
 
+/// What draws the first picture here draws all of them.
+pub fn has_its_card() -> bool {
+    true
+}
+
 /// On Wayland only the person can do it, in the menu of the window.
 pub fn can_keep_on_top() -> bool {
     !start::is_wayland()

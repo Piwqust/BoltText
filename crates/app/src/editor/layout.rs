@@ -116,6 +116,8 @@ pub enum Thing {
     Formula(Rc<Formula>, Hsla),
     /// With the radius of its corners.
     Picture(Arc<RenderImage>, f32),
+    /// A diagram, on paper of its own.
+    Sketch(Arc<RenderImage>),
     /// A frame in place of a picture that is not there.
     Frame {
         line: Box<ShapedLine>,
@@ -144,7 +146,7 @@ impl Object {
     fn sign(&self) -> &'static str {
         match self.kind {
             Thing::Formula(..) => "x",
-            Thing::Picture(..) | Thing::Frame { .. } => "\u{FFFC}",
+            Thing::Picture(..) | Thing::Sketch(..) | Thing::Frame { .. } => "\u{FFFC}",
             Thing::Break => "\u{2028}",
             Thing::Strut => "\u{2060}",
         }
@@ -372,6 +374,13 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// What both of them take up together.
+    pub fn with(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let (right, bottom) = ((self.x + self.w).max(other.x + other.w), (self.y + self.h).max(other.y + other.h));
+        Self { x, y, w: right - x, h: bottom - y }
+    }
+
     pub fn contains(&self, x: f32, y: f32) -> bool {
         (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
     }
@@ -622,7 +631,9 @@ impl Env<'_> {
                 let most = |side: fn(&Object) -> f32| inside.iter().map(|(_, o)| side(o)).fold(0.0, f32::max);
                 let (up, below) = (most(|o| o.up), most(|o| o.down));
                 let only_pictures = !row.pieces.iter().any(|p| !p.line.text.trim().is_empty())
-                    && inside.iter().all(|(_, o)| matches!(o.kind, Thing::Picture(..) | Thing::Frame { .. }));
+                    && inside
+                        .iter()
+                        .all(|(_, o)| matches!(o.kind, Thing::Picture(..) | Thing::Sketch(..) | Thing::Frame { .. }));
                 let stands = rows.height / 2.0 + first.unwrap_or_else(|| self.stand_of_text());
                 let base = if only_pictures {
                     // Nobody needs the room of the letters where there are none. All stand on the same line.
@@ -884,6 +895,48 @@ impl LineLayout {
             block.strips(&src, &mut out);
         }
         out
+    }
+
+    fn has_entries(&self) -> bool {
+        self.marks.iter().any(|mark| matches!(mark, Mark::Entry { .. }))
+    }
+
+    /// The rows of what is selected between two bytes. `further`: the end of the line is selected too, and is seen as a
+    /// little more than its letters. Of a table with several cells in it all of the row is.
+    pub fn rows(&self, src: Range<usize>, further: bool) -> Vec<Rect> {
+        /// How wide the end of a line is.
+        const TAIL: f32 = 7.0;
+        let mut rows = self.strips(src.clone());
+        if self.drawn.is_some() || self.height == 0.0 {
+            rows.retain(|_| self.height > 0.0);
+            return rows;
+        }
+        // The contents of the text are one thing with all their entries.
+        let entries = self.marks.iter().filter_map(|mark| match mark {
+            Mark::Entry { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        if let Some(all) = rows.iter().copied().chain(entries).reduce(Rect::with).filter(|_| self.has_entries()) {
+            return vec![all];
+        }
+        let cells = self.blocks.iter().filter(|b| b.src.start < src.end && src.start < b.src.end).count();
+        if cells > 1 && !rows.is_empty() {
+            let all = rows.iter().copied().reduce(Rect::with);
+            rows = all.map(|all| Rect { y: 0.0, h: self.height, ..all }).into_iter().collect();
+        }
+        if further {
+            let end = self.spot(src.end);
+            let middle = end.y + end.height / 2.0;
+            match rows.last_mut().filter(|row| (row.y..row.y + row.h).contains(&middle)) {
+                Some(row) => row.w = row.w.max(end.x + TAIL - row.x),
+                None => {
+                    // An empty line may be lower than its caret.
+                    let (top, bottom) = (end.y.max(0.0), (end.y + end.height).min(self.height));
+                    rows.push(Rect { x: end.x, y: top, w: TAIL, h: bottom - top });
+                }
+            }
+        }
+        rows
     }
 
     /// The place one row up or down inside this line, if there is such a row, and whether that row is broken there. `behind`:

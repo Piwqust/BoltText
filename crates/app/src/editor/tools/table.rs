@@ -169,7 +169,7 @@ impl Editor {
         if let Some(row) = row {
             let handle = self.grip(("row", row), What::Row(line, row), true, part.is_some(), look, cx);
             all.push(
-                Float::new(&cx.entity(), handle, move |e, own, window, cx| {
+                Float::new(&cx.entity(), motion::appear(("row-comes", row), 0.0, handle), move |e, own, window, cx| {
                     let place = e.part_box(&Part { line, row: Some(row), column: None }, window, cx)?;
                     let x = place.right() - own.width / 2.0;
                     let inside = x.min(e.frame.bounds.right() - own.width - px(2.0));
@@ -181,11 +181,15 @@ impl Editor {
         if let Some(column) = column {
             let handle = self.grip(("column", column), What::Column(line, column), false, part.is_some(), look, cx);
             all.push(
-                Float::new(&cx.entity(), handle, move |e, own, window, cx| {
-                    let place = e.part_box(&Part { line, row: None, column: Some(column) }, window, cx)?;
-                    let y = place.bottom() - own.height / 2.0;
-                    (y < e.frame.bounds.bottom() - px(4.0)).then(|| point(place.center().x - own.width / 2.0, y))
-                })
+                Float::new(
+                    &cx.entity(),
+                    motion::appear(("column-comes", column), 0.0, handle),
+                    move |e, own, window, cx| {
+                        let place = e.part_box(&Part { line, row: None, column: Some(column) }, window, cx)?;
+                        let y = place.bottom() - own.height / 2.0;
+                        (y < e.frame.bounds.bottom() - px(4.0)).then(|| point(place.center().x - own.width / 2.0, y))
+                    },
+                )
                 .into_any_element(),
             );
         }
@@ -204,9 +208,9 @@ impl Editor {
         open: bool,
         look: &Look,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui_kit::Stateful<Div> {
         let (long, wide) = (u(26.0), u(12.0));
-        let dot = || div().size(px(3.0)).rounded_full().bg(if open { look.on_accent } else { look.soft });
+        let dot = || div().size(px(3.0)).flex_none().rounded_full().bg(if open { look.on_accent } else { look.soft });
         let accent = look.accent;
         div()
             .id(id)
@@ -220,7 +224,7 @@ impl Editor {
             .bg(if open { accent } else { look.raised })
             .border_1()
             .border_color(if open { accent } else { look.line })
-            .when(!open, |d| d.hover(move |d| d.border_color(accent)))
+            .when(!open, |d| d.child(Touch::new([accent.opacity(0.18), accent.opacity(0.34)], 6.0)))
             .cursor_grab()
             .child(dot())
             .child(dot())
@@ -399,7 +403,7 @@ impl Editor {
             }));
         let along = if part.row.is_some() { Along::End } else { Along::Middle };
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, window, cx| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, card), move |e, own, window, cx| {
                 let place = e.part_box(&part, window, cx)?;
                 // Below the handle, not below the whole column.
                 let target = if part.row.is_some() {

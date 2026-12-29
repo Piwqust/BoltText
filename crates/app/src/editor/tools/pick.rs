@@ -46,6 +46,7 @@ enum Act {
     Heading(String),
 }
 
+#[derive(Clone)]
 struct Entry {
     /// The title of the group it is the first of.
     group: Option<&'static str>,
@@ -60,6 +61,7 @@ struct Entry {
     act: Act,
 }
 
+#[derive(Clone)]
 pub struct Pick {
     what: What,
     /// Where the text begins that the choice takes the place of.
@@ -672,7 +674,7 @@ impl Editor {
         let card = card.on_mouse_down_out(cx.listener(|this, _, _, cx| _ = this.close_tools(cx)));
         let editor = cx.entity();
         all.push(
-            Float::new(&editor, fade(number, card), move |e, own, window, cx| {
+            Float::new(&editor, self.fade(number, Side::Below, card), move |e, own, window, cx| {
                 let target = e.window_spot(from, window, cx)?;
                 Some(beside(e.frame.bounds, target, own, (Side::Below, Along::Start, 6.0)))
             })

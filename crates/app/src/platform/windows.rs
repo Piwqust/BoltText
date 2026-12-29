@@ -8,6 +8,7 @@ use std::{
     os::windows::ffi::OsStrExt as _,
     path::{Path, PathBuf},
     ptr,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use gpui_kit::{App, Window};
@@ -22,7 +23,10 @@ use windows_sys::{
             DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName, LOCALE_SNATIVELANGUAGENAME,
         },
         Graphics::{
-            Dwm::{DWMWA_CLOAK, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute},
+            Dwm::{
+                DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush,
+                DwmSetWindowAttribute,
+            },
             Gdi::{
                 BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection,
                 DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
@@ -57,13 +61,14 @@ use windows_sys::{
                 SHFileOperationW,
             },
             WindowsAndMessaging::{
-                AllowSetForegroundWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
-                HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP,
-                HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, PostMessageW, SW_HIDE,
-                SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-                SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, WM_CLOSE, WM_NCHITTEST, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TRANSPARENT,
+                AllowSetForegroundWindow, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetForegroundWindow,
+                GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+                HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+                HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, PostMessageW, SW_HIDE,
+                SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_MOUSEMOVE,
+                WM_NCHITTEST, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZE,
             },
         },
     },
@@ -195,9 +200,105 @@ pub fn hit(hwnd: isize, (x, y): (f32, f32)) -> &'static str {
     }
 }
 
+// A window that takes the place of another one, see `desk::leave`.
+
+/// The window of that program is still there and can be seen.
+pub fn stands(hwnd: isize, process: u32) -> bool {
+    unsafe {
+        let mut owner = 0;
+        GetWindowThreadProcessId(hwnd as HWND, &mut owner);
+        owner == process && IsWindowVisible(hwnd as HWND) != 0 && IsIconic(hwnd as HWND) == 0
+    }
+}
+
+/// The person works in this window just now.
+pub fn is_in_front(hwnd: isize) -> bool {
+    unsafe { GetForegroundWindow() == hwnd as HWND }
+}
+
+pub fn is_small(hwnd: isize) -> bool {
+    unsafe { IsIconic(hwnd as HWND) != 0 }
+}
+
+/// Shows a window right behind another one, to the dot where that is, and takes the keys from nobody.
+pub fn stand_behind(hwnd: isize, other: isize) {
+    unsafe {
+        let (hwnd, other) = (hwnd as HWND, other as HWND);
+        let mut rect: RECT = mem::zeroed();
+        if IsZoomed(other) != 0 {
+            // The usual way to make it large would bring it to the front too.
+            SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_MAXIMIZE as isize);
+        }
+        if GetWindowRect(other, &mut rect) != 0 {
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+            SetWindowPos(hwnd, other, rect.left, rect.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+}
+
+/// Shows a window where it is, behind another one, and takes the keys from nobody.
+pub fn stand_after(hwnd: isize, other: isize) {
+    let still = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    unsafe { SetWindowPos(hwnd as HWND, other as HWND, 0, 0, 0, 0, still) };
+}
+
+/// Shows a window without taking the keys: as a button in the taskbar, or where it is.
+pub fn show_quietly(hwnd: isize, small: bool) {
+    unsafe { ShowWindow(hwnd as HWND, if small { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE }) };
+}
+
+fn shows_off(hwnd: isize, on: bool) {
+    let off = i32::from(!on);
+    let what = DWMWA_TRANSITIONS_FORCEDISABLED as u32;
+    unsafe { DwmSetWindowAttribute(hwnd as HWND, what, ptr::from_ref(&off).cast(), 4) };
+}
+
+/// Windows makes no show of it when this one comes or goes.
+pub fn without_show(hwnd: isize) {
+    shows_off(hwnd, false);
+}
+
+pub fn with_show(hwnd: isize) {
+    shows_off(hwnd, true);
+}
+
+/// Any program may bring its window to the front now.
+pub fn let_others_front() {
+    unsafe { AllowSetForegroundWindow(u32::MAX) };
+}
+
+/// Starts the program anew, from where its file was when this one was started.
+pub fn start_again(words: &[String]) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if let Some(exe) = std::env::current_exe().ok().filter(|exe| exe.exists()) {
+        // In a check it goes on in the same folder, and unseen.
+        let given: Vec<_> = std::env::args_os().skip(1).collect();
+        let at = given.iter().position(|word| word == "--data");
+        let own = at.map_or_else(Vec::new, |at| given[at..given.len().min(at + 2)].to_vec());
+        let own = own.into_iter().chain(given.iter().filter(|word| *word == "--offscreen").cloned());
+        let _ = std::process::Command::new(exe).args(own).args(words).creation_flags(CREATE_NO_WINDOW).spawn();
+    }
+}
+
+/// Tells the window of a pointer at this place in points, as Windows does.
+pub fn point_at(hwnd: isize, (x, y): (f32, f32)) {
+    unsafe {
+        let hwnd = hwnd as HWND;
+        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        let place = ((y * scale) as i32 as u16 as isize) << 16 | (x * scale) as i32 as u16 as isize;
+        PostMessageW(hwnd, WM_MOUSEMOVE, 0, place);
+    }
+}
+
 /// Waits until the screen has taken over what was drawn, for one refresh at the most.
 pub fn settle() {
     unsafe { DwmFlush() };
+}
+
+/// Whether what draws the windows now goes on drawing them.
+pub fn has_its_card() -> bool {
+    gpui_renderer_d3d11::has_settled()
 }
 
 /// Gives back the memory that is not needed while nobody works here. It comes again by itself.
@@ -365,6 +466,11 @@ pub fn dress(window: &mut Window, cx: &mut App) -> isize {
 
 /// A picture of the window as a BMP, also when it is parked outside the screen.
 pub fn picture(hwnd: isize, file: &Path) -> bool {
+    pixels(hwnd).is_some_and(|seen| super::write_bmp(file, (seen.w as u32, seen.h as u32), &seen.px))
+}
+
+/// What is inside the frame of a window, as it looks; that of another program too, if its thread answers.
+pub fn pixels(hwnd: isize) -> Option<crate::light::Picture> {
     /// PW_CLIENTONLY | PW_RENDERFULLCONTENT: what the graphics card drew, without the frame.
     const FULL: u32 = 1 | 2;
     unsafe {
@@ -372,7 +478,7 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
         GetClientRect(hwnd as HWND, &mut rect);
         let (w, h) = (rect.right, rect.bottom);
         if w <= 0 || h <= 0 {
-            return false;
+            return None;
         }
         let screen = GetDC(ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
@@ -382,19 +488,21 @@ pub fn picture(hwnd: isize, file: &Path) -> bool {
         (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount, info.bmiHeader.biCompression) = (1, 32, BI_RGB);
         let mut bits: *mut c_void = ptr::null_mut();
         let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
-        let mut done = false;
+        let mut seen = None;
         if !bitmap.is_null() && !bits.is_null() {
             let old = SelectObject(dc, bitmap);
-            done = PrintWindow(hwnd as HWND, dc, FULL) != 0;
+            let done = PrintWindow(hwnd as HWND, dc, FULL) != 0;
             GdiFlush();
-            let pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
-            done = done && super::write_bmp(file, (w as u32, h as u32), pixels);
+            let mut px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+            // Windows leaves the fourth byte as it likes.
+            px.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = 255);
+            seen = done.then_some(crate::light::Picture { px, w: w as usize, h: h as usize });
             SelectObject(dc, old);
             DeleteObject(bitmap);
         }
         DeleteDC(dc);
         ReleaseDC(ptr::null_mut(), screen);
-        done
+        seen
     }
 }
 
@@ -439,6 +547,22 @@ pub fn hand_over(pipe: &str, text: &str) -> Answer {
     }
 }
 
+static LISTENS: AtomicBool = AtomicBool::new(false);
+
+/// The pipe is free for another program after this.
+pub fn stop_listening(pipe: &str) {
+    if LISTENS.swap(false, Ordering::SeqCst) {
+        // The thread waits for somebody to come.
+        hand_over(pipe, "");
+        for _ in 0..100 {
+            if hand_over(pipe, "") == Answer::Nobody {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
 /// Listens for others on a thread of its own.
 pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
     let name = wide(pipe);
@@ -457,8 +581,13 @@ pub fn listen(pipe: &str, tell: impl Fn(String) + Send + 'static) {
         if pipe == INVALID_HANDLE_VALUE {
             return;
         }
+        LISTENS.store(true, Ordering::SeqCst);
         loop {
             if ConnectNamedPipe(pipe, ptr::null_mut()) == 0 && GetLastError() != ERROR_PIPE_CONNECTED {
+                return;
+            }
+            if !LISTENS.load(Ordering::SeqCst) {
+                CloseHandle(pipe);
                 return;
             }
             let (mut all, mut part) = (Vec::new(), [0u8; 4096]);

@@ -223,6 +223,21 @@ impl Workspace {
         false
     }
 
+    /// Whether a text is on its way to the disk.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn is_writing(&self) -> bool {
+        !self.writing.is_empty()
+    }
+
+    /// From now on this window is only a picture: the next program has its texts.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn stand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.asleep, self.keeping) = (true, None);
+        self.tabs.iter_mut().for_each(|tab| tab.saving = None);
+        window.blur(cx);
+        cx.notify();
+    }
+
     // ---- several windows, and one that waits ---------------------------------------------------
 
     /// Takes the tabs out that hold something nobody has saved.

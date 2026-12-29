@@ -70,6 +70,8 @@ pub struct Look {
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub selection: Hsla,
+    /// The marker pen of the theme, or its accent where it has none.
+    pub pen: Hsla,
     /// The line the caret is on.
     pub here: Hsla,
     pub found: Hsla,
@@ -177,6 +179,7 @@ impl Look {
                 Some(marker) => hex(marker).opacity(if s.dark { 0.38 } else { 0.5 }),
                 None => accent.opacity(if s.dark { 0.28 } else { 0.18 }),
             },
+            pen: s.marker.map_or(accent, hex),
             here: ink.opacity(if s.dark { 0.035 } else { 0.03 }),
             found,
             found_now,
@@ -235,6 +238,7 @@ impl Look {
             (&mut now.accent, from.accent),
             (&mut now.on_accent, from.on_accent),
             (&mut now.selection, from.selection),
+            (&mut now.pen, from.pen),
             (&mut now.here, from.here),
             (&mut now.found, from.found),
             (&mut now.found_now, from.found_now),

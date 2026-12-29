@@ -37,7 +37,7 @@ use crate::{
     frame::{self, Side},
     glide::Glide,
     i18n::t,
-    motion::{self, Touched as _},
+    motion::{self, Touched as _, lit, sign},
     settings::{self, Settings},
     theme::{self, look, u},
     ui::icon,
@@ -347,7 +347,8 @@ impl Preferences {
         };
         let counts = (row_of.counts)(&settings);
         marked_row(name, mark, about, control, cx)
-            .group(hover)
+            .id(hover.clone())
+            .felt(hover)
             .when(!counts, |row| row.opacity(0.45))
             .into_any_element()
     }
@@ -381,14 +382,12 @@ impl Preferences {
                     .absolute()
                     .size(u(6.0))
                     .rounded_full()
-                    .bg(look.accent)
-                    .group_hover(hover.clone(), |dot| dot.opacity(0.0)),
+                    .child(lit(div().size_full().rounded_full().bg(look.accent)).shows(1.0, 0.0).of(hover.clone())),
             )
             .child(
                 div()
-                    .opacity(0.0)
-                    .group_hover(hover, |sign| sign.opacity(1.0))
-                    .child(icon(IconName::Undo2, 13.0).text_color(look.soft)),
+                    .size(u(13.0))
+                    .child(lit(sign(IconName::Undo2, 13.0, look.soft, look.ink)).shows(0.0, 1.0).of(hover)),
             )
             .into_any_element()
     }
@@ -568,9 +567,8 @@ impl Preferences {
                     .border_1()
                     .border_color(if on { look.accent } else { look.line })
                     .text_size(u(12.5))
-                    .text_color(if on { look.accent } else { look.soft })
                     .cursor_pointer()
-                    .hover(|chip| chip.text_color(look.ink))
+                    .touched(&look, 13.0)
                     .on_click(move |_, _, cx| {
                         let name = name.clone();
                         settings::change(cx, |s| match s.spelling_languages.iter().position(|l| *l == name) {
@@ -578,7 +576,10 @@ impl Preferences {
                             None => s.spelling_languages.push(name),
                         });
                     })
-                    .child(title)
+                    .child(match on {
+                        true => lit(title).ink(look.accent, look.accent),
+                        false => lit(title).ink(look.soft, look.ink),
+                    })
             }))
             .into_any_element()
     }
@@ -714,14 +715,20 @@ impl Preferences {
                 .text_size(u(13.5))
                 .cursor_pointer()
                 .focus_visible(|row| row.bg(look.hover).text_color(look.ink))
-                .when(now, |row| row.bg(look.pressed).text_color(look.ink))
-                .when(!now, |row| row.touched(&look, 7.0).text_color(look.soft))
-                // The chosen one has a look for the pointer too: without one GPUI would believe for ever that the
-                // pointer is still over it.
-                .hover(|row| row.text_color(look.ink))
+                .when(now, |row| row.bg(look.pressed).felt(page.words().0))
+                .when(!now, |row| row.touched(&look, 7.0))
                 .on_click(cx.listener(move |this, _, window, cx| this.turn_to(page, window, cx)))
-                .child(icon(page.icon(), 15.0).text_color(if now { look.accent } else { look.soft }))
-                .child(div().flex_1().min_w_0().truncate().child(page.title()))
+                .child(match now {
+                    true => sign(page.icon(), 15.0, look.accent, look.accent),
+                    false => sign(page.icon(), 15.0, look.soft, look.ink),
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(lit(page.title()).ink(if now { look.ink } else { look.soft }, look.ink)),
+                )
                 .when(apart && count > 0, |row| {
                     row.child(div().flex_none().text_size(u(12.0)).text_color(look.soft).child(count.to_string()))
                 })
@@ -875,7 +882,7 @@ impl Render for Preferences {
                                         true => div().children(rows).into_any_element(),
                                         false => {
                                             let page = div().children(rows);
-                                            motion::appear(self.page.words().0, page).into_any_element()
+                                            motion::appear(self.page.words().0, 8.0, page).into_any_element()
                                         }
                                     }),
                             ),

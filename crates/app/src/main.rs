@@ -4,6 +4,7 @@
 //! - `workspace`: the window around it
 //! - `desk`: all windows together, and the program that waits for the next file
 //! - `theme`, `settings`, `i18n`: the look, what the person has chosen, the words
+//! - `update`, `light`: a newer version, and how it takes the place of this one
 //! - `platform`, `frame`, `menu_bar`: what Windows, macOS and Linux do differently
 //! - `drive`: checks in a window nobody sees
 //!
@@ -32,6 +33,7 @@ mod frame;
 mod glide;
 mod hex;
 mod i18n;
+mod light;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 mod motion;
@@ -46,6 +48,7 @@ mod tests;
 mod theme;
 mod themes;
 mod ui;
+mod update;
 mod workspace;
 
 use std::{
@@ -70,6 +73,10 @@ BoltText opens any text file, and Markdown the way it will look.
 
 fn main() {
     tick("main");
+    // A Mac and Linux: this start only puts the next version into its place.
+    if let Some(code) = bolttext_update::helper(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     // Before there is another thread: that one would hear it in place of ours.
     #[cfg(unix)]
     let asked_to_end = win::when_asked_to_end();
@@ -82,11 +89,14 @@ fn main() {
             Some("--offscreen") => offscreen = true,
             Some("--version" | "-V") => {
                 win::attach_console();
-                return println!("BoltText {}", env!("CARGO_PKG_VERSION"));
+                return println!("BoltText {}", bolttext_update::VERSION);
             }
             Some("--help" | "-h") => {
                 win::attach_console();
-                return println!("{HELP}");
+                return println!(
+                    "{HELP}{}",
+                    bolttext_update::FOR_CHECKS.map_or("".into(), |said| format!("\n\n{said}"))
+                );
             }
             Some(word) => words.push(word.to_string()),
             None => words.push(win::word_of(Path::new(&arg))),
@@ -95,17 +105,33 @@ fn main() {
     if offscreen {
         win::hide_everything();
     }
+    // For looking at a movement picture by picture.
+    if let Some(times) = std::env::var("BOLTTEXT_SLOW").ok().and_then(|times| times.parse().ok()) {
+        motion::slow_down(times);
+    }
     #[cfg_attr(windows, expect(unused_mut))]
     let mut order = Order::read(words);
     #[cfg(target_os = "linux")]
     {
         order.leave = win::leave();
     }
+    // The one before this has let go of its folder and its pipe; only its window is still there.
+    #[cfg(windows)]
+    if let Some(process) = order.after {
+        bolttext_handover::wait_left(process, Duration::from_secs(20));
+    }
     let pipe = win::pipe_name(data.as_deref());
     let mut answer = win::hand_over(&pipe, &order.lines());
     if answer == Answer::Taken || order.quit {
+        #[cfg(windows)]
+        if let Some(process) = order.after {
+            // Another one was quicker and has the place.
+            bolttext_handover::taken_over(process);
+        }
         return tick("handed over");
     }
+    // One with settings of its own would get a successor without them.
+    let updates = data.is_none() && !offscreen || bolttext_update::FOR_CHECKS.is_some();
     let folder = data.unwrap_or_else(win::settings_folder);
     let started = std::time::Instant::now();
     let hold = loop {
@@ -133,9 +159,15 @@ fn main() {
         std::process::exit(1);
     }
     desk::read_early(&order);
+    let note = order.after.and_then(|process| desk::leave::Note::take(&folder, process));
     let (tell, hear) = async_channel::unbounded::<String>();
     #[cfg(target_os = "macos")]
     let from_finder = tell.clone();
+    #[cfg(windows)]
+    {
+        let tell = tell.clone();
+        bolttext_handover::listen(move || drop(tell.try_send("--make-way".into())));
+    }
     win::listen(&pipe, move |text| drop(tell.try_send(text)));
     std::thread::spawn(bolttext_core::syntax::warm_up);
 
@@ -159,7 +191,7 @@ fn main() {
         commands::bind(keys, cx);
         commands::follow_keyboard(cx);
         let keys_file = folder.join("keys.json");
-        cx.set_global(Desk::new(hold));
+        cx.set_global(Desk::new(hold).listens_at(pipe));
         settings::read_when_possible(cx);
         // Whatever ends the program: signing out and shutting down ask nobody.
         cx.on_app_quit(|cx| {
@@ -187,8 +219,13 @@ fn main() {
         cx.spawn(async move |cx| {
             // On Linux one that only waits has no window.
             let (ready, waits) = (order.ready, order.ready && !win::CAN_HIDE);
-            if let Some((window, workspace, hwnd)) = desk::begin(order, cx).await {
+            if let Some((window, workspace, hwnd)) = desk::begin(order, note, cx).await {
                 cx.update(desk::has_begun);
+                cx.update(|cx| {
+                    if updates && !cx.global::<Desk>().is_apart() {
+                        update::begin(&folder, cx);
+                    }
+                });
                 // One that only waits would say it to nobody. The next start says it.
                 if keys_are_damaged && !ready {
                     settings::lay_aside(&keys_file);

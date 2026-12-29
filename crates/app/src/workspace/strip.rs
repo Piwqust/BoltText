@@ -32,6 +32,7 @@ impl Workspace {
         });
         Some(motion::appear(
             ("strip", id),
+            6.0,
             div()
                 .flex_none()
                 .mx(u(16.0))

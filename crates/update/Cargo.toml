@@ -1,0 +1,42 @@
+[package]
+name = "bolttext-update"
+description = "How BoltText learns of a newer version of itself on GitHub, fetches it and puts it into place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "bolttext_update"
+path = "src/lib.rs"
+
+# Writes down what a release is made of and looks at the signed file, see .github/workflows/release.yml.
+[[bin]]
+name = "bolttext-sign"
+path = "src/bin/sign.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "fast"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_System_Registry"]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3.2"
+default-features = false
+features = ["std", "NSObject", "NSString", "NSURL"]
+
+[dev-dependencies]
+tempfile = "3"

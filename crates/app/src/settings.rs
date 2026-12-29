@@ -42,14 +42,18 @@ pub enum Startup {
     Blank,
 }
 
-/// The strip of icons at the left edge while the side panel is closed.
+/// The icons for the files, the search, the contents, the themes and the settings.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Rail {
-    /// It comes when the pointer goes to the edge.
+    /// In the line under the text, whether the side panel is open or not.
     #[default]
+    Bottom,
+    /// A strip at the left that comes when the pointer goes to the edge.
     Edge,
+    /// The same strip, always there.
     Always,
+    /// Only beside the open panel.
     Hidden,
 }
 
@@ -93,7 +97,7 @@ macro_rules! settings {
         #[serde(default)]
         pub struct Settings {
             $($(#[$about])* pub $name: $type,)*
-            /// How new the themes are that the two above were chosen among, see `LOOKS`. A file that does not say it is older.
+            /// How new the looks of the program are that these were chosen in, see `LOOKS`. A file that does not say it is older.
             #[serde(default)]
             looks: u32,
             #[serde(skip)]
@@ -114,9 +118,9 @@ macro_rules! settings {
     };
 }
 
-/// Goes up when the program gets other themes of its own. Whoever had the ones before, and did not choose another, gets the
-/// new ones once.
-const LOOKS: u32 = 1;
+/// Goes up when the program looks different by itself. Whoever had what was usual before, and did not choose anything else, gets
+/// the new once.
+const LOOKS: u32 = 2;
 
 settings! {
     // ---- the window
@@ -124,13 +128,15 @@ settings! {
     language: Option<String> = None;
     /// The program stays awake when its window is closed, so that the next file opens at once.
     stay_ready: bool = true;
+    /// Twice a day GitHub is asked for a newer version. For nothing else does the program go online.
+    updates: bool = true;
     startup: Startup = Startup::Last;
     startup_folder: String = String::new();
     files_in_new_window: bool = false;
     folders_in_new_window: bool = false;
     /// Files are opened for reading only.
     open_for_reading: bool = false;
-    rail: Rail = Rail::Edge;
+    rail: Rail = Rail::Bottom;
     sidebar: bool = false;
     sidebar_width: f32 = 248.0;
     tab_bar: bool = true;
@@ -266,7 +272,8 @@ impl Settings {
         this
     }
 
-    /// Until 0.4 the program came in Paper and Ink. Both are still there to be chosen.
+    /// Until 0.4 the program came in Paper and Ink, and until 0.5 the icons came to the left edge. All of it is still there to
+    /// be chosen.
     fn change_looks(&mut self) {
         if self.looks < 1 {
             for (theme, old, new) in
@@ -276,6 +283,9 @@ impl Settings {
                     *theme = new.into();
                 }
             }
+        }
+        if self.looks < 2 && self.rail == Rail::Edge {
+            self.rail = Rail::Bottom;
         }
         self.looks = LOOKS;
     }
@@ -323,6 +333,9 @@ impl Global for Writing {}
 
 /// Writes the settings down if they have changed.
 pub fn keep(cx: &mut App) {
+    if crate::desk::leave::is_standing(cx) {
+        return;
+    }
     if cx.global::<Settings>().unread {
         // What stands in the file is worth more than what was chosen since without it.
         return;
@@ -423,6 +436,8 @@ pub struct Session {
     pub commands: Vec<String>,
     /// The one used last stands last.
     pub windows: Vec<WindowState>,
+    /// The version of the program that has written it. Until 0.5 none was named.
+    pub version: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -538,6 +553,7 @@ impl Session {
             recent: list::<String>(value.get("recent")).iter().map(|f| crate::platform::path_of(f)).collect(),
             commands: list(value.get("commands")),
             windows: windows.collect(),
+            version: value.get("version").and_then(|v| v.as_str()).unwrap_or_default().into(),
         }
     }
 
@@ -701,6 +717,20 @@ mod tests {
         // Somebody went back to the old ones.
         let back = r#"{ "light_theme": "Paper", "dark_theme": "Ink", "looks": 1 }"#;
         assert_eq!(worn(back), both("Paper", "Ink"));
+    }
+
+    #[test]
+    fn the_icons_go_to_the_bottom_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let rail = |text: &str| {
+            std::fs::write(dir.path().join("settings.json"), text).unwrap();
+            Settings::load(dir.path()).rail
+        };
+        assert_eq!(rail("{}"), Rail::Bottom);
+        assert_eq!(rail(r#"{ "rail": "edge", "looks": 1 }"#), Rail::Bottom, "it was the usual place");
+        assert_eq!(rail(r#"{ "rail": "edge", "looks": 2 }"#), Rail::Edge, "somebody wants it there");
+        assert_eq!(rail(r#"{ "rail": "always" }"#), Rail::Always);
+        assert_eq!(rail(r#"{ "rail": "hidden" }"#), Rail::Hidden);
     }
 
     #[test]

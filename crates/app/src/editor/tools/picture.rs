@@ -313,7 +313,7 @@ impl Render for Form {
                             .rounded(u(7.0))
                             .bg(accent)
                             .text_color(on_accent)
-                            .hover(move |b| b.bg(accent.opacity(0.88)))
+                            .child(Touch::new([on_accent.opacity(0.12), on_accent.opacity(0.24)], 7.0))
                             .child(word)
                             .on_click(cx.listener(|this, _, window, cx| this.done(None, window, cx))),
                     ),
@@ -378,7 +378,7 @@ impl Editor {
         let at = form.read(cx).at;
         let whole = div().child(form);
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, whole), move |e, own, window, cx| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, whole), move |e, own, window, cx| {
                 let at = at.min(e.rope().len());
                 let picture = e.picture_of(at + 1).filter(|p| p.range.start == at).map(|p| p.bounds);
                 let target = match picture {
@@ -502,7 +502,7 @@ impl Editor {
                     .on_click(cx.listener(|this, _, _, cx| _ = this.picture_key("Delete", cx))),
             );
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, _, _| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Above, card), move |e, own, _, _| {
                 let place = e.picture_of(at + 1)?.bounds.dilate(px(3.0));
                 let bounds = e.frame.bounds;
                 if place.bottom() < bounds.top() + px(20.0) || place.top() > bounds.bottom() - px(20.0) {

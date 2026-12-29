@@ -11,6 +11,10 @@ use crate::{
 impl Workspace {
     pub(super) fn welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
+        // One after another, from the top.
+        let comes = |number: usize, line: gpui_kit::Stateful<gpui_kit::Div>| {
+            motion::appear_next(("welcome", number), number, line)
+        };
         let line = |id: &'static str, name: IconName, title: &'static str, action: Box<dyn Action>, cx: &App| {
             let key =
                 crate::commands::by_action(&*action).map(|c| crate::commands::shown_key(c, cx)).unwrap_or_default();
@@ -40,7 +44,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .text_size(u(14.0))
-                    .child(crate::ui::name(52.0, look.dark))
+                    .child(crate::ui::name_coming("name-welcome", 52.0, look.dark))
                     .child(
                         div()
                             .mt(u(8.0))
@@ -48,15 +52,18 @@ impl Workspace {
                             .text_color(look.soft)
                             .child(t("Any text, the way it should look.", "Любой текст, каким он должен быть.")),
                     )
-                    .child(
+                    .child(comes(
+                        1,
                         line("new-document", IconName::FilePlus, t("New tab", "Новая вкладка"), Box::new(New), cx)
                             .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx))),
-                    )
-                    .child(
+                    ))
+                    .child(comes(
+                        2,
                         line("open-file", IconName::FileText, t("Open file…", "Открыть файл…"), Box::new(Open), cx)
                             .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
-                    )
-                    .child(
+                    ))
+                    .child(comes(
+                        3,
                         line(
                             "open-folder",
                             IconName::FolderOpen,
@@ -65,8 +72,9 @@ impl Workspace {
                             cx,
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.choose_folder(false, window, cx))),
-                    )
-                    .child(
+                    ))
+                    .child(comes(
+                        4,
                         line(
                             "all-commands",
                             IconName::ListFilter,
@@ -75,18 +83,20 @@ impl Workspace {
                             cx,
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.open_palette(Mode::Commands, window, cx))),
-                    )
+                    ))
                     .when(!recent.is_empty(), |page| {
-                        page.child(
+                        page.child(motion::appear_next(
+                            "recent-title",
+                            5,
                             div()
                                 .mt(u(24.0))
                                 .mb(u(4.0))
                                 .text_size(u(12.0))
                                 .text_color(look.soft)
                                 .child(t("Recent", "Недавние")),
-                        )
+                        ))
                         .children(recent.into_iter().enumerate().map(|(n, path)| {
-                            div()
+                            let row = div()
                                 .id(("recent", n))
                                 .h(u(32.0))
                                 .px(u(10.0))
@@ -114,12 +124,14 @@ impl Workspace {
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open(vec![Request::new(path.clone())], window, cx)
-                                }))
+                                }));
+                            comes(6 + n, row)
                         }))
                     })
                     // Whoever has opened nothing yet may want to know how it is done.
                     .when(is_new, |page| {
-                        page.child(
+                        page.child(comes(
+                            5,
                             line(
                                 "guide",
                                 IconName::BookOpen,
@@ -130,7 +142,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_guide(guide::Guide::BoltText, window, cx);
                             })),
-                        )
+                        ))
                     }),
             ),
         )

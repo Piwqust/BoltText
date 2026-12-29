@@ -96,6 +96,20 @@ impl Command {
     }
 }
 
+/// The picture of a whole menu.
+pub fn group_icon(group: &str) -> IconName {
+    match group {
+        "file" => IconName::File,
+        "edit" => IconName::Pencil,
+        "paragraph" => IconName::Pilcrow,
+        "format" => IconName::Bold,
+        "window" => IconName::AppWindow,
+        "theme" => IconName::Palette,
+        "view" => IconName::Eye,
+        _ => IconName::CircleQuestionMark,
+    }
+}
+
 pub fn group_title(group: &str) -> &'static str {
     match group {
         "file" => t("File", "Файл"),
@@ -132,14 +146,14 @@ commands! {
     "file.open" File Window ["ctrl-o"] w::Open, "Open file…", "Открыть файл…";
     "file.open-folder" FolderOpen Window ["ctrl-shift-o"] w::OpenFolder, "Open folder…", "Открыть папку…";
     "file.add-folder" FolderPlus Window [] w::AddFolder, "Add folder…", "Добавить папку…";
-    "file.close-folder" Folder Window [] w::CloseFolder, "Close folder", "Закрыть папку";
+    "file.close-folder" FolderX Window [] w::CloseFolder, "Close folder", "Закрыть папку";
     "file.quick-open" FileSearch Window ["ctrl-p"] w::FindFile, "Find file…", "Найти файл…";
     "file.search-recent" RotateCcwClock Window [] w::SearchRecent, "Search recent…", "Найти в недавних…";
     "file.clear-recent" Eraser Window [] w::ClearRecent, "Clear recent", "Очистить недавние";
     "file.save" Save Window ["ctrl-s"] w::Save, "Save", "Сохранить";
-    "file.save-as" Save Window ["ctrl-shift-s"] w::SaveAs, "Save as…", "Сохранить как…";
-    "file.save-all" Save Window ["ctrl-alt-s"] w::SaveAll, "Save all", "Сохранить всё";
-    "file.auto-save" Save Window [] w::ToggleAutoSave, "Save automatically", "Автосохранение";
+    "file.save-as" SavePen Window ["ctrl-shift-s"] w::SaveAs, "Save as…", "Сохранить как…";
+    "file.save-all" SaveAll Window ["ctrl-alt-s"] w::SaveAll, "Save all", "Сохранить всё";
+    "file.auto-save" TimerReset Window [] w::ToggleAutoSave, "Save automatically", "Автосохранение";
     "file.reload" RefreshCw Window ["f5"] w::Reload, "Reload from disk", "Загрузить с диска";
     "file.move" FolderInput Window [] w::MoveFile, "Move to…", "Переместить…";
     "file.rename" PencilLine Window ["f2"] w::RenameFile, "Rename…", "Переименовать…";
@@ -153,8 +167,8 @@ commands! {
     "file.print" Printer Window [] w::Print, "Print…", "Печать…";
     "file.preferences" Settings Window ["ctrl-,"] w::Preferences, "Settings…", "Настройки…";
     "file.close-tab" X Window ["ctrl-f4" "ctrl-w"] w::CloseTab, "Close tab", "Закрыть вкладку";
-    "file.close-other-tabs" X Window [] w::CloseOtherTabs, "Close other tabs", "Закрыть остальные вкладки";
-    "file.close-window" X Window ["ctrl-shift-w"] w::CloseWindow, "Close window", "Закрыть окно";
+    "file.close-other-tabs" CopyX Window [] w::CloseOtherTabs, "Close other tabs", "Закрыть остальные вкладки";
+    "file.close-window" SquareX Window ["ctrl-shift-w"] w::CloseWindow, "Close window", "Закрыть окно";
     "file.quit" LogOut Window ["ctrl-q"] w::Quit, "Quit", "Выход";
 
     "edit.undo" Undo2 Text ["ctrl-z"] e::Undo, "Undo", "Отменить";
@@ -162,10 +176,10 @@ commands! {
     "edit.cut" Scissors Text ["shift-delete" "ctrl-x"] e::Cut, "Cut", "Вырезать";
     "edit.copy" Copy Text ["ctrl-insert" "ctrl-c"] e::Copy, "Copy", "Копировать";
     "edit.paste" ClipboardPaste Text ["shift-insert" "ctrl-v"] e::Paste, "Paste", "Вставить";
-    "edit.copy-rich" Copy Markdown ["ctrl-shift-c"] e::CopyRich, "Copy as rich text", "Копировать с оформлением";
-    "edit.copy-html" Copy Markdown [] e::CopyHtml, "Copy as HTML", "Копировать как HTML";
+    "edit.copy-rich" Paintbrush Markdown ["ctrl-shift-c"] e::CopyRich, "Copy as rich text", "Копировать с оформлением";
+    "edit.copy-html" CodeXml Markdown [] e::CopyHtml, "Copy as HTML", "Копировать как HTML";
     "edit.copy-table" Sheet Markdown [] e::CopyTable, "Copy table as CSV", "Копировать таблицу как CSV";
-    "edit.paste-plain" ClipboardPaste Text ["ctrl-shift-v"] e::PastePlain, "Paste as plain text", "Вставить как простой текст";
+    "edit.paste-plain" ClipboardType Text ["ctrl-shift-v"] e::PastePlain, "Paste as plain text", "Вставить как простой текст";
     "edit.select-all" ScanText Text ["ctrl-a"] e::SelectAll, "Select all", "Выделить всё";
     "edit.duplicate" CopyPlus Markdown ["ctrl-alt-d"] e::DuplicateBlock, "Duplicate paragraph", "Дублировать абзац";
     "edit.create-paragraph" CornerDownLeft Markdown ["ctrl-shift-n"] e::CreateParagraph, "New paragraph below", "Новый абзац ниже";
@@ -183,7 +197,7 @@ commands! {
     "edit.caret-above" ChevronUp Text ["ctrl-alt-up"] e::CaretAbove, "Add caret above", "Ещё один курсор выше";
     "edit.caret-below" ChevronDown Text ["ctrl-alt-down"] e::CaretBelow, "Add caret below", "Ещё один курсор ниже";
     "edit.caret-lines" TextCursor Text ["shift-alt-i"] e::CaretInEveryLine, "Caret in every selected line", "Курсор в каждой выделенной строке";
-    "edit.select-same" ScanText Text ["alt-j"] e::SelectSame, "Select the next same word", "Выделить следующее такое же слово";
+    "edit.select-same" WholeWord Text ["alt-j"] e::SelectSame, "Select the next same word", "Выделить следующее такое же слово";
     "edit.select-every-same" ScanText Text ["ctrl-f2"] e::SelectEverySame, "Select every same word", "Выделить все такие же слова";
     "edit.delete-line" Trash Code ["ctrl-shift-k"] e::DeleteLine, "Delete line", "Удалить строку";
     "edit.select-word" ScanText Code ["ctrl-d"] e::SelectWord, "Select word, then the next same one", "Выделить слово, затем следующее такое же";
@@ -237,10 +251,10 @@ commands! {
     "window.on-top" Pin Window [] w::ToggleOnTop, "Always on top", "Поверх всех окон";
     "window.zoom-in" ZoomIn Window [] w::LargerInterface, "Zoom in", "Увеличить интерфейс";
     "window.zoom-out" ZoomOut Window [] w::SmallerInterface, "Zoom out", "Уменьшить интерфейс";
-    "window.zoom-reset" Maximize Window [] w::NormalInterface, "Reset zoom", "Обычный размер интерфейса";
+    "window.zoom-reset" Scan Window [] w::NormalInterface, "Reset zoom", "Обычный размер интерфейса";
     "window.full-screen" Maximize Window ["f11"] w::FullScreen, "Full screen", "На весь экран";
 
-    "theme.follow-system" SunMoon Window [] w::FollowSystem, "Follow system", "Как в системе";
+    "theme.follow-system" Monitor Window [] w::FollowSystem, "Follow system", "Как в системе";
     "theme.choose" Palette Window [] w::PickTheme, "Choose a theme…", "Выбрать тему…";
     "theme.switch" SunMoon Window [] w::ToggleAppearance, "Switch light/dark", "Переключить светлую и тёмную";
 
@@ -254,11 +268,13 @@ commands! {
     "view.files" Folder Window ["ctrl-shift-e"] w::ShowFiles, "Files", "Файлы";
     "view.tab-bar" PanelTop Window ["ctrl-shift-b"] w::ToggleTabBar, "Tabs", "Вкладки";
     "view.toc" TableOfContents Window ["ctrl-k"] w::ToggleToc, "Contents", "Оглавление";
+    "view.icons" PanelBottom Window [] w::ToggleIcons, "Panel icons", "Значки панели";
+    "view.handles" GitCommitHorizontal Window [] w::ToggleHandles, "Handles on selected text", "Ручки у выделенного текста";
     "view.reload-images" ImageUp Window [] w::ReloadImages, "Reload images", "Обновить картинки";
     "view.wrap" TextWrap Window ["alt-z"] w::ToggleWrap, "Wrap long lines", "Переносить длинные строки";
     "view.line-numbers" Hash Window [] w::ToggleNumbers, "Line numbers", "Номера строк";
-    "view.larger" ALargeSmall Window ["ctrl-+" "ctrl-="] w::Larger, "Larger text", "Текст крупнее";
-    "view.smaller" ALargeSmall Window ["ctrl--"] w::Smaller, "Smaller text", "Текст мельче";
+    "view.larger" AArrowUp Window ["ctrl-+" "ctrl-="] w::Larger, "Larger text", "Текст крупнее";
+    "view.smaller" AArrowDown Window ["ctrl--"] w::Smaller, "Smaller text", "Текст мельче";
     "view.normal-size" ALargeSmall Window ["ctrl-0"] w::NormalSize, "Reset text size", "Обычный размер текста";
     "view.wider" ChevronsLeftRight Window [] w::Wider, "Wider column", "Колонка шире";
     "view.narrower" ChevronsRightLeft Window [] w::Narrower, "Narrower column", "Колонка уже";
@@ -273,10 +289,10 @@ commands! {
     "tabs.next" ArrowRight Window ["ctrl-pagedown" "ctrl-tab"] w::NextTab, "Next tab", "Следующая вкладка";
     "tabs.previous" ArrowLeft Window ["ctrl-pageup" "ctrl-shift-tab"] w::PreviousTab, "Previous tab", "Предыдущая вкладка";
     "tabs.keep" Pin Window [] w::KeepTab, "Keep tab open", "Закрепить вкладку";
-    "tabs.close-saved" X Window [] w::CloseSavedTabs, "Close saved tabs", "Закрыть сохранённые вкладки";
-    "tabs.close-all" X Window [] w::CloseAllTabs, "Close all tabs", "Закрыть все вкладки";
+    "tabs.close-saved" ListX Window [] w::CloseSavedTabs, "Close saved tabs", "Закрыть сохранённые вкладки";
+    "tabs.close-all" CopyX Window [] w::CloseAllTabs, "Close all tabs", "Закрыть все вкладки";
     "tabs.to-window" AppWindow Window [] w::TabToNewWindow, "Move tab to a new window", "Перенести вкладку в новое окно";
-    "tabs.reopen" Undo Window ["ctrl-alt-t"] w::ReopenTab, "Reopen closed tab", "Вернуть закрытую вкладку";
+    "tabs.reopen" RotateCcw Window ["ctrl-alt-t"] w::ReopenTab, "Reopen closed tab", "Вернуть закрытую вкладку";
     "tabs.1" Hash Window ["ctrl-1"] w::Tab1, "Tab 1", "Вкладка 1";
     "tabs.2" Hash Window ["ctrl-2"] w::Tab2, "Tab 2", "Вкладка 2";
     "tabs.3" Hash Window ["ctrl-3"] w::Tab3, "Tab 3", "Вкладка 3";
@@ -293,11 +309,12 @@ commands! {
     "go.links" Link Window ["ctrl-alt-b"] w::ShowLinksHere, "What links here…", "Что ссылается сюда…";
 
     "text.language" Braces Window [] w::PickLanguage, "File type…", "Тип файла…";
-    "text.json-apart" Braces Window [] w::LayOutJson, "Lay out JSON line by line", "Разложить JSON по строкам";
-    "text.json-line" Braces Window [] w::JsonInOneLine, "Put JSON in one line", "Собрать JSON в одну строку";
+    "text.markdown" FileType Window [] w::TurnIntoMarkdown, "Turn on Markdown for this file", "Включить Markdown для этого файла";
+    "text.json-apart" UnfoldVertical Window [] w::LayOutJson, "Lay out JSON line by line", "Разложить JSON по строкам";
+    "text.json-line" FoldVertical Window [] w::JsonInOneLine, "Put JSON in one line", "Собрать JSON в одну строку";
     "text.encoding" Languages Window [] w::PickCharset, "Encoding…", "Кодировка…";
-    "text.crlf" TextWrap Window [] w::EndingCrlf, "Line endings: CRLF (Windows)", "Концы строк: CRLF (Windows)";
-    "text.lf" TextWrap Window [] w::EndingLf, "Line endings: LF (Linux and Mac)", "Концы строк: LF (Linux и Mac)";
+    "text.crlf" CornerDownLeft Window [] w::EndingCrlf, "Line endings: CRLF (Windows)", "Концы строк: CRLF (Windows)";
+    "text.lf" ArrowDown Window [] w::EndingLf, "Line endings: LF (Linux and Mac)", "Концы строк: LF (Linux и Mac)";
     "text.trailing-newline" CornerDownLeft Window [] w::PickLastLine, "End of file…", "Конец файла…";
     "text.font" Type Window [] w::PickTextFont, "Text font…", "Шрифт текста…";
     "text.code-font" Type Window [] w::PickCodeFont, "Code font…", "Шрифт кода…";
@@ -306,7 +323,8 @@ commands! {
     "help.markdown" FileType Window [] w::ShowMarkdownHelp, "Markdown cheat sheet", "Шпаргалка по Markdown";
     "help.keys" Keyboard Window [] w::ShowKeys, "Keyboard shortcuts", "Сочетания клавиш";
     "help.news" Sparkles Window [] w::ShowNews, "What’s new", "Что нового";
-    "help.report" MessageSquareWarning Window [] w::ReportProblem, "Report a problem", "Сообщить о проблеме";
+    "help.update" Download Window [] w::CheckForUpdates, "Check for updates", "Проверить обновления";
+    "help.report" Bug Window [] w::ReportProblem, "Report a problem", "Сообщить о проблеме";
     "help.settings-file" FileBraces Window [] w::OpenSettingsFile, "Open the settings file", "Открыть файл настроек";
     "help.about" Info Window [] w::About, "About BoltText", "О программе";
 }
@@ -315,8 +333,8 @@ commands! {
 pub enum Entry {
     Do(&'static str),
     Line,
-    /// Its words in both languages, and what is in it.
-    More(&'static str, &'static str, &'static [Entry]),
+    /// Its picture, its words in both languages, and what is in it.
+    More(IconName, &'static str, &'static str, &'static [Entry]),
     /// Files and folders opened lately.
     Recent,
 }
@@ -336,7 +354,12 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("file.quick-open"),
             Do("file.add-folder"),
             Do("file.close-folder"),
-            More("Open recent", "Недавние", &[Recent, Line, Do("file.search-recent"), Do("file.clear-recent")]),
+            More(
+                IconName::RotateCcwClock,
+                "Open recent",
+                "Недавние",
+                &[Recent, Line, Do("file.search-recent"), Do("file.clear-recent")],
+            ),
             Line,
             Do("file.save"),
             Do("file.save-as"),
@@ -350,7 +373,12 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("file.copy-path"),
             Line,
             Do("file.import"),
-            More("Export", "Экспорт", &[Do("file.export-html"), Do("file.export-pdf"), Do("file.export-pandoc")]),
+            More(
+                IconName::FileOutput,
+                "Export",
+                "Экспорт",
+                &[Do("file.export-html"), Do("file.export-pdf"), Do("file.export-pandoc")],
+            ),
             Do("file.print"),
             Line,
             Do("file.close-tab"),
@@ -376,6 +404,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Line,
             Do("edit.select-all"),
             More(
+                IconName::TextCursor,
                 "Several carets",
                 "Несколько курсоров",
                 &[
@@ -399,14 +428,15 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("edit.find-in-folder"),
             Line,
             More(
+                IconName::CornerDownRight,
                 "Go to",
                 "Перейти",
                 &[Do("go.line"), Do("go.heading"), Do("go.links"), Line, Do("tabs.next"), Do("tabs.previous")],
             ),
-            More("Line endings", "Концы строк", &[Do("text.crlf"), Do("text.lf")]),
+            More(IconName::CornerDownLeft, "Line endings", "Концы строк", &[Do("text.crlf"), Do("text.lf")]),
             Do("text.encoding"),
             Do("text.language"),
-            More("JSON", "JSON", &[Do("text.json-apart"), Do("text.json-line")]),
+            More(IconName::Braces, "JSON", "JSON", &[Do("text.json-apart"), Do("text.json-line")]),
         ],
     ),
     (
@@ -429,6 +459,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("paragraph.code"),
             Do("paragraph.quote"),
             More(
+                IconName::Info,
                 "Alerts",
                 "Врезки",
                 &[
@@ -505,6 +536,8 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("view.sidebar"),
             Do("view.tab-bar"),
             Do("view.toc"),
+            Do("view.icons"),
+            Do("view.handles"),
             Line,
             Do("view.fold"),
             Do("view.fold-all"),
@@ -525,6 +558,7 @@ pub static MENUS: &[(&str, &[Entry])] = &[
             Do("help.keys"),
             Line,
             Do("help.news"),
+            Do("help.update"),
             Do("help.report"),
             Do("help.about"),
         ],
@@ -918,7 +952,7 @@ mod tests {
                         assert!(by_id(id).is_some(), "{id}");
                         seen.push(id);
                     }
-                    More(_, _, inside) => check(inside, seen),
+                    More(_, _, _, inside) => check(inside, seen),
                     _ => {}
                 }
             }

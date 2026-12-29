@@ -8,10 +8,12 @@ You can close the window at any moment. Whatever you have not saved comes back n
 
 BoltText stays in memory after its window is closed, so that the next file opens at once. **File → Quit** or `Ctrl+Q` ends the program. You can turn the waiting off in the settings.
 
+When a newer version is ready, **Update** stands at the bottom. Press it whenever you like: your texts stay open. BoltText goes online for nothing else.
+
 ## Where things are
 
 - **The menu** is behind the button with three lines at the top left, or the `F10` key.
-- **The icons** for files, folder search, contents, theme and settings come up when the pointer goes to the left edge of the window. They can also be shown always or never: **Settings → Appearance**.
+- **The icons** for files, folder search, contents, theme and settings are at the bottom left. One click opens the side panel, the same click closes it. They can also stand on the left or be hidden: **Settings → Appearance**.
 - **The number of words** stands beside the menu. Click it to see everything, and click a line there to have that number in the title.
 - **At the bottom right** are the encoding, the line endings and the file type. Each can be clicked.
 - `Ctrl+Shift+P` or `F1` finds any command. You need not know its name: “bigger”, “dark” or “to word” will do.

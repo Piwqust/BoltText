@@ -8,10 +8,11 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use gpui_kit::{
     App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Position, Style,
-    Window, ease_out_quint, fill, point, px,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Position, SharedString,
+    Style, Window, ease_out_quint, fill, point, px,
 };
 
+use super::lit::Lamps;
 use crate::theme::{Look, u};
 
 /// Milliseconds until the shade is there, until it is gone, and the same for a press.
@@ -27,12 +28,14 @@ const DOWN: f32 = 2.0;
 
 /// Where the shade is on its way.
 #[derive(Clone, Copy, Default)]
-struct Shade {
+pub(super) struct Shade {
     from: f32,
     to: f32,
     since: Option<Instant>,
     over: bool,
     down: bool,
+    /// The system has said that the pointer is in this window. In a check nobody says it.
+    within: bool,
 }
 
 impl Shade {
@@ -53,7 +56,7 @@ impl Shade {
         }
     }
 
-    fn strength(&self, now: Instant) -> f32 {
+    pub(super) fn strength(&self, now: Instant) -> f32 {
         let Some(since) = self.since else { return self.to };
         let takes = super::time(self.takes()).as_secs_f32();
         // It is on its way in the first picture already, or the answer would come a picture late.
@@ -61,7 +64,7 @@ impl Shade {
         self.from + (self.to - self.from) * ease_out_quint()(part)
     }
 
-    fn is_moving(&self, now: Instant) -> bool {
+    pub(super) fn is_moving(&self, now: Instant) -> bool {
         self.since.is_some_and(|since| now.saturating_duration_since(since) < super::time(self.takes()))
     }
 
@@ -85,16 +88,33 @@ pub struct Touch {
     radius: f32,
     /// How far the shade keeps from the edges at the sides and from the upper and the lower one. All of the box answers.
     away: (f32, f32),
+    /// What it is called by those that are lit by it and do not stand right beside it.
+    name: Option<SharedString>,
+    /// It is there without the pointer too: the ground of what is chosen.
+    always: bool,
 }
 
 impl Touch {
     /// `inks`: under the pointer, and pressed. `radius`: of the corners, in points of the interface.
     pub fn new(inks: [Hsla; 2], radius: f32) -> Self {
-        Self { inks, radius, away: (0.0, 0.0) }
+        Self { inks, radius, away: (0.0, 0.0), name: None, always: false }
+    }
+
+    /// Nothing is seen of it: it only tells others that the pointer is there.
+    pub fn unseen(name: impl Into<SharedString>) -> Self {
+        Self::new([gpui_kit::transparent_black(); 2], 0.0).named(name)
+    }
+
+    pub fn named(self, name: impl Into<SharedString>) -> Self {
+        Self { name: Some(name.into()), ..self }
     }
 
     pub fn away(self, sides: f32, ends: f32) -> Self {
         Self { away: (sides, ends), ..self }
+    }
+
+    pub fn always(self) -> Self {
+        Self { always: true, ..self }
     }
 
     fn colour(&self, strength: f32) -> Hsla {
@@ -112,6 +132,11 @@ pub trait Touched: ParentElement + Sized {
     /// `radius`: of its corners, in points of the interface.
     fn touched(self, look: &Look, radius: f32) -> Self {
         self.child(Touch::new([look.hover, look.pressed], radius))
+    }
+
+    /// Only its words and signs answer, and those that are named after this group.
+    fn felt(self, group: impl Into<SharedString>) -> Self {
+        self.child(Touch::unseen(group))
     }
 }
 
@@ -171,24 +196,32 @@ impl Element for Touch {
             let state = state.unwrap_or_default();
             (state.clone(), state)
         });
+        if let Some(name) = &self.name {
+            Lamps::light(name, &shade, window, cx);
+        }
         let softly = !cx.reduce_motion();
         let now = cx.background_executor().now();
         // Nothing lights up while something is carried over it, except for places where it can be put down.
         let is_over = |hitbox: &Hitbox, window: &Window, cx: &App| hitbox.is_hovered(window) && !cx.has_active_drag();
         let (strength, moves) = {
             let mut shade = shade.borrow_mut();
-            // The pointer has not moved, or its listener would have heard of it: something else has.
-            let over = is_over(hitbox, window, cx);
+            // The pointer has not moved, or its listener would have heard of it: something else has, or it has left the window.
+            shade.within |= window.is_window_hovered();
+            let gone = shade.within && !window.is_window_hovered();
+            let over = is_over(hitbox, window, cx) && !gone;
             if shade.over != over {
                 shade.over = over;
                 shade.down &= over;
-                shade.turn(None);
+                shade.turn((gone && softly).then_some(now));
+                // What is lit by it has been laid out already.
+                window.request_animation_frame();
             }
             (shade.strength(now), shade.is_moving(now))
         };
         if moves {
             window.request_animation_frame();
         }
+        let strength = if self.always { strength.max(UNDER) } else { strength };
         if strength > 0.001 {
             let size = |points: f32| u(points).to_pixels(window.rem_size());
             let (radius, sides, ends) = (size(self.radius), size(self.away.0), size(self.away.1));
@@ -210,11 +243,12 @@ impl Element for Touch {
             let (shade, hitbox) = (shade.clone(), hitbox.clone());
             move |_: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    let over = is_over(&hitbox, window, cx);
+                    let (over, within) = (is_over(&hitbox, window, cx), window.is_window_hovered());
                     if shade.borrow().over != over {
                         change(&shade, cx, &|shade| {
                             shade.over = over;
                             shade.down &= over;
+                            shade.within = within;
                         });
                     }
                 }

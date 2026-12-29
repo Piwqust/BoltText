@@ -4,6 +4,7 @@
 //! and what was open stands in the session.
 
 mod hold;
+pub mod leave;
 
 use std::{
     collections::HashSet,
@@ -53,6 +54,11 @@ pub struct Order {
     /// Only be there: nobody has asked for a window yet.
     pub ready: bool,
     pub quit: bool,
+    /// The files of the program are about to change: the next one is to stand where this one stood.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub make_way: bool,
+    /// The program whose place this one takes.
+    pub after: Option<u32>,
     /// What a desktop on Linux gives a program that somebody has started: with it the window may come to the front.
     pub leave: Option<String>,
 }
@@ -68,6 +74,8 @@ impl Order {
                 "-n" | "--new-window" => order.new_window = true,
                 "--ready" => order.ready = true,
                 "--quit" => order.quit = true,
+                "--make-way" => order.make_way = true,
+                "--after" => order.after = words.next().and_then(|process| process.parse().ok()),
                 "--leave" => order.leave = words.next(),
                 // It belongs to the file before it, or to the first one.
                 "--line" => {
@@ -157,6 +165,13 @@ pub struct Desk {
     /// Folders whose drafts were taken in. They go when the session speaks of these.
     emptied: Vec<PathBuf>,
     quitting: bool,
+    /// Its folder belongs to the next program already, see `leave`.
+    standing: bool,
+    /// The program that was here last time was another version, and nobody has seen that yet.
+    is_new_version: bool,
+    /// Where others find this program.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pipe: String,
 }
 
 impl Global for Desk {}
@@ -166,12 +181,14 @@ const MOST_COMMANDS: usize = 5;
 
 impl Desk {
     pub fn new(hold: Hold) -> Self {
+        let was_there = hold.folder().join("session.json").exists();
         let mut session = Session::load(hold.folder());
+        let is_new_version = was_there && session.version != bolttext_update::VERSION;
         let noted = session.drafts().into_iter().map(String::from).collect();
         let (left, emptied) = if hold.is_apart() { Default::default() } else { hold::adopt(hold.folder()) };
         // The window used last stays the last one.
         session.windows.splice(0..0, left);
-        let Session { recent, commands, windows } = session;
+        let Session { recent, commands, windows, .. } = session;
         // With nothing open there is nothing that could have been the reason.
         let failed = hold.starts() && windows.iter().any(WindowState::is_worth_it);
         let (doubtful, asleep) = if failed { (windows, Vec::new()) } else { (Vec::new(), windows) };
@@ -187,7 +204,14 @@ impl Desk {
             noted,
             emptied,
             quitting: false,
+            standing: false,
+            is_new_version,
+            pipe: String::new(),
         }
+    }
+
+    pub fn listens_at(self, pipe: String) -> Self {
+        Self { pipe, ..self }
     }
 
     pub fn folder(&self) -> &Path {
@@ -219,6 +243,9 @@ impl Desk {
 
     /// Writes down what is open. Whether that lies on the disk now.
     fn save(&mut self) -> bool {
+        if self.standing {
+            return true;
+        }
         let open = self.windows.iter().map(|w| &w.state);
         let mut windows: Vec<WindowState> =
             self.doubtful.iter().chain(&self.asleep).chain(open).filter(|w| w.is_worth_it()).cloned().collect();
@@ -226,7 +253,12 @@ impl Desk {
             // Nothing is open, but the window has its place on the screen.
             windows.extend(self.windows.last().map(|w| &w.state).or(self.asleep.last()).cloned());
         }
-        let session = Session { recent: self.recent.clone(), commands: self.commands.clone(), windows };
+        let session = Session {
+            recent: self.recent.clone(),
+            commands: self.commands.clone(),
+            windows,
+            version: bolttext_update::VERSION.into(),
+        };
         let saved = session.save(self.folder());
         let used = session.drafts();
         if saved {
@@ -295,6 +327,23 @@ pub fn used(window: AnyWindowHandle, cx: &mut App) {
     }
 }
 
+impl Desk {
+    /// Another one has the folder: this one is a guest.
+    pub fn is_apart(&self) -> bool {
+        self.hold.is_apart()
+    }
+}
+
+/// The window somebody sees, the one used last.
+pub fn in_front(cx: &App) -> Option<AnyWindowHandle> {
+    cx.global::<Desk>().windows.iter().rfind(|w| !w.hidden).map(|w| w.window)
+}
+
+pub fn workspace_of(window: AnyWindowHandle, cx: &App) -> Option<Entity<Workspace>> {
+    let desk = cx.global::<Desk>();
+    desk.at(window).map(|at| desk.windows[at].workspace.clone())
+}
+
 /// All windows but this one, the one used last first.
 pub fn others(window: AnyWindowHandle, cx: &App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     let seen = cx.global::<Desk>().windows.iter().rev().filter(|w| w.window != window && !w.hidden);
@@ -329,7 +378,12 @@ fn sleepers(cx: &mut App) -> Vec<WindowState> {
 }
 
 /// The first windows. None: there is no window, because none could be made or because the program only waits.
-pub async fn begin(order: Order, cx: &mut AsyncApp) -> Option<(AnyWindowHandle, Entity<Workspace>, isize)> {
+/// `note`: what the one before this has left, if it still stands.
+pub async fn begin(
+    order: Order,
+    note: Option<leave::Note>,
+    cx: &mut AsyncApp,
+) -> Option<(AnyWindowHandle, Entity<Workspace>, isize)> {
     if order.ready && !win::CAN_HIDE {
         return None;
     }
@@ -339,10 +393,24 @@ pub async fn begin(order: Order, cx: &mut AsyncApp) -> Option<(AnyWindowHandle, 
         // One window is made, and what was open is read when somebody asks for it.
         return open_window(WindowState { files: Vec::new(), ..last }, Vec::new(), false, cx).await;
     }
-    for state in states {
-        open_asleep(state, Vec::new(), cx).await;
+    #[cfg(windows)]
+    if let Some(note) = note {
+        let mut others = Vec::new();
+        for state in states {
+            others.extend(open_asleep(state, Vec::new(), false, cx).await);
+        }
+        let opened = open_asleep(last, order.files, false, cx).await?;
+        cx.update(|cx| cx.global_mut::<Desk>().is_new_version)
+            .then(|| leave::tell_news(opened.0, opened.1.clone(), cx));
+        cx.update(|cx| cx.global_mut::<Desk>().is_new_version = false);
+        leave::come_after(note, opened.clone(), others, cx).await;
+        return Some(opened);
     }
-    open_asleep(last, order.files, cx).await
+    let _ = note;
+    for state in states {
+        open_asleep(state, Vec::new(), true, cx).await;
+    }
+    open_asleep(last, order.files, true, cx).await
 }
 
 /// The program has lived through its first moments. If it had not the last time, the person is asked about what was open then.
@@ -374,7 +442,7 @@ pub fn has_begun(cx: &mut App) {
                             states
                         });
                         for state in states {
-                            open_asleep(state, Vec::new(), cx).await;
+                            open_asleep(state, Vec::new(), true, cx).await;
                         }
                     })
                     .detach();
@@ -387,6 +455,10 @@ pub fn has_begun(cx: &mut App) {
 
 /// Somebody wants the program to end.
 pub fn ends(cx: &mut App) {
+    if leave::is_standing(cx) {
+        // The folder is the next one's.
+        return;
+    }
     write_down(cx);
     cx.global::<Desk>().hold.has_started();
 }
@@ -395,9 +467,10 @@ pub fn ends(cx: &mut App) {
 async fn open_asleep(
     state: WindowState,
     requests: Vec<Request>,
+    seen: bool,
     cx: &mut AsyncApp,
 ) -> Option<(AnyWindowHandle, Entity<Workspace>, isize)> {
-    let opened = open_window(state, requests, true, cx).await;
+    let opened = open_window(state, requests, seen, cx).await;
     cx.update(|cx| {
         let asleep = &mut cx.global_mut::<Desk>().asleep;
         if !asleep.is_empty() {
@@ -475,6 +548,10 @@ pub async fn open_window(
         // Only a check does that, and it takes longer than all of the frame.
         tick("parked");
     }
+    if seen && cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desk>().is_new_version)) {
+        leave::begin_anew(&workspace, cx);
+        leave::tell_news(window, workspace.clone(), cx);
+    }
     if seen {
         // A small file is there already. It does not wait for the screen to ask for a frame.
         win::paint_now(hwnd);
@@ -486,6 +563,10 @@ pub async fn open_window(
 /// Somebody closes a window. True: it may go.
 pub(crate) fn closing(handle: AnyWindowHandle, window: &mut gpui_kit::Window, cx: &mut App) -> bool {
     let desk = cx.global::<Desk>();
+    if desk.standing {
+        // Nothing is left behind it: whoever closes the picture need not wait for the next one.
+        return true;
+    }
     let Some(at) = desk.at(handle) else { return true };
     let workspace = desk.windows[at].workspace.clone();
     let seen = desk.windows.iter().filter(|w| !w.hidden).count();
@@ -593,6 +674,10 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
     if order.quit {
         return cx.update(quit);
     }
+    #[cfg(windows)]
+    if order.make_way {
+        return leave::make_way(cx).await;
+    }
     if order.ready {
         return;
     }
@@ -609,9 +694,9 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
         let mut states = cx.update(sleepers);
         let last = states.pop().unwrap_or_default();
         for state in states {
-            open_asleep(state, Vec::new(), cx).await;
+            open_asleep(state, Vec::new(), true, cx).await;
         }
-        let opened = open_asleep(last, order.files, cx).await;
+        let opened = open_asleep(last, order.files, true, cx).await;
         // Windows has put a new one in front already.
         if let Some((window, _, hwnd)) = opened.filter(|_| !cfg!(windows)) {
             bring_up(window, hwnd, leave, cx);
@@ -641,7 +726,7 @@ pub async fn receive(order: Order, cx: &mut AsyncApp) {
         });
         wake(window, hwnd, workspace, wide, cx).await;
         for state in more {
-            open_asleep(state.clone(), Vec::new(), cx).await;
+            open_asleep(state.clone(), Vec::new(), true, cx).await;
         }
         return;
     }
@@ -676,6 +761,12 @@ async fn wake(window: AnyWindowHandle, hwnd: isize, workspace: WeakEntity<Worksp
             desk.windows[at].hidden = false;
         }
     });
+    if cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desk>().is_new_version))
+        && let Some(workspace) = workspace.upgrade()
+    {
+        leave::begin_anew(&workspace, cx);
+        leave::tell_news(window, workspace, cx);
+    }
     // The old picture must not flash up: the window is there, but covered until the new one is drawn.
     win::cover(hwnd, true);
     if win::is_hidden() {

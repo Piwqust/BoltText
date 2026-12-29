@@ -149,32 +149,30 @@ impl Editor {
         let taken = lines.clone();
         let handle = div()
             .id("handle")
-            .group("handle")
             .occlude()
             .size(px((HANDLE * self.zoom()).round()))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(5.0))
-            .map(|h| if open { h.bg(look.pressed) } else { h.child(answer(false, look)) })
+            .map(
+                |h| if open { h.bg(look.pressed).felt("handle") } else { h.child(answer(false, look).named("handle")) },
+            )
             .when(grip, |h| h.cursor_grab())
+            // What the block is turns into what it can be taken by.
             .child(
-                div()
-                    .when(grip, |d| d.group_hover("handle", |d| d.invisible()))
-                    .child(icon(command.icon, 14.0).text_color(if open { look.accent } else { look.faint })),
+                div().size(u(14.0)).flex_none().child(
+                    lit(icon(command.icon, 14.0).text_color(if open { look.accent } else { look.faint }))
+                        .shows(1.0, if grip { 0.0 } else { 1.0 })
+                        .of("handle"),
+                ),
             )
             .when(grip, |h| {
-                h.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .invisible()
-                        .group_hover("handle", |d| d.visible())
-                        .child(icon(IconName::GripVertical, 14.0).text_color(look.soft)),
-                )
+                h.child(div().absolute().inset_0().flex().items_center().justify_center().child(
+                    div().size(u(14.0)).child(
+                        lit(icon(IconName::GripVertical, 14.0).text_color(look.soft)).shows(0.0, 1.0).of("handle"),
+                    ),
+                ))
             })
             .tooltip(tip(if grip {
                 t("Click for the menu, drag to move", "Нажмите — меню, потяните — перенос")
@@ -198,7 +196,10 @@ impl Editor {
                 }),
             );
         all.push(
-            Float::new(&cx.entity(), handle, move |e, _, _, _| e.handle_box(line).map(|b| b.origin)).into_any_element(),
+            Float::new(&cx.entity(), motion::appear(("handle", line), 0.0, handle), move |e, _, _, _| {
+                e.handle_box(line).map(|b| b.origin)
+            })
+            .into_any_element(),
         );
     }
 
@@ -396,7 +397,7 @@ impl Editor {
                 }
             }));
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, _, _| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, card), move |e, own, _, _| {
                 let target = e.handle_box(first)?;
                 Some(beside(e.frame.bounds, target, own, (Side::Below, Along::Start, 4.0)))
             })

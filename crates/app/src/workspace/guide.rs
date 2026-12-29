@@ -7,6 +7,7 @@ use bolttext_core::file::OpenedText;
 pub enum Guide {
     BoltText,
     Markdown,
+    News,
 }
 
 impl Workspace {
@@ -15,6 +16,10 @@ impl Workspace {
             Guide::BoltText => (
                 t("How to use BoltText", "Как пользоваться BoltText"),
                 t(include_str!("../../assets/guide/bolttext.en.md"), include_str!("../../assets/guide/bolttext.ru.md")),
+            ),
+            Guide::News => (
+                t("What’s new", "Что нового"),
+                t(include_str!("../../../../CHANGELOG.md"), include_str!("../../../../CHANGELOG.ru.md")),
             ),
             Guide::Markdown => (
                 t("Markdown cheat sheet", "Шпаргалка по Markdown"),
@@ -36,6 +41,10 @@ impl Workspace {
         self.show(at, window, cx);
     }
 
+    pub fn show_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_guide(Guide::News, window, cx);
+    }
+
     pub(super) fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {
@@ -50,11 +59,11 @@ impl Workspace {
                     .gap(u(6.0))
                     .pb(u(6.0))
                     .child(div().mb(u(10.0)).child(page_icon::of_program(76.0)))
-                    .child(crate::ui::name(38.0, look.dark).mb(u(4.0)))
+                    .child(div().mb(u(4.0)).child(crate::ui::name_coming("name-about", 38.0, look.dark)))
                     .child(div().text_size(u(13.0)).text_color(look.soft).child(format!(
                         "{} {}",
                         t("Version", "Версия"),
-                        env!("CARGO_PKG_VERSION")
+                        bolttext_update::VERSION
                     )))
                     .child(div().pt(u(8.0)).text_center().text_size(u(13.0)).line_height(u(20.0)).child(t(
                         "An editor for Markdown and any other text. Written in Rust, inspired by MarkText.",

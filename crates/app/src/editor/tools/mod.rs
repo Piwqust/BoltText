@@ -8,6 +8,7 @@ mod bar;
 mod block;
 mod carry;
 mod float;
+mod ghost;
 mod link;
 mod note;
 mod pick;
@@ -18,7 +19,11 @@ mod table;
 mod tests;
 mod words;
 
-use std::{ops::Range, path::PathBuf, time::Duration};
+use std::{
+    ops::Range,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use bolttext_core::buffer::Lines as _;
 use gpui_kit::{
@@ -29,14 +34,14 @@ use gpui_kit::{
 };
 
 pub(super) use self::pick::best_first;
-use self::{carry::Carry, pick::Pick, size::Size};
+use self::{carry::Carry, float::Side, pick::Pick, size::Size};
 use super::{
     Editor,
     pictures::{Source, is_picture},
 };
 use crate::{
     commands,
-    motion::{self, Touch},
+    motion::{self, Touch, Touched as _, lit, sign},
     theme::{Look, look, u},
     ui::icon,
 };
@@ -54,6 +59,7 @@ pub(super) fn bind(cx: &mut App) {
     ]);
 }
 
+#[derive(Clone)]
 enum Open {
     /// A list under what is being typed.
     Pick(Pick),
@@ -96,6 +102,7 @@ pub(super) struct Tools {
     refused: Option<usize>,
     /// The text the tools know.
     version: u64,
+    ghost: ghost::Ghost,
     /// Where everything was drawn last.
     #[cfg(test)]
     cards: Vec<Bounds<Pixels>>,
@@ -272,6 +279,7 @@ impl Editor {
         };
         // A window with fields stays: what was written in it would be lost.
         let open = self.tools.open.take().filter(|o| matches!(o, Open::Picture(_)));
+        // Nothing is seen going while the text moves.
         self.tools = Tools { carry, open, fields, number, version, refused, picture, ..Tools::default() };
     }
 
@@ -353,6 +361,11 @@ impl Editor {
         false
     }
 
+    /// Whether these files would become a part of the text and not be opened.
+    pub fn takes_pictures(&self, files: &[PathBuf]) -> bool {
+        self.has_tools() && files.iter().any(|file| is_picture(file))
+    }
+
     /// Files from another program are over the text: a line shows where pictures would go.
     pub(super) fn dragged(&mut self, event: &DragMoveEvent<ExternalPaths>, cx: &mut Context<Self>) {
         let pictures = event.drag(cx).paths().iter().any(|p| is_picture(p));
@@ -414,13 +427,17 @@ impl Editor {
         self.tools.cards.clear();
         self.take_keys_back(window, cx);
         self.pick_hint(&mut all, window, cx);
+        if self.tools.is_quiet() && !self.has_ghost() {
+            return all;
+        }
+        let look = look(cx).clone();
+        self.draw_ghost(&look, &mut all, window, cx);
         if self.tools.is_quiet() || !self.has_tools() {
             return all;
         }
         if !cx.has_active_drag() {
             self.tools.coming = None;
         }
-        let look = look(cx).clone();
         self.draw_shapes(&look, &mut all, cx);
         if self.tools.carry.is_some() {
             return all;
@@ -428,26 +445,46 @@ impl Editor {
         self.draw_handle(&look, &mut all, cx);
         self.draw_no_name(&look, &mut all, cx);
         self.draw_table(&look, &mut all, cx);
-        self.draw_picture(&look, &mut all, cx);
-        self.draw_link(&look, &mut all, cx);
-        self.draw_bar(&look, &mut all, cx);
+        self.draw_cards(&look, &mut all, window, cx);
+        all
+    }
+
+    /// Whatever is a card of its own: one at most.
+    fn draw_cards(&mut self, look: &Look, all: &mut Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) {
+        self.draw_picture(look, all, cx);
+        self.draw_link(look, all, cx);
+        self.draw_bar(look, all, cx);
         match &self.tools.open {
-            Some(Open::Pick(_)) => self.draw_pick(&look, &mut all, window, cx),
-            Some(Open::Menu(_)) => self.draw_menu(&look, &mut all, cx),
-            Some(Open::Size(_)) => self.draw_size(&look, &mut all, cx),
-            Some(Open::Cells(_)) => self.draw_cells(&look, &mut all, cx),
-            Some(Open::Note(_)) => self.draw_note(&look, &mut all, cx),
+            Some(Open::Pick(_)) => self.draw_pick(look, all, window, cx),
+            Some(Open::Menu(_)) => self.draw_menu(look, all, cx),
+            Some(Open::Size(_)) => self.draw_size(look, all, cx),
+            Some(Open::Cells(_)) => self.draw_cells(look, all, cx),
+            Some(Open::Note(_)) => self.draw_note(look, all, cx),
             Some(Open::Picture(form)) => {
                 let form = form.clone();
-                self.draw_form(form, &mut all, cx);
+                self.draw_form(form, all, cx);
             }
             Some(Open::Words(form)) => {
                 let form = form.clone();
-                self.draw_words(form, &mut all, cx);
+                self.draw_words(form, all, cx);
             }
             None => {}
         }
-        all
+    }
+
+    /// A card comes in softly, and goes softly. It comes from what it belongs to: `Side` says where it stands.
+    fn fade<E>(&self, number: usize, side: Side, card: E) -> AnyElement
+    where
+        E: gpui_kit::Styled + gpui_kit::ParentElement + IntoElement + 'static,
+    {
+        let way = if side == Side::Above { 5.0 } else { -5.0 };
+        match self.tools.ghost.part {
+            None => motion::appear(("tool", number), way, card).into_any_element(),
+            Some(part) => {
+                let shield = div().absolute().inset_0().occlude();
+                card.opacity(part).top(px(way * 0.6 * (1.0 - part))).child(shield).into_any_element()
+            }
+        }
     }
 
     /// How tall a menu may be: the window may be a low one.
@@ -469,11 +506,6 @@ fn card(look: &Look) -> Div {
         .shadow(look.shadow())
         .text_size(u(13.0))
         .text_color(look.ink)
-}
-
-/// A card comes in softly. Nothing else moves.
-fn fade(number: usize, card: impl gpui_kit::Styled + IntoElement + 'static) -> impl IntoElement {
-    motion::appear(("tool", number), card)
 }
 
 /// What a button or a line answers the pointer with. What throws away answers in red.
@@ -504,7 +536,13 @@ fn button(id: impl Into<ElementId>, name: IconName, on: bool, look: &Look) -> St
         .rounded(u(6.0))
         .when(on, |b| b.bg(look.accent.opacity(0.13)))
         .child(answer(throws_away(&name), look))
-        .child(icon(name, 15.0).text_color(if on { look.accent } else { look.ink.opacity(0.78) }))
+        .map(|b| {
+            let [rests, under] = match on {
+                true => [look.accent; 2],
+                false => [look.ink.opacity(0.78), if throws_away(&name) { look.red } else { look.ink }],
+            };
+            b.child(sign(name, 15.0, rests, under))
+        })
 }
 
 /// The same for a command: its name and its key are in the tooltip.
@@ -518,7 +556,8 @@ fn command_button(id: &'static str, on: bool, look: &Look, cx: &App) -> Stateful
 /// A line of a menu.
 fn row(id: impl Into<ElementId>, name: Option<IconName>, title: &str, key: SharedString, look: &Look) -> Stateful<Div> {
     let away = name.as_ref().is_some_and(throws_away);
-    let sign = name.map(|name| icon(name, 14.0).text_color(look.soft).into_any_element());
+    let under = if away { look.red } else { look.ink };
+    let sign = name.map(|name| sign(name, 14.0, look.soft, under).into_any_element());
     signed_row(id, sign, away, title, key, look)
 }
 
@@ -531,7 +570,7 @@ fn signed_row(
     key: SharedString,
     look: &Look,
 ) -> Stateful<Div> {
-    let red = look.red;
+    let title = lit(title.to_string()).ink(look.ink, if away { look.red } else { look.ink });
     div()
         .id(id)
         .h(u(30.0))
@@ -541,9 +580,8 @@ fn signed_row(
         .gap(u(10.0))
         .rounded(u(6.0))
         .child(answer(away, look))
-        .when(away, |r| r.hover(move |r| r.text_color(red)))
         .children(sign)
-        .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
+        .child(div().flex_1().min_w_0().truncate().child(title))
         .when(!key.is_empty(), |r| {
             r.child(div().flex_none().pl(u(14.0)).text_size(u(12.0)).text_color(look.soft).child(key))
         })

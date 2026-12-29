@@ -22,7 +22,7 @@ use gpui_kit::{
 
 use crate::{
     i18n,
-    motion::{Plate, Touched as _},
+    motion::{Plate, Touch, Touched as _, lit, sign},
     theme::{look, mix, u},
     ui::icon,
 };
@@ -116,6 +116,7 @@ pub fn switch(
         .focus_visible(move |s| s.border_color(ring))
         .cursor_pointer()
         .bg(mix(look.accent, off, part))
+        .child(Touch::new([look.ink.opacity(0.07), look.ink.opacity(0.14)], 10.0))
         .child(div().size(u(14.0)).flex_none().rounded_full().bg(mix(look.on_accent, look.raised, part)))
         .on_click(move |_, window, cx| flip(!on, window, cx))
 }
@@ -193,12 +194,11 @@ pub fn segments(
                 .border_color(gpui_kit::transparent_black())
                 .text_size(u(13.0))
                 .cursor_pointer()
-                .text_color(if n == now { look.ink } else { look.soft })
-                .hover(|part| part.text_color(look.ink))
                 .focus_visible(move |s| s.border_color(ring))
                 .on_click(move |_, window, cx| choose(n, window, cx))
+                .felt(format!("{id}-{n}"))
                 .child(plate.spot())
-                .child(option)
+                .child(lit(option).ink(if n == now { look.ink } else { look.soft }, look.ink))
         })
         .collect();
     div()
@@ -249,7 +249,7 @@ pub fn hint_of(title: &str, action: &dyn gpui_kit::Action, cx: &App) -> SharedSt
 /// A small button that is only a sign. `on`: it is a switch, and stands on.
 pub fn tool(
     id: impl Into<ElementId>,
-    sign: IconName,
+    name: IconName,
     hint: impl Into<SharedString>,
     on: bool,
     cx: &App,
@@ -265,7 +265,10 @@ pub fn tool(
         .focus_visible(move |button| button.border_color(edge))
         .when(on, |button| button.bg(look.accent.opacity(0.13)))
         .touched(look, 5.0)
-        .child(icon(sign, 14.0).text_color(if on { look.accent } else { look.soft }))
+        .child(match on {
+            true => crate::motion::sign(name, 14.0, look.accent, look.accent),
+            false => crate::motion::sign(name, 14.0, look.soft, look.ink),
+        })
         .accessibility_label(hint.clone())
         .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
 }
@@ -414,15 +417,19 @@ impl Fields {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(if stuck { look.faint } else { look.soft })
-                .when(!stuck, |button| button.cursor_pointer())
-                .when(!stuck, |button| button.touched(&look, 6.0).hover(|button| button.text_color(look.ink)))
+                .when(!stuck, |button| button.cursor_pointer().touched(&look, 6.0))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     set(view, next, window, cx);
                     input.update(cx, |input, cx| input.set_value(range.write(next), window, cx));
                     cx.notify();
                 }))
-                .child(plain_icon(if up { IconName::Plus } else { IconName::Minus }, 13.0))
+                .map(|button| {
+                    let name = if up { IconName::Plus } else { IconName::Minus };
+                    match stuck {
+                        true => button.child(icon(name, 13.0).text_color(look.faint)),
+                        false => button.child(sign(name, 13.0, look.soft, look.ink)),
+                    }
+                })
         };
         let (less, more) = (step(false), step(true));
         let field = Input::new(&input).appearance(false).small().px(u(2.0)).text_size(u(13.5));

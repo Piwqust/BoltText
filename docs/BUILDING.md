@@ -39,6 +39,7 @@ is Mesa: `mesa-vulkan-drivers`.
 | --- | --- |
 | `--release` | what people get: smallest and fastest, slow to build |
 | `--profile local` | as fast to run, much quicker to build again after a change |
+| `--profile setup` | the installer for Windows: as small as it gets |
 | none | for the debugger |
 
 ## Tests
@@ -71,9 +72,19 @@ Each system makes its own. They end up in `dist/`.
 
 | On | Command | Needs besides Rust |
 | --- | --- | --- |
-| Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1` | [Inno Setup](https://jrsoftware.org/isdl.php) 6.7, or `-NoSetup` for the zip alone |
+| Windows | `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1` | nothing |
 | macOS | `packaging/macos/build.sh` | nothing |
 | Linux | `packaging/linux/build.sh` | podman or docker, and what `packaging/linux/ci-setup.sh pack` installs on Ubuntu |
+
+The installer for Windows is a program of its own, [crates/setup](../crates/setup/src/lib.rs). It draws its window with the same library as
+BoltText, and `bolttext-pack` puts the files of BoltText behind the end of it. `cargo test -p bolttext-setup` goes through every way an
+installation can go, on a folder that stands for the computer. The same folder serves for a try by hand:
+
+```sh
+bolttext-setup.exe --quiet --root try                                   # installs into try/, with a registry in a file
+bolttext-setup.exe --offscreen --shot welcome.png --screen welcome      # a picture of a page, without a window on your screen
+bolttext-setup.exe --help
+```
 
 `-Local` or `--local` makes them quicker, for a look. The packages for Linux are compiled in a container of AlmaLinux 8, so that they
 start on every distribution since 2018. The first time it is put together, which takes a while.

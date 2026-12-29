@@ -5,6 +5,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+BoltText updates itself now: a button in the line at the bottom, one press, and your texts stay open. An installer of its own, menus
+with icons, and a window that moves softly everywhere.
+
+### Added
+
+- BoltText learns of new versions by itself. When one is ready, **Update** stands in the line at the bottom. One press puts it into place:
+  the button lights up, the light goes from letter to letter through the page, and behind it is the new version with the same texts at the
+  same place, saved or not. It works with the installer for Windows, on a Mac and with the AppImage; other packages are told of new versions.
+- For that BoltText asks GitHub twice a day, and says nothing there but its name and its version. It goes online for nothing else.
+  **Settings → Look for new versions** switches it off, and **Check for updates** in the list of commands asks at once.
+- Every row of a menu has an icon. One that can do nothing is clearly paler, and tells why when you point at it: "Select some text
+  first".
+- In a file that is no Markdown the menus **Paragraph** and **Format** offer to turn on Markdown for it. The file itself stays as it is.
+- **View** switches the icons of the panel and the handles on selected text on and off.
+- BoltText has an installer of its own: while the files are copied its name is selected like text, and at the end it is the logo.
+- BoltText may stay open while the installer brings a newer version, and nothing that is not saved gets lost.
+- When you remove BoltText, settings and drafts can go into the recycle bin too.
+- After an update BoltText offers to show what is new. The list opens as a tab and needs no internet.
+- Files carried over the window tell what will happen: a text opens, a picture goes into the text.
+
+### Changed
+
+- The icons for files, search, contents, theme and settings no longer jump out at the left edge. They stand at the bottom left, where
+  one click opens the panel and the same click closes it. **Settings → Appearance** can put them on the left again or hide them.
+- A submenu waits for you: go to it in a straight line, across other rows, and it stays open.
+- Menus come in softly, and leave out what has nothing to do with the open file.
+- Selected text is one shape with round corners, over empty lines, lists and tables too. A selected row of a table is selected as a whole.
+- Buttons, tabs, rows and icons answer the pointer as one: the ground, the words and the sign change together, and a sign gives way a
+  little under a press.
+- The bar with formats, link cards and lists leave softly too. A section folds and opens like a curtain, and pictures and diagrams come in
+  softly.
+- A click in the contents goes to the heading smoothly, also when it is far away.
+- An update no longer takes back files you have since given to another program.
+- The start page builds itself up, and in the name BoltText the second half gets selected.
+
+### Fixed
+
+- A second click on the menu button closed the menu and opened it again.
+- A submenu that had been open deep in one menu was still open when you came back to it.
+- With several lines selected dark spots appeared on empty lines, and there were gaps between the entries of a list.
+- Selected diagrams and pictures were tinted twice, and of the contents inside a text only the first lines were selected.
+- A button stayed lit when the pointer left the window over it.
+
 ## [0.5.0] - 2026-12-28
 
 A new look, with an icon of its own for every kind of file. Several carets, links between notes, tables that can be sorted, and large

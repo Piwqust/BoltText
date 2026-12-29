@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/diagrams", "crates/spell", "crates/app", "tools/icons"]
-default-members = ["crates/core", "crates/diagrams", "crates/spell", "crates/app"]
+members = ["crates/core", "crates/diagrams", "crates/spell", "crates/handover", "crates/setup", "crates/update", "crates/app", "tools/icons"]
+default-members = ["crates/core", "crates/diagrams", "crates/spell", "crates/handover", "crates/setup", "crates/update", "crates/app"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -13,7 +13,9 @@ publish = false
 [workspace.dependencies]
 bolttext-core = { path = "crates/core" }
 bolttext-diagrams = { path = "crates/diagrams" }
+bolttext-handover = { path = "crates/handover" }
 bolttext-spell = { path = "crates/spell" }
+bolttext-update = { path = "crates/update" }
 ropey = { version = "=2.0.0-beta.1", default-features = false, features = ["simd", "metric_lines_lf", "metric_chars", "metric_utf16"] }
 
 [patch.crates-io]
@@ -23,6 +25,8 @@ gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 # BoltText: a rope is put together from pieces that several threads have made, see its Cargo.toml.
 ropey = { path = "vendor/ropey" }
+# BoltText: a submenu stays open while the pointer is on its way to it, see its Cargo.toml.
+gpui-component = { path = "vendor/gpui-component" }
 
 [profile.dev]
 opt-level = 1
@@ -47,3 +51,12 @@ lto = false
 codegen-units = 16
 incremental = true
 panic = "unwind"
+
+# The installer: it is downloaded with every BoltText, so it is built to be small. A mistake ends it at once, or its window would
+# wait for ever.
+[profile.setup]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

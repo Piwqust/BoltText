@@ -5,7 +5,7 @@ use std::{ops::Range, panic::Location, rc::Rc, time::Instant};
 use bolttext_core::buffer::Lines as _;
 use gpui_kit::{
     App, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
-    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseDownEvent,
+    Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, ImageId, InspectorElementId, LayoutId, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollEvent, ShapedLine, Style, TextAlign,
     UnderlineStyle, Window, fill, point, px, relative, size,
 };
@@ -14,7 +14,9 @@ use super::{
     CaretMove, Editor, Frame, Maths, Placed, Setting, Ways,
     ends::End,
     layout::{Block, Env, Face, LineLayout, Mark, Object, Plate, Rect, Style as TextLook, Thing, Type, display_of},
+    shape::Figure,
     syntax_of,
+    turn::Band,
 };
 use crate::{
     i18n::t,
@@ -28,11 +30,21 @@ pub(super) struct EditorElement {
 }
 
 /// A line where it is drawn.
-struct Drawn {
-    y: f32,
+pub(super) struct Drawn {
+    pub y: f32,
     layout: Rc<LineLayout>,
     /// How far its task is on the way from not done to done, or back.
     ticked: f32,
+}
+
+impl Drawn {
+    pub fn at_rest(y: f32, layout: Rc<LineLayout>) -> Self {
+        Self { y, layout, ticked: 1.0 }
+    }
+
+    pub fn moved(self, by: f32) -> Self {
+        Self { y: self.y + by, ..self }
+    }
 }
 
 /// Everything to be painted, in points from the top left corner of the editor.
@@ -42,13 +54,18 @@ pub(super) struct Picture {
     /// Text does not go to the left of this.
     clip: f32,
     lines: Vec<Drawn>,
+    /// Which of them are drawn together, and how much of them is seen.
+    bands: Vec<Band>,
+    /// Pictures on their way in.
+    fresh: Vec<(ImageId, f32)>,
     /// The rows of very long lines that are on the screen.
     rows: Vec<(f32, Block)>,
     here: Option<Rect>,
     numbers: Vec<(f32, f32, ShapedLine)>,
     guides: Vec<Rect>,
     found: Vec<(Rect, bool)>,
-    selected: Vec<Rect>,
+    /// One for every caret with something selected.
+    selected: Vec<Figure>,
     /// The handles of what is selected.
     ends: Vec<End>,
     brackets: Vec<Rect>,
@@ -172,7 +189,7 @@ impl EditorElement {
                 }
                 let position = if over.is_hovered(window) { event.position } else { outside() };
                 let zoom = cx.global::<Settings>().interface_zoom;
-                let changed = editor.hover(position) | editor.hover_end(position, zoom);
+                let changed = editor.hover(position, cx) | editor.hover_end(position, zoom);
                 if changed
                     || over.is_hovered(window) && (editor.on_scrollbar(event.position) || event.modifiers.secondary(cx))
                 {
@@ -292,6 +309,11 @@ impl Editor {
         self.find_place(cx);
 
         self.place_text(&mut picture, height, window, cx);
+        picture.bands = self.turn_lines(&mut picture.lines, height, cx);
+        picture.fresh = self.arrivals.fresh(cx);
+        if self.is_turning() || !picture.fresh.is_empty() || self.glows.0.is_moving() || self.glows.1.is_moving() {
+            window.request_animation_frame();
+        }
         if !live {
             self.place_code_help(&mut picture, &ty, &looks, number_width, width, line_numbers, window, &maths);
         }
@@ -367,10 +389,37 @@ impl Editor {
     pub(super) fn strips(
         &mut self,
         range: &Range<usize>,
-        with_ends: bool,
         height: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) -> Vec<Rect> {
+        self.rows_on_screen(range, height, window, cx, |layout, src, _| layout.strips(src))
+    }
+
+    /// The same for what is selected: the ends of lines are too, and all rows are one figure.
+    pub(super) fn figure(
+        &mut self,
+        range: &Range<usize>,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Figure {
+        let rows = self.rows_on_screen(range, height, window, cx, LineLayout::rows);
+        let mut figure = Figure::new(rows);
+        if self.frame.lines.first().is_some_and(|p| range.start < self.rope().line_range(p.number).start) {
+            figure.comes_from_above();
+        }
+        figure
+    }
+
+    /// `of`: what is wanted of a line: its layout, the bytes in it, and whether the range goes on behind it.
+    fn rows_on_screen(
+        &mut self,
+        range: &Range<usize>,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        of: impl Fn(&LineLayout, Range<usize>, bool) -> Vec<Rect>,
     ) -> Vec<Rect> {
         let mut out = Vec::new();
         for at in 0..self.frame.lines.len() {
@@ -398,20 +447,15 @@ impl Editor {
                     );
                 }
             } else {
-                strips.extend(layout.strips(src).into_iter().map(|r| Rect { y: r.y + y as f32, ..r }));
+                strips.extend(
+                    of(&layout, src, range.end > line.end).into_iter().map(|r| Rect { y: r.y + y as f32, ..r }),
+                );
             }
             if let Some((left, right)) = layout.clip {
                 for strip in &mut strips {
                     let end = (strip.x + strip.w).min(right);
                     strip.x = strip.x.max(left);
                     strip.w = (end - strip.x).max(0.0);
-                }
-            }
-            if with_ends && range.end > line.end && layout.height > 0.0 && layout.drawn.is_none() {
-                // The end of the line is selected too: a little more than its letters.
-                let spot = layout.grid.is_none().then(|| layout.spot(line.len()));
-                if let Some(spot) = spot {
-                    strips.push(Rect { x: spot.x, y: spot.y + y as f32, w: 7.0, h: spot.height });
                 }
             }
             out.extend(strips);
@@ -438,9 +482,13 @@ impl Editor {
         // The place that was just found is selected too: its own colour says enough.
         let found_here = self.found_now.and_then(|n| self.found.get(n)) == Some(&selection);
         if !selection.is_empty() && !found_here {
-            picture.selected = self.strips(&selection, true, height, window, cx);
+            let mut figure = self.figure(&selection, height, window, cx);
+            picture.ends = self.place_ends(&figure, picture.left, window, cx);
+            figure.held = !picture.ends.is_empty();
+            picture.selected.push(figure);
+        } else {
+            self.place_ends(&Figure::default(), picture.left, window, cx);
         }
-        picture.ends = self.place_ends(&picture.selected, picture.left, window, cx);
         let (carets, selected) = self.place_others(height, window, cx);
         picture.selected.extend(selected);
         if self.caret_on || self.drag.is_some() {
@@ -448,7 +496,7 @@ impl Editor {
             picture.carets = carets.into_iter().map(|r| Rect { x: r.x + left, ..r }).collect();
         }
         if let Some(marked) = self.marked.clone() {
-            let strips = self.strips(&marked, false, height, window, cx);
+            let strips = self.strips(&marked, height, window, cx);
             picture.unfinished = strips.into_iter().map(|r| Rect { y: r.y + r.h - 4.0, h: 1.5, ..r }).collect();
         }
         picture.misspelled = self.mistakes(height, window, cx);
@@ -460,7 +508,7 @@ impl Editor {
             let from = found.partition_point(|r| r.end < shown.start);
             for (at, range) in found[from..].iter().enumerate().take_while(|(_, r)| r.start <= shown.end).take(2000) {
                 let now = self.found_now == Some(from + at);
-                picture.found.extend(self.strips(range, false, height, window, cx).into_iter().map(|r| (r, now)));
+                picture.found.extend(self.strips(range, height, window, cx).into_iter().map(|r| (r, now)));
             }
         }
     }
@@ -614,7 +662,10 @@ impl Editor {
         if self.caret_move.is_none() {
             self.caret_seen = Some((head, to, tall));
         }
-        let shown = (self.caret_on || self.drag.is_some()) && !self.reading;
+        // At its end what is selected has a handle, and the caret would only stand beside it.
+        let held = !self.selection.is_empty() && self.is_held(self.selection.head);
+        // While a section folds the caret may stand under it, and is not where it is seen.
+        let shown = (self.caret_on || self.drag.is_some()) && !self.reading && !held && !self.is_turning();
         if shown && self.focus.is_focused(window) {
             picture.caret = Some(Rect { x: now.0.x, y: now.0.y, w: 2.0, h: now.1 });
         }
@@ -653,22 +704,22 @@ impl Picture {
         }
         let clip = Bounds::from_corners(point(origin.x + px(self.clip), origin.y), bounds.bottom_right());
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            for line in &self.lines {
+            self.by_bands(bounds, window, |line, window| {
                 for mark in &line.layout.marks {
                     self.paint_mark(mark, line, origin, look, window, cx);
                 }
-            }
+            });
             for guide in &self.guides {
                 window.paint_quad(fill(within(guide), look.ink.opacity(0.09)));
             }
             for bracket in &self.brackets {
                 window.paint_quad(fill(within(bracket), look.accent.opacity(0.22)).corner_radii(Corners::all(px(3.0))));
             }
-            for line in &self.lines {
+            self.by_bands(bounds, window, |line, window| {
                 for block in &line.layout.blocks {
                     self.paint_plates(block, line.y, origin, look, window);
                 }
-            }
+            });
             for (rect, now) in &self.found {
                 let colour = if *now { look.found_now } else { look.found };
                 // No taller than the letters need, so that rows do not run into each other.
@@ -676,10 +727,12 @@ impl Picture {
                 let place = Rect { x: rect.x - 1.0, y: rect.y + less, w: rect.w + 2.0, h: rect.h - less * 2.0 };
                 window.paint_quad(fill(within(&place), colour).corner_radii(Corners::all(px(3.0))));
             }
-            for strip in &self.selected {
-                window.paint_quad(fill(within(strip), look.selection));
+            let column = point(origin.x + px(self.left), origin.y);
+            let scale = window.scale_factor();
+            for path in self.selected.iter().flat_map(|figure| figure.paths(column, scale)) {
+                window.paint_path(path, look.selection);
             }
-            for line in &self.lines {
+            self.by_bands(bounds, window, |line, window| {
                 // Code that is not broken goes no further than its panel.
                 let cut = line.layout.clip.map(|(left, right)| {
                     let strip = Rect { x: left, y: line.y, w: right - left, h: line.layout.height };
@@ -690,7 +743,7 @@ impl Picture {
                         self.paint_block(block, line.y, origin, look, window, cx);
                     }
                 });
-            }
+            });
             for (y, block) in &self.rows {
                 self.paint_block(block, *y, origin, look, window, cx);
             }
@@ -730,6 +783,19 @@ impl Picture {
             }
             let colour = look.ink.opacity(0.16 + 0.18 * hot);
             window.paint_quad(fill(at(&place), colour).corner_radii(Corners::all(px(wide / 2.0))));
+        }
+    }
+
+    /// Every line, within what is to be seen of it.
+    fn by_bands(&self, bounds: Bounds<Pixels>, window: &mut Window, mut paint: impl FnMut(&Drawn, &mut Window)) {
+        for (lines, band) in &self.bands {
+            let seen = band.map(|(top, bottom)| {
+                let corner = |x: Pixels, y: f32| point(x, bounds.top() + px(y));
+                ContentMask { bounds: Bounds::from_corners(corner(bounds.left(), top), corner(bounds.right(), bottom)) }
+            });
+            window.with_content_mask(seen, |window| {
+                self.lines[lines.clone()].iter().for_each(|line| paint(line, window));
+            });
         }
     }
 
@@ -775,6 +841,10 @@ impl Picture {
                 let _ = window.paint_image(bounds, bounds, Corners::all(px(*radius)), image.clone(), 0, false);
                 *radius
             }
+            Thing::Sketch(image) => {
+                let _ = window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false);
+                0.0
+            }
             Thing::Frame { line, colour } => {
                 let radius = (rect.h * 0.2).min(8.0);
                 window.paint_quad(gpui_kit::quad(
@@ -790,10 +860,18 @@ impl Picture {
                 radius
             }
         };
-        // A picture lies over the colour of the selection.
+        let image = match &object.kind {
+            Thing::Picture(image, _) | Thing::Sketch(image) => Some(image.id),
+            _ => None,
+        };
+        if let Some((_, part)) = self.fresh.iter().find(|(fresh, _)| Some(*fresh) == image) {
+            window.paint_quad(fill(bounds, look.paper.opacity(1.0 - part)).corner_radii(Corners::all(px(radius))));
+        }
+        // A picture lies over the colour of the selection. A diagram has the ground of the text, and is to look like it.
+        let colour = if matches!(object.kind, Thing::Sketch(..)) { look.selection } else { look.accent.opacity(0.3) };
         let (cx, cy) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        if self.selected.iter().any(|strip| strip.contains(cx, cy)) {
-            window.paint_quad(fill(bounds, look.accent.opacity(0.3)).corner_radii(Corners::all(px(radius))));
+        if self.selected.iter().any(|figure| figure.contains(cx, cy)) {
+            window.paint_quad(fill(bounds, colour).corner_radii(Corners::all(px(radius))));
         }
     }
 

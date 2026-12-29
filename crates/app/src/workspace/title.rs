@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     commands,
     frame::{self, Side},
-    motion::Touched as _,
+    motion::{Touched as _, lit, sign},
     ui::icon,
     win,
 };
@@ -78,24 +78,19 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .size(u(30.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(u(7.0))
-                    .map(|button| match self.menu.is_some() {
-                        true => button.bg(look.pressed),
-                        false => button.touched(&look, 7.0),
-                    })
-                    .child(icon(IconName::Menu, 17.0).text_color(look.soft)),
-            )
+            .child(div().size(u(30.0)).flex().items_center().justify_center().rounded(u(7.0)).map(|button| {
+                match self.menu.is_some() {
+                    true => button.bg(look.pressed).child(icon(IconName::Menu, 17.0).text_color(look.ink)),
+                    false => button.touched(&look, 7.0).child(sign(IconName::Menu, 17.0, look.soft, look.ink)),
+                }
+            }))
             .when(self.menu.is_none(), |button| {
                 let key = commands::by_id("view.menu").map(|c| commands::shown_key(c, cx)).unwrap_or_default();
                 let hint = SharedString::from(format!("{}  {key}", t("Menu", "Меню")));
                 button.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             })
+            // The menu closes with any press beside it, and hears of this one later than the button.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.menu_pressed = this.menu.is_some()))
             .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)));
         // On a Mac the menu stands at the top of the screen, and here are the buttons of the window.
         let lead = frame::lead(TITLE * cx.global::<Settings>().interface_zoom, window);
@@ -118,7 +113,8 @@ impl Workspace {
         let active = window.is_window_active();
         let settings = cx.global::<Settings>();
         let width = f32::from(frame::room(window).width) / settings.interface_zoom;
-        let panel = if self.has_sidebar(window, cx) { settings.sidebar_width + RAIL + 10.0 } else { 0.0 };
+        let panel =
+            if self.has_sidebar(window, cx) { settings.sidebar_width + strip_beside(settings) + 10.0 } else { 0.0 };
         let themes = self.gallery.as_ref().map_or(0.0, |_| gallery::size(width).1 + 10.0);
         let name = self.active_tab().map(|tab| tab.title(cx)).unwrap_or_default();
         // The dot before it and as much after it count too.
@@ -232,13 +228,13 @@ impl Workspace {
                         .items_center()
                         .rounded(u(6.0))
                         .text_size(u(12.5))
-                        .text_color(if selected { look.ink } else { look.soft })
-                        .when(self.counts.card, |counter| counter.bg(look.pressed))
+                        .when(self.counts.card, |counter| counter.bg(look.pressed).felt("counter"))
                         .when(!self.counts.card, |counter| counter.touched(&look, 6.0))
-                        .hover(|counter| counter.text_color(look.ink))
                         .on_hover(cx.listener(|this, over: &bool, _, _| this.counts.over = *over))
                         .on_click(cx.listener(|this, _, _, cx| this.turn_card(cx)))
-                        .child(number),
+                        .child(
+                            lit(number).ink(if selected || self.counts.card { look.ink } else { look.soft }, look.ink),
+                        ),
                 )
                 .children(card.map(|over| {
                     let card = menu::floating(over.part, over.leaves, self.card(numbers, window, cx));

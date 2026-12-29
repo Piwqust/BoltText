@@ -11,6 +11,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "bolttext-rehearsal-$PID"
 $folder = Join-Path $work 'Programs\BoltText'
 $menu = Join-Path $work 'Menu'
 $classes = "$key\Classes"
+# Beside the folder: it goes too, and what a failure has said has to stay.
+$log = "$work.log"
 
 function Get-Value([string]$path, [string]$name) {
     if (Test-Path -LiteralPath $path) { (Get-Item -LiteralPath $path).GetValue($name, $null, 'DoNotExpandEnvironmentNames') }
@@ -19,9 +21,9 @@ function Assert-Same($is, $want, [string]$what) {
     if ("$is" -ne "$want") { throw "$what is '$is' and not '$want'" }
 }
 function Invoke-Quiet([string]$program, [string[]]$more) {
-    $words = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/REGISTRY=$place", "/PROGRAMS=`"$menu`"") + $more
+    $words = $more + @('--root', "`"$work`"", '--registry', $place, '--log', "`"$log`"", '--lang', 'en')
     $run = Start-Process -FilePath $program -ArgumentList $words -PassThru -Wait -WindowStyle Hidden
-    if ($run.ExitCode) { throw "$program ended with $($run.ExitCode). It wrote $work\log.txt" }
+    if ($run.ExitCode) { throw "$program ended with $($run.ExitCode): $(Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue)" }
 }
 # Every kind of file has an icon, and Windows itself takes it out of the program in all the sizes it shows.
 function Assert-Icons([string]$exe) {
@@ -51,13 +53,13 @@ public static int[] Look(string file, int index, int side) {
 '@
     $count = 0
     foreach ($kind in Get-ChildItem -LiteralPath $classes | Where-Object { $_.PSChildName -like 'BoltText.*' }) {
-        $place = Get-Value "$classes\$($kind.PSChildName)\DefaultIcon" ''
-        $program, $index = $place -split ',(?=-\d+$)'
+        $from = Get-Value "$classes\$($kind.PSChildName)\DefaultIcon" ''
+        $program, $index = $from -split ',(?=-\d+$)'
         Assert-Same $program $exe "The icon of $($kind.PSChildName)"
         foreach ($side in 16, 20, 24, 32, 48, 256) {
             $wide, $seen = [BoltText.Icons]::Look($exe, [int]$index, $side)
             # A page covers more than half of its picture.
-            if ($wide -ne $side -or $seen -lt $side * $side / 2) { throw "$($kind.PSChildName) has no icon of $side dots: $place, $wide wide, $seen dots" }
+            if ($wide -ne $side -or $seen -lt $side * $side / 2) { throw "$($kind.PSChildName) has no icon of $side dots: $from, $wide wide, $seen dots" }
         }
         $count++
     }
@@ -81,14 +83,27 @@ try {
     Set-ItemProperty -LiteralPath "$classes\.log\OpenWithProgids" -Name 'somebody.else' -Value ''
     New-Item -Path "$key\Environment" -Force | Out-Null
     New-ItemProperty -LiteralPath "$key\Environment" -Name Path -PropertyType ExpandString -Value '%USERPROFILE%\bin;C:\tools' | Out-Null
-    foreach ($made in "$key\RegisteredApplications", "$key\Microsoft\Windows\CurrentVersion\App Paths", "$classes\Applications") { New-Item -Path $made -Force | Out-Null }
+    $current = "$key\Microsoft\Windows\CurrentVersion"
+    foreach ($made in "$key\RegisteredApplications", "$current\App Paths", "$current\Uninstall", "$classes\Applications") { New-Item -Path $made -Force | Out-Null }
     $before = Get-Everything
 
-    # Twice: the second is an update, and with other tasks.
-    Invoke-Quiet $Setup @("/DIR=`"$folder`"", '/TASKS="texts,code,path"', "/LOG=`"$work\log.txt`"")
-    Assert-Same (Get-Value "$classes\.rs" '') 'BoltText.rs' 'The program for .rs'
-    Invoke-Quiet $Setup @("/DIR=`"$folder`"", '/TASKS="texts,path"', "/LOG=`"$work\log.txt`"")
+    # An older BoltText is there, as Inno Setup made it. A script calls the installer as it called that one, and names no choices:
+    # those of the older one stay.
     $exe = Join-Path $folder 'BoltText.exe'
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    foreach ($file in 'BoltText.exe', 'unins000.exe', 'unins000.dat') { Set-Content -LiteralPath (Join-Path $folder $file) -Value 'an older one' }
+    $inno = "$current\Uninstall\{7C0B7E55-3C0E-4C0B-9A5F-6A1F2B7D4E91}_is1"
+    New-Item -Path $inno -Force | Out-Null
+    @{ DisplayVersion = '0.4.0'; InstallLocation = "$folder\"; 'Inno Setup: Selected Tasks' = 'code' }.GetEnumerator() |
+        ForEach-Object { Set-ItemProperty -LiteralPath $inno -Name $_.Key -Value $_.Value }
+    Invoke-Quiet $Setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+    if ((Test-Path -LiteralPath $inno) -or (Test-Path -LiteralPath (Join-Path $folder 'unins000.exe'))) { throw 'The traces of Inno Setup are still there' }
+    Assert-Same (Get-Value "$classes\.rs" '') 'BoltText.rs' 'The program for .rs'
+    Assert-Same (Get-Value "$classes\.txt" '') 'txtfile' 'The program for .txt, which was not wanted,'
+    Assert-Same (Get-Value "$key\Environment" 'Path') '%USERPROFILE%\bin;C:\tools' 'The path'
+
+    # Then an update with other choices.
+    Invoke-Quiet $Setup @('--update', '--texts', 'on', '--code', 'off', '--path', 'on')
     foreach ($file in $exe, (Join-Path $folder 'LICENSE.txt'), (Join-Path $folder 'THIRD-PARTY-NOTICES.md'), (Join-Path $menu 'BoltText.lnk')) {
         if (-not (Test-Path -LiteralPath $file)) { throw "$file is missing" }
     }
@@ -100,15 +115,16 @@ try {
     Assert-Same (Get-Value "$key\BoltText\Capabilities\FileAssociations" '.rs') 'BoltText.rs' 'What Windows is told about .rs'
     Assert-Icons $exe
     Assert-Same (Get-Value "$key\Environment" 'Path') "%USERPROFILE%\bin;C:\tools;$folder" 'The path'
+    Assert-Same (Get-Value "$current\Uninstall\BoltText" 'InstallLocation') $folder 'The entry in the settings of Windows'
     $said = & $exe --version | Out-String
     if ($said -notmatch 'BoltText \d+\.\d+\.\d+') { throw "It says: $said" }
 
     # Somebody has chosen another program for one of them since.
     Set-Item -LiteralPath "$classes\.md" -Value 'another.editor'
-    Invoke-Quiet (Join-Path $folder 'unins000.exe') @()
-    # The uninstaller goes on from a copy of itself for a moment.
-    for ($n = 0; $n -lt 100 -and (Test-Path -LiteralPath $exe); $n++) { Start-Sleep -Milliseconds 100 }
-    if (Test-Path -LiteralPath $exe) { throw 'The program is still there' }
+    # As Windows does it: the installer in the folder takes that folder away, with itself in it.
+    Invoke-Quiet (Join-Path $folder 'bolttext-setup.exe') @('--uninstall', '--quiet')
+    for ($n = 0; $n -lt 100 -and (Test-Path -LiteralPath $folder); $n++) { Start-Sleep -Milliseconds 100 }
+    if (Test-Path -LiteralPath $folder) { throw "$folder is still there" }
     if (Test-Path -LiteralPath (Join-Path $menu 'BoltText.lnk')) { throw 'The shortcut is still there' }
     Assert-Same (Get-Value "$classes\.md" '') 'another.editor' 'The program for .md that somebody has chosen'
     Remove-Item -LiteralPath "$classes\.md" -Recurse
@@ -116,5 +132,5 @@ try {
     Write-Output 'It installs, updates and goes, and everything is as it was.'
 } finally {
     if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $work, $log -Recurse -Force -ErrorAction SilentlyContinue
 }

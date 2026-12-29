@@ -103,11 +103,14 @@ day=$(sed -n "s/^## \[${version//./\\.}\] - \([0-9-]*\)$/\1/p" "$root/CHANGELOG.
 sed "s/@VERSION@/$version/; s/@DATE@/${day:-$(date -u -d "@$stamp" +%F)}/" "$pack/metainfo.xml" > "$work/metainfo.xml"
 appstreamcli validate --no-net "$work/metainfo.xml"
 
-# tree <folder> [libraries]: bin, lib and share, as they stand in /usr.
+# tree <folder> <kind> [libraries]: bin, lib and share, as they stand in /usr. The kind of package stands in it, so that
+# BoltText can say how to get the next version (crates/update).
 tree() {
     local to=$1
+    mkdir -p "$to/share/bolttext"
+    echo "$2" > "$to/share/bolttext/package"
     install -Dm755 "$stage/bolttext" "$to/bin/bolttext"
-    if [ -n "${2-}" ]; then
+    if [ -n "${3-}" ]; then
         install -Dm755 -t "$to/lib/bolttext" "$stage"/lib/*
         install -Dm644 -t "$to/share/doc/bolttext" "$stage"/licenses/*
     fi
@@ -128,7 +131,7 @@ if wants appimage; then
         echo "$runtime_sum  $file" | sha256sum -c --quiet || { rm -f "$file"; stop "the AppImage's runtime is not the one that was looked at"; }
     fi
     dir=$work/AppDir
-    tree "$dir/usr" with-libraries
+    tree "$dir/usr" appimage with-libraries
     # No script of ours in between: the program itself is what starts.
     ln -s usr/bin/bolttext "$dir/AppRun"
     # The line belongs to the first part of the file, not to the action at its end.
@@ -147,7 +150,7 @@ fi
 # ---- the archive -------------------------------------------------------------------------------------------
 if wants tar; then
     dir=$work/tar/bolttext-$version
-    tree "$dir" with-libraries
+    tree "$dir" tar with-libraries
     install -m755 "$pack/install.sh" "$dir/install.sh"
     to=$out/bolttext-linux-$arch.tar.gz
     tar -C "$work/tar" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "bolttext-$version" | gzip -n9 > "$to"
@@ -159,7 +162,7 @@ fi
 # up to date by the distribution itself, so neither runs a script of ours.
 if wants deb; then
     dir=$work/deb
-    tree "$dir/usr"
+    tree "$dir/usr" deb
     mv "$dir/usr/share/doc/bolttext/LICENSE" "$dir/usr/share/doc/bolttext/copyright"
     mkdir "$dir/DEBIAN"
     cat > "$dir/DEBIAN/control" <<C
@@ -186,7 +189,7 @@ fi
 
 if wants rpm; then
     dir=$work/rpm
-    tree "$dir/files/usr"
+    tree "$dir/files/usr" rpm
     cat > "$work/bolttext.spec" <<C
 Name: bolttext
 Version: $version
@@ -204,6 +207,7 @@ in place, and the marks appear only where the cursor is.
 cp -a "$dir/files/." "%{buildroot}/"
 %files
 /usr/bin/bolttext
+/usr/share/bolttext
 /usr/share/applications/bolttext.desktop
 /usr/share/icons/hicolor/*/apps/bolttext.png
 /usr/share/metainfo/$id.metainfo.xml

@@ -6,10 +6,14 @@
 //! itself never wait for a movement: there the new state stands at once.
 //!
 //! - `touch`: the shade under the pointer
+//! - `lit`: words and signs that answer together with that shade
+//! - `glow`: the same for what is painted
 //! - `settle`: tabs that go to their new places
 //! - `regroup`: rows of a list that make room for others
 //! - `plate`: the plate under the chosen word of a few
 
+mod glow;
+mod lit;
 mod plate;
 mod regroup;
 mod settle;
@@ -21,15 +25,17 @@ use std::{
 };
 
 pub use self::{
+    glow::Glows,
+    lit::{lit, sign},
     plate::Plate,
     regroup::Regroup,
     settle::{Line, Places, Settle},
     touch::{Touch, Touched},
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, App, ElementId, IntoElement, Styled, Window,
+    Animation, AnimationExt as _, AnyElement, App, ElementId, IntoElement, ParentElement as _, Styled, Window,
     base::{Transition, TransitionId, transition},
-    ease_out_quint,
+    div, ease_in_out, ease_out_quint, px,
 };
 
 /// Milliseconds for a menu, a card, a mark that goes to its next place.
@@ -45,15 +51,36 @@ const GONE: u64 = 110;
 /// For the colours of the whole window.
 const COLOURS: u64 = 240;
 
+#[cfg(not(test))]
 static SLOWER: AtomicU32 = AtomicU32::new(1);
+#[cfg(test)]
+thread_local! {
+    /// Tests run side by side, and one that slows itself down is not to slow down the others.
+    static SLOWER: AtomicU32 = const { AtomicU32::new(1) };
+}
 
 /// Everything takes so many times as long: for looking at it picture by picture, see `drive`.
 pub fn slow_down(times: u32) {
+    #[cfg(not(test))]
     SLOWER.store(times.max(1), Ordering::Relaxed);
+    #[cfg(test)]
+    SLOWER.with(|slower| slower.store(times.max(1), Ordering::Relaxed));
 }
 
-fn time(milliseconds: u64) -> Duration {
-    Duration::from_millis(milliseconds) * SLOWER.load(Ordering::Relaxed)
+fn slower() -> u32 {
+    #[cfg(not(test))]
+    return SLOWER.load(Ordering::Relaxed);
+    #[cfg(test)]
+    SLOWER.with(|slower| slower.load(Ordering::Relaxed))
+}
+
+pub fn time(milliseconds: u64) -> Duration {
+    Duration::from_millis(milliseconds) * slower()
+}
+
+/// Seconds as they would have gone by if nothing were slowed down.
+pub fn seconds(gone: Duration) -> f32 {
+    gone.as_secs_f32() / slower() as f32
 }
 
 /// What goes away leaves evenly. With the curve of what comes it would be gone in the first moment, which looks like a cut.
@@ -94,6 +121,11 @@ pub fn gone_between(since: Instant, cx: &App) -> f32 {
     passed(since + time(MOVES / 4), SMALL, cx)
 }
 
+/// How much of its way something has gone that goes to another place since then.
+pub fn moved(since: Instant, cx: &App) -> f32 {
+    passed(since, MOVES, cx)
+}
+
 /// Whether whatever began to move then has come to its place.
 pub fn is_settled(since: Instant, cx: &App) -> bool {
     cx.reduce_motion() || since.elapsed() >= time(MOVES)
@@ -107,10 +139,36 @@ fn passed(since: Instant, takes: u64, cx: &App) -> f32 {
     ease_out_quint()(part)
 }
 
-/// Something small comes in over the text. A new `id` is a new thing.
-pub fn appear<E: Styled + IntoElement + 'static>(id: impl Into<ElementId>, what: E) -> impl IntoElement {
+/// Something small comes in over the text, from `way` points further down. A new `id` is a new thing.
+pub fn appear<E: Styled + IntoElement + 'static>(id: impl Into<ElementId>, way: f32, what: E) -> impl IntoElement {
     let comes = Animation::new(time(SMALL)).with_easing(ease_out_quint());
-    what.with_animation(id, comes, |what, part| what.opacity(part))
+    what.with_animation(id, comes, move |what, part| what.opacity(part).top(px(way * (1.0 - part))))
+}
+
+/// Something that is drawn from how far it has come, from 0 to 1, in so many milliseconds. A new `id` is a new thing.
+pub fn once(id: impl Into<ElementId>, takes: u64, draw: impl Fn(f32) -> AnyElement + 'static) -> impl IntoElement {
+    let comes = Animation::new(time(takes)).with_easing(ease_in_out);
+    div().with_animation(id, comes, move |place, part| place.child(draw(part)))
+}
+
+/// The next line of several that come in one after another.
+pub fn appear_next<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    number: usize,
+    what: E,
+) -> impl IntoElement {
+    const APART: u64 = 32;
+    let (wait, comes) = ((number as u64 * APART) as f32, SMALL as f32 * 1.6);
+    let all = Animation::new(time((wait + comes) as u64));
+    what.with_animation(id, all, move |what, part| {
+        let part = ease_out_quint()(((part * (wait + comes) - wait) / comes).clamp(0.0, 1.0));
+        what.opacity(part).top(px(7.0 * (1.0 - part)))
+    })
+}
+
+/// How much is still there of what began to go then.
+pub fn left(since: Instant) -> f32 {
+    1.0 - leaving((since.elapsed().as_secs_f32() / time(GONE).as_secs_f32()).min(1.0))
 }
 
 /// How long a question takes to come over the window, and to go.

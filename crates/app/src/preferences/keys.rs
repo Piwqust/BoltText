@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     commands::{self, COMMANDS, Command, Keys},
     i18n,
-    motion::Touched as _,
+    motion::{Touched as _, lit, sign},
 };
 
 /// What the page says under a command.
@@ -218,12 +218,10 @@ impl Preferences {
                 .items_center()
                 .justify_center()
                 .rounded(u(6.0))
-                .text_color(look.soft)
                 .cursor_pointer()
                 .touched(&look, 6.0)
-                .hover(|b| b.text_color(look.ink))
                 .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                .child(controls::plain_icon(name, 13.0))
+                .child(sign(name, 13.0, look.soft, look.ink))
         };
         let field = if recording {
             div()
@@ -275,8 +273,6 @@ impl Preferences {
             .flex()
             .justify_end()
             .gap(u(2.0))
-            .opacity(0.0)
-            .group_hover(hover.clone(), |tools| tools.opacity(1.0))
             .when(own && !recording, |tools| {
                 tools.child(small("reset", IconName::Undo2, t("Reset", "Сбросить")).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -294,8 +290,10 @@ impl Preferences {
                     },
                 )))
             });
+        let tools = div().flex_none().child(lit(tools).shows(0.0, 1.0).of(hover.clone()));
         div()
-            .group(hover)
+            .id(hover.clone())
+            .felt(hover)
             .flex()
             .flex_col()
             .rounded(u(7.0))

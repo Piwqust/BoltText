@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::{Bring, Editor, Placed, Selection};
 use crate::{
-    motion,
+    motion::{self, Touched as _, lit},
     settings::Settings,
     theme::{look, u},
 };
@@ -114,14 +114,9 @@ impl Editor {
         // On its way beside a panel the text may stand further to the left than the editor.
         let out = self.slid.min(0.0);
         // A thin line as wide as the text, or the words of the text would seem to go on from the heading.
-        let words = div()
-            .w(px(wide))
-            .h_full()
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(look.line)
-            .child(div().min_w_0().truncate().child(self.section.title.clone()));
+        let words = div().w(px(wide)).h_full().flex().items_center().border_b_1().border_color(look.line).child(
+            div().min_w_0().truncate().child(lit(self.section.title.clone()).ink(look.soft, look.ink).of("section")),
+        );
         Some(
             div()
                 .id("section")
@@ -136,9 +131,8 @@ impl Editor {
                 .bg(look.paper)
                 .opacity(share)
                 .text_size(u(12.5))
-                .text_color(look.soft)
                 .cursor_pointer()
-                .hover(|line| line.text_color(look.ink))
+                .felt("section")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.go_to_heading(goal, cx);
                     window.focus(&this.focus, cx);

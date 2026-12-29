@@ -12,7 +12,7 @@ use super::*;
 use crate::{
     controls::{hint_of, tool},
     glide::Glide,
-    motion::{Regroup, Touch},
+    motion::{Regroup, Touch, Touched as _, lit},
 };
 
 const ROW: f32 = 24.0;
@@ -141,15 +141,15 @@ impl Render for Contents {
                 let (line, current) = (heading.line, share(at));
                 let folded = all_folded.contains(&number);
                 let editor = editor.clone();
+                let group = SharedString::from(format!("heading-{number}"));
                 let title: SharedString =
                     if heading.title.is_empty() { "…".into() } else { heading.title.clone().into() };
                 div()
                     .id(("heading", number))
-                    .group("heading")
                     .relative()
                     .when(shift != 0.0, |row| row.top(u(shift * ROW)))
                     .when(seen < 1.0, |row| row.opacity(seen))
-                    .child(Touch::new([look.hover, look.pressed], 6.0).away(4.0, 0.0))
+                    .child(Touch::new([look.hover, look.pressed], 6.0).away(4.0, 0.0).named(group.clone()))
                     .when(wrap, |row| row.min_h(u(ROW)).py(u(4.0)))
                     .when(!wrap, |row| row.h(u(ROW)))
                     .w_full()
@@ -173,13 +173,13 @@ impl Render for Contents {
                             .items_center()
                             .justify_center()
                             .when(parent, |arrow| {
+                                let turned = crate::ui::arrow(("arrow", number), !folded, 12.0, window, cx);
+                                let rests = if folded { 1.0 } else { 0.0 };
                                 arrow
-                                    .when(!folded, |arrow| {
-                                        arrow.opacity(0.0).group_hover("heading", |arrow| arrow.opacity(1.0))
-                                    })
                                     .child(
-                                        crate::ui::arrow(("arrow", number), !folded, 12.0, window, cx)
-                                            .text_color(look.faint),
+                                        div()
+                                            .size(u(12.0))
+                                            .child(lit(turned.text_color(look.faint)).shows(rests, 1.0).of(group)),
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
@@ -230,7 +230,6 @@ impl Render for Contents {
             .text_size(u(12.5))
             .child(
                 div()
-                    .group("contents-header")
                     .h(u(30.0))
                     .flex_none()
                     // Where the names of the headings begin.
@@ -238,15 +237,19 @@ impl Render for Contents {
                     .pr(u(6.0))
                     .flex()
                     .items_center()
+                    .id("contents-header")
+                    .felt("contents-header")
                     .child(div().flex_1().text_size(u(12.0)).text_color(look.soft).child(t("Contents", "Оглавление")))
                     .child(
-                        div()
-                            .flex()
-                            .opacity(0.0)
-                            .group_hover("contents-header", |tools| tools.opacity(1.0))
-                            .child(header_tool("fold-all", IconName::ChevronsDownUp, FoldOutline, cx))
-                            .child(header_tool("unfold-all", IconName::ChevronsUpDown, UnfoldOutline, cx))
-                            .child(header_tool("close-contents", IconName::X, ToggleToc, cx)),
+                        div().flex_none().child(
+                            lit(div()
+                                .flex()
+                                .child(header_tool("fold-all", IconName::ChevronsDownUp, FoldOutline, cx))
+                                .child(header_tool("unfold-all", IconName::ChevronsUpDown, UnfoldOutline, cx))
+                                .child(header_tool("close-contents", IconName::X, ToggleToc, cx)))
+                            .shows(0.0, 1.0)
+                            .of("contents-header"),
+                        ),
                     ),
             )
             .child(
@@ -299,7 +302,7 @@ impl Workspace {
                 let sidebar = this.has_sidebar(window, cx);
                 let open = cx.global::<Settings>();
                 let panel = if sidebar { open.sidebar_width } else { 0.0 };
-                let strip = if sidebar || open.rail == Rail::Always { RAIL } else { 0.0 };
+                let strip = if sidebar || open.rail == Rail::Always { strip_beside(open) } else { 0.0 };
                 let left = (strip + panel) * open.interface_zoom;
                 let width = if right { f32::from(crate::frame::room(window).width) - x } else { x - left };
                 settings::adjust(cx, |s| s.toc_width = (width / s.interface_zoom).clamp(150.0, 600.0));

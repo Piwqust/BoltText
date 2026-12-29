@@ -8,7 +8,8 @@ against you is a security problem:
 - a document that makes the program write outside of where you save;
 - an exported page that runs a script the document brought along;
 - unsaved texts or settings that others on the same computer can read;
-- text that leaves the computer in any way you did not ask for.
+- text that leaves the computer in any way you did not ask for;
+- an update that is taken although it was not signed with the key of BoltText.
 
 A file that only makes BoltText crash or hang is a bug: an ordinary [issue](../../issues/new/choose) is right for it, unless
 the crash loses what was written.

@@ -170,7 +170,7 @@ impl Editor {
                     .rounded(u(6.0))
                     .bg(accent)
                     .text_color(on_accent)
-                    .hover(move |b| b.bg(accent.opacity(0.88)))
+                    .child(Touch::new([on_accent.opacity(0.12), on_accent.opacity(0.24)], 6.0))
                     .child(t("Insert", "Вставить"))
                     .on_click(cx.listener(|this, _, _, cx| this.take_size(cx))),
             );
@@ -181,7 +181,7 @@ impl Editor {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| _ = this.close_tools(cx)));
         let at = self.selection.head;
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, window, cx| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, card), move |e, own, window, cx| {
                 let target = e.window_spot(at, window, cx)?;
                 Some(beside(e.frame.bounds, target, own, (Side::Below, Along::Start, 6.0)))
             })

@@ -4,15 +4,15 @@
 #
 #   -Local         quicker to build, larger (the profile "local")
 #   -Arch arm64    for 64-bit ARM: bolttext-windows-arm64.zip and bolttext-setup-arm64.exe
-#   -NoBuild       packs the program that is already built
-#   -NoSetup       only the zip: nothing but Rust is needed for it
+#   -NoBuild       packs the program that is already built. The installer is always built
+#   -NoSetup       only the zip
 #   -Out <folder>
 #
-# The installer is made by Inno Setup 6.7 or later (https://jrsoftware.org/isdl.php). It is looked for in $env:ISCC, on the
-# PATH and where it installs itself.
+# Nothing but Rust is needed. The installer is a program of its own, crates\setup, and bolttext-pack puts the files of BoltText
+# behind its end.
 #
-# With $env:SIGN_CERTIFICATE (the path of a .pfx) and $env:SIGN_PASSWORD the program, the installer and the uninstaller are
-# signed with signtool, see docs\RELEASING.md.
+# With $env:SIGN_CERTIFICATE (the path of a .pfx) and $env:SIGN_PASSWORD the program and the installer are signed with
+# signtool, see docs\RELEASING.md.
 param(
     [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
     [switch]$Local,
@@ -38,14 +38,24 @@ function Invoke-Tool([string]$what, [string[]]$words) {
     if ($LASTEXITCODE) { throw "$what ended with $LASTEXITCODE" }
 }
 
+# ---- the signature
+$signtool = $null
+if ($env:SIGN_CERTIFICATE) {
+    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    $signtool = Get-ChildItem -Path "$kits\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+    if (-not $signtool) { throw 'signtool.exe is missing: it comes with the Windows SDK' }
+}
+function Add-Signature([string]$file) {
+    if (-not $signtool) { return }
+    # The words hold the password: a failure must not repeat them.
+    & $signtool sign /f $env:SIGN_CERTIFICATE /p $env:SIGN_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file | Out-Null
+    if ($LASTEXITCODE) { throw "$(Split-Path -Leaf $file) could not be signed" }
+}
+
 # ---- the program
 Push-Location $root
 try {
-    if (-not $NoBuild) {
-        Invoke-Tool cargo @('build', '--locked', '--profile', $suits, '--target', $triple, '-p', 'bolttext')
-    }
-    $icons = Join-Path $target 'icons'
-    if (-not $NoSetup) { Invoke-Tool cargo @('run', '--locked', '--release', '-p', 'bolttext-icons', '--', $icons) }
+    if (-not $NoBuild) { Invoke-Tool cargo @('build', '--locked', '--profile', $suits, '--target', $triple, '-p', 'bolttext') }
 } finally { Pop-Location }
 $work = Join-Path $target "package-$Arch"
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
@@ -55,18 +65,7 @@ $exe = Join-Path $inside 'bolttext.exe'
 Copy-Item -LiteralPath (Join-Path $target "$triple\$suits\bolttext.exe") -Destination $exe
 $has = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if ($has -notlike "$version*") { throw "The program is of version $has, and Cargo.toml says $version" }
-
-# ---- the signature
-$sign = $null
-if ($env:SIGN_CERTIFICATE) {
-    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-    $signtool = Get-ChildItem -Path "$kits\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
-    if (-not $signtool) { throw 'signtool.exe is missing: it comes with the Windows SDK' }
-    $sign = @('sign', '/f', $env:SIGN_CERTIFICATE, '/p', $env:SIGN_PASSWORD, '/fd', 'SHA256', '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256')
-    # The words hold the password: a failure must not repeat them.
-    & $signtool @sign $exe | Out-Null
-    if ($LASTEXITCODE) { throw 'The program could not be signed' }
-}
+Add-Signature $exe
 
 # ---- the zip
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $inside 'LICENSE.txt')
@@ -78,20 +77,30 @@ Write-Output "$zip  $([math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1
 if ($NoSetup) { return }
 
 # ---- the installer
-$places = @($env:ISCC, (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source))
-$places += foreach ($base in ${env:ProgramFiles(x86)}, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs')) { Join-Path $base 'Inno Setup 6\ISCC.exe' }
-$iscc = $places | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-if (-not $iscc) { throw 'Inno Setup 6 is missing: https://jrsoftware.org/isdl.php. Or give -NoSetup' }
-$name = if ($Arch -eq 'x64') { 'bolttext-setup' } else { "bolttext-setup-$Arch" }
-$suited = if ($Arch -eq 'x64') { 'x64compatible' } else { 'arm64' }
-$words = @('/Q', "/DVersion=$version", "/DExe=$exe", "/DIcon=$(Join-Path $icons 'bolttext.ico')", "/DNotices=$notices", "/DArch=$suited", "/DName=$name", "/O$Out")
-if ($sign) {
-    # Inno Setup wants its quotes as $q and puts the file in place of $f.
-    $quoted = ($sign | ForEach-Object { if ($_ -match '[\s\\]') { "`$q$_`$q" } else { $_ } }) -join ' '
-    $words += '/DSign', "/Ssign=`$q$signtool`$q $quoted `$f"
-}
-$words += Join-Path $PSScriptRoot 'setup.iss'
-& $iscc @words
-if ($LASTEXITCODE) { throw 'Inno Setup could not make the installer' }
-$setup = Join-Path $Out "$name.exe"
-Write-Output "$setup  $([math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 1)) MB"
+$suitsSetup = if ($Local) { 'local' } else { 'setup' }
+$own = ((& rustc -vV) -match '^host: ') -replace '^host: ', ''
+$setup = @('build', '--locked', '--profile', $suitsSetup, '-p', 'bolttext-setup')
+Push-Location $root
+try {
+    if ("$own" -eq $triple) {
+        Invoke-Tool cargo ($setup + @('--bins', '--target', $triple))
+    } else {
+        # The installer is for another computer, and what packs it runs on this one.
+        Invoke-Tool cargo ($setup + @('--bin', 'bolttext-setup', '--target', $triple))
+        Invoke-Tool cargo ($setup + @('--bin', 'bolttext-pack', '--target', "$own"))
+    }
+} finally { Pop-Location }
+# As the files will be called.
+$files = Join-Path $work 'files'
+New-Item -ItemType Directory -Force -Path $files | Out-Null
+Copy-Item -LiteralPath $exe -Destination (Join-Path $files 'BoltText.exe')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'types.txt') -Destination $files
+Copy-Item -LiteralPath (Join-Path $inside 'LICENSE.txt') -Destination $files
+Copy-Item -LiteralPath $notices -Destination $files
+$name = if ($Arch -eq 'x64') { 'bolttext-setup.exe' } else { "bolttext-setup-$Arch.exe" }
+$made = Join-Path $Out $name
+$level = if ($Local) { '3' } else { '19' }
+$words = @('--setup', (Join-Path $target "$triple\$suitsSetup\bolttext-setup.exe"), '--out', $made, '--version', $version, '--level', $level)
+$words += 'BoltText.exe', 'types.txt', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md' | ForEach-Object { Join-Path $files $_ }
+Invoke-Tool (Join-Path $target "$own\$suitsSetup\bolttext-pack.exe") $words
+Add-Signature $made

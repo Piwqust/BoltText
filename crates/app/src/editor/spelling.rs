@@ -145,7 +145,7 @@ impl Editor {
         // A word is not wrong while it is being written.
         let caret = self.selection.is_empty().then_some(self.selection.head);
         wrong.retain(|word| caret.is_none_or(|at| at < word.start || at > word.end));
-        wrong.iter().flat_map(|word| self.strips(word, false, height, window, cx)).collect()
+        wrong.iter().flat_map(|word| self.strips(word, height, window, cx)).collect()
     }
 
     /// The mistake the caret stands in.

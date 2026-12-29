@@ -20,23 +20,23 @@ fn seen(desk: &mut Desk<'_>) -> String {
 }
 
 impl Desk<'_> {
-    fn mouse(&mut self, event: impl InputEvent) {
+    pub(super) fn mouse(&mut self, event: impl InputEvent) {
         let event = event.to_platform_input();
         self.cx.update_window(self.window, |_, window, cx| window.dispatch_event(event, cx)).expect("the window");
         self.settle();
     }
 
-    fn mouse_down(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
+    pub(super) fn mouse_down(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
         self.mouse(MouseMoveEvent { position, pressed_button: None, modifiers });
         let button = MouseButton::Left;
         self.mouse(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false });
     }
 
-    fn mouse_move(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
+    pub(super) fn mouse_move(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
         self.mouse(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers });
     }
 
-    fn mouse_up(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
+    pub(super) fn mouse_up(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
         self.mouse(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 });
     }
 

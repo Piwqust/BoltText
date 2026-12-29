@@ -44,7 +44,7 @@ impl Desk<'_> {
             let objects = layout.blocks.iter().flat_map(|b| &b.rows).flat_map(|r| r.objects());
             let name = |thing: &Thing| match thing {
                 Thing::Formula(..) => "formula",
-                Thing::Picture(..) => "picture",
+                Thing::Picture(..) | Thing::Sketch(..) => "picture",
                 Thing::Frame { .. } => "frame",
                 Thing::Break => "break",
                 Thing::Strut => "strut",
@@ -591,4 +591,55 @@ async fn all_but_one_paragraph_is_dim(cx: &mut TestAppContext) {
     assert_eq!(bright(&mut desk), [5]);
     desk.press("enter");
     assert_eq!(bright(&mut desk), [7]);
+}
+
+/// The colour lets through what lies under it: where two pieces lay over each other it was darker, and between others there
+/// was a gap.
+#[gpui_kit::test]
+async fn what_is_selected_is_one_figure(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    let text =
+        "# Раз\n\nтекст\nещё\n\n\n- пункт\n- пункт\n\n| а | б |\n| - | - |\n| 1 | 2 |\n\n[TOC]\n\n## Два\n\nконец";
+    desk.new_page(text);
+    let (rows, lines, entries) = desk.look(|editor, window, cx| {
+        let height = f32::from(editor.frame.bounds.size.height);
+        let rows = editor.figure(&(0..text.len()), height, window, cx).rows().to_vec();
+        let seen = editor.frame.lines.iter().filter(|line| line.layout.height > 0.0).count();
+        let contents = &editor.frame.lines.iter().find(|line| line.number == 13).expect("the contents").layout;
+        (rows, seen, contents.rows(0..5, true)[0])
+    });
+    assert_eq!(rows.len(), lines, "every line is one row, a table row with its cells too");
+    for pair in rows.windows(2) {
+        assert_eq!(pair[0].y + pair[0].h, pair[1].y, "{pair:?}");
+    }
+    let row = rows[0].h;
+    assert!(entries.h > row, "with the contents all their entries are selected: {entries:?}");
+}
+
+/// What stands under a section follows its edge, and comes to rest where it is laid out.
+#[gpui_kit::test]
+async fn a_section_folds_like_a_curtain(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("# Раз\n\nтекст\n\nещё\n\n# Два\n\nконец").press("ctrl-end");
+    let at_rest = desk.look(|editor, _, cx| editor.bands_now(600.0, cx));
+    assert_eq!(at_rest.1, [(0..at_rest.0.len(), None)]);
+    crate::motion::slow_down(20);
+    desk.look(|editor, _, cx| editor.toggle_fold(0, cx));
+    let (places, bands) = desk.look(|editor, _, cx| editor.bands_now(600.0, cx));
+    let [(head, None), (section, Some((top, edge))), (after, Some((from, _)))] = &bands[..] else {
+        panic!("{bands:?}")
+    };
+    assert_eq!((head.clone(), section.len(), edge), (0..1, 5, from), "{bands:?}");
+    assert!(top < edge && places[after.start] >= *edge - 1.0, "the next heading stands under the edge: {places:?}");
+    assert!(
+        places[section.clone()].iter().zip(&at_rest.0[1..]).all(|(now, was)| now == was),
+        "the section stands still"
+    );
+    // Opened again on the way it turns round, and in the end nothing is left of all that.
+    desk.look(|editor, _, cx| editor.toggle_fold(0, cx));
+    crate::motion::slow_down(1);
+    std::thread::sleep(std::time::Duration::from_millis(230));
+    assert_eq!(desk.look(|editor, _, cx| editor.bands_now(600.0, cx)), at_rest);
 }

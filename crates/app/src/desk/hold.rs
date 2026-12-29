@@ -71,6 +71,12 @@ impl Hold {
         &self.folder
     }
 
+    /// Another program may have the folder from now on.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn let_go(&mut self) {
+        self._lock = None;
+    }
+
     pub fn is_apart(&self) -> bool {
         self.apart
     }

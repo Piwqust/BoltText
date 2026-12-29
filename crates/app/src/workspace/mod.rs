@@ -6,6 +6,7 @@
 //! - `files`, `reading`, `keeping`, `export`: opening, saving, what is written down for the next time
 
 mod ask;
+mod dropping;
 mod export;
 mod files;
 mod find_bar;
@@ -71,6 +72,7 @@ use crate::{
     editor::{Editor, EditorEvent},
     hex::HexView,
     i18n::{self, quoted, t},
+    light::{Light, Spot},
     motion, page_icon,
     palette::{Choice, Mode, Palette, PaletteEvent, What},
     picture::{self, PictureView},
@@ -134,6 +136,8 @@ actions!(
         ShowFiles,
         ToggleTabBar,
         ToggleToc,
+        ToggleIcons,
+        ToggleHandles,
         ReloadImages,
         ToggleWrap,
         ToggleNumbers,
@@ -163,6 +167,7 @@ actions!(
         GoToHeading,
         ShowLinksHere,
         PickLanguage,
+        TurnIntoMarkdown,
         LayOutJson,
         JsonInOneLine,
         PickCharset,
@@ -176,6 +181,7 @@ actions!(
         ShowKeys,
         OpenSettingsFile,
         ShowNews,
+        CheckForUpdates,
         ReportProblem,
         About,
         ShowMenu,
@@ -298,6 +304,8 @@ pub struct Workspace {
     last_find: Option<Query>,
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<Entity<PopupMenu>>,
+    /// It was open when its button was pressed.
+    menu_pressed: bool,
     /// A picture of the text that is looked at alone.
     viewer: Option<(Entity<PictureView>, Subscription)>,
     gallery: Option<(Entity<Gallery>, Subscription)>,
@@ -333,6 +341,14 @@ pub struct Workspace {
     called: std::cell::RefCell<String>,
     /// What the counter in the title counts, and the card under it.
     counts: title::Counts,
+    /// What becomes of the files that are carried over the page just now.
+    dropping: Option<SharedString>,
+    /// The light of an update, while it lasts.
+    light: Option<Entity<Light>>,
+    /// Where the button of an update is, if there is one.
+    offer_at: Rc<std::cell::Cell<Option<Spot>>>,
+    /// The pointer is on it.
+    on_offer: bool,
     _watch: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -398,6 +414,7 @@ impl Workspace {
             closed: Vec::new(),
             sidebar,
             coming: rail::Coming::default(),
+            menu_pressed: false,
             contents,
             find: None,
             last_find: None,
@@ -423,8 +440,64 @@ impl Workspace {
             on_top: false,
             called: Default::default(),
             counts: title::Counts::default(),
+            dropping: None,
+            light: None,
+            offer_at: Default::default(),
+            on_offer: false,
             _watch: watch,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// Lets a light shine over the whole window.
+    pub fn shine(&mut self, light: Light, cx: &mut Context<Self>) {
+        self.light = Some(cx.new(|_| light));
+        cx.notify();
+    }
+
+    /// The button of an update glows up. This is over when it has begun.
+    pub fn glow(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+        if self.light(cx).is_some() || cx.reduce_motion() {
+            return gpui_kit::Task::ready(());
+        }
+        let button = self.offer_at.get();
+        #[cfg(windows)]
+        {
+            // The next program gets a picture of the window without the light. It is not waited for longer than a hand notices.
+            const LONGEST: Duration = Duration::from_millis(60);
+            let hwnd = crate::win::handle(window);
+            cx.spawn(async move |this, cx| {
+                let own = desk::leave::in_time(LONGEST, cx, move || crate::win::pixels(hwnd)).await.flatten();
+                let _ = this.update(cx, |this, cx| this.shine(Light::glows(button, own), cx));
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            self.shine(Light::glows(button, None), cx);
+            gpui_kit::Task::ready(())
+        }
+    }
+
+    /// Where the button of an update is.
+    pub fn offer_place(&self) -> Option<Spot> {
+        self.offer_at.get()
+    }
+
+    pub fn light(&self, cx: &App) -> Option<Entity<Light>> {
+        self.light.clone().filter(|light| !light.read(cx).is_over())
+    }
+
+    pub fn burst(&mut self, cx: &mut Context<Self>) {
+        if let Some(light) = &self.light {
+            light.update(cx, |light, cx| light.burst(cx));
+        }
+    }
+
+    /// Nothing comes of it.
+    pub fn ebb(&mut self, cx: &mut Context<Self>) {
+        if let Some(light) = &self.light {
+            light.update(cx, |light, cx| light.ebb(cx));
         }
     }
 
@@ -450,6 +523,11 @@ impl Workspace {
 
     pub fn is_opening(&self) -> bool {
         self.opening.is_some()
+    }
+
+    /// There is a text to be seen, and it is not here yet: a file that is being opened, or the one in front of the last time.
+    pub fn waits_for_text(&self) -> bool {
+        self.opening.is_some() || self.tabs.is_empty() && !self.pending.is_empty()
     }
 
     /// Only the beginning of the file in front is here so far.
@@ -684,7 +762,7 @@ mod tests {
             let of = |panel, themes, contents| this.divide(panel, themes, contents, window, cx);
             let (alone, panel, themes) = (of(false, false, true), of(true, false, true), of(false, true, true));
             assert_eq!((alone.left, alone.right), (0.0, width));
-            assert_eq!((panel.left, panel.right), (RAIL + Settings::default().sidebar_width, width));
+            assert_eq!((panel.left, panel.right), (Settings::default().sidebar_width, width));
             assert_eq!((themes.left, themes.right), (0.0, width - gallery::size(width).1));
             assert!(panel.text > alone.text && themes.text <= alone.text);
             // At the first moment all of it is where it was, and in the end where it belongs.
@@ -789,6 +867,11 @@ const TABS: f32 = 31.0;
 const STATUS: f32 = 25.0;
 /// The strip with the large icons.
 const RAIL: f32 = 42.0;
+/// How much of the window the strip takes beside the open panel.
+fn strip_beside(settings: &Settings) -> f32 {
+    if settings.rail == Rail::Bottom { 0.0 } else { RAIL }
+}
+
 /// The text keeps so much when the themes come beside it.
 const LEAST: f32 = 340.0;
 
@@ -838,7 +921,7 @@ impl Workspace {
     fn has_sidebar(&self, window: &Window, cx: &App) -> bool {
         let settings = cx.global::<Settings>();
         let width = f32::from(crate::frame::room(window).width) / settings.interface_zoom;
-        let left = width - RAIL - settings.sidebar_width - gallery::size(width).1;
+        let left = width - strip_beside(settings) - settings.sidebar_width - gallery::size(width).1;
         settings.sidebar && (self.gallery.is_none() || left >= LEAST)
     }
 
@@ -848,7 +931,7 @@ impl Workspace {
         let zoom = settings.interface_zoom;
         let width = f32::from(crate::frame::room(window).width);
         // The strip of icons stands beside the panel, and by itself only for those who want it there.
-        let strip = if panel || settings.rail == Rail::Always { RAIL * zoom } else { 0.0 };
+        let strip = if panel || settings.rail == Rail::Always { strip_beside(settings) * zoom } else { 0.0 };
         let left = strip + if panel { settings.sidebar_width * zoom } else { 0.0 };
         // The themes stand beside the text too: it is what they are judged by. Where they would leave too little of it they
         // lie over it.
@@ -926,6 +1009,7 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .key_context("BoltText");
         let is_text = self.editor().is_some();
+        let dropping = self.drop_layer(window, cx);
         let page = self.page(cx);
         // What lies over the window, or is on its way out.
         let viewer = motion::over("viewer", self.viewer.as_ref().map(|viewer| viewer.0.clone()), window, cx);
@@ -935,6 +1019,9 @@ impl Render for Workspace {
         let row = if self.is_in_use() { row } else { f32::from(self.has_tab_row(cx) as u8) };
         let lift = u(TABS).to_pixels(window.rem_size()) * if self.has_tab_row(cx) { row - 1.0 } else { row };
         let room = (now.right - now.left) / zoom;
+        // The icons in the line at the bottom. When the panel comes they are under it, and the words go to the left.
+        let at_the_bottom = settings.rail == Rail::Bottom;
+        let icons = if at_the_bottom { rail::ACROSS * (1.0 - panel) } else { 0.0 };
         if let Some(find) = &self.find {
             find.update(cx, |find, _| find.set_room(now.room / zoom));
         }
@@ -970,7 +1057,7 @@ impl Render for Workspace {
                                     .h_full()
                                     // A text on its way may still stand where the panel is going to be.
                                     .when(!is_moving, |page| page.overflow_hidden())
-                                    .drag_over::<ExternalPaths>(move |style, _, _, cx| style.bg(theme::look(cx).hover))
+                                    .on_drag_move(cx.listener(|this, event, _, cx| this.carried_over(event, cx)))
                                     .child(
                                         div()
                                             .relative()
@@ -978,6 +1065,7 @@ impl Render for Workspace {
                                             .when(is_moving && !is_text, |page| page.left(px(slide.text)))
                                             .child(page),
                                     )
+                                    .children(dropping)
                                     .children(find.map(|find| {
                                         // In a narrow window it takes what there is.
                                         let edge = u(if room < 480.0 { 10.0 } else { 20.0 });
@@ -992,13 +1080,17 @@ impl Render for Workspace {
                     ),
             )
             .children(self.strip(cx))
-            .child(self.status_bar(room, slide, cx));
+            .child(self.status_bar(room, slide, icons, window, cx));
         // They are still seen while they go.
         if themes || gallery == 0.0 {
             self.going = None;
         }
         let shown_themes = self.gallery.as_ref().map(|(gallery, _)| gallery.clone()).or_else(|| self.going.clone());
         let gallery_width = gallery::size(f32::from(crate::frame::room(window).width) / zoom).1 * zoom;
+        if self.light.as_ref().is_some_and(|light| light.read(cx).is_over()) {
+            self.light = None;
+        }
+        let light = self.light.clone();
         menu::listen(root, cx)
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 if event.modifiers.secondary(cx) && this.editor().is_some() {
@@ -1012,6 +1104,7 @@ impl Render for Workspace {
             .children(self.side_of_window(panel, shown, &settings, cx))
             .when(open, |root| root.child(self.sidebar_edge(now.left, cx)))
             .when(!beside && settings.rail == Rail::Edge, |root| root.child(self.coming_rail(shown, window, cx)))
+            .when(at_the_bottom, |root| root.child(self.icons_at_the_bottom(shown, cx)))
             .children(viewer.map(|viewer| {
                 let over = div().absolute().top(u(TITLE)).left_0().right_0().bottom_0().opacity(viewer.part);
                 let gone = viewer.leaves.then(|| div().absolute().inset_0().occlude());
@@ -1048,5 +1141,7 @@ impl Render for Workspace {
                         menu::floating(palette.part, palette.leaves, palette.what).shadow(look.shadow_of(palette.part)),
                     ))
             }))
+            // Over all that, and over the menus too.
+            .children(light.map(|light| gpui_kit::deferred(div().absolute().inset_0().child(light)).with_priority(9)))
     }
 }

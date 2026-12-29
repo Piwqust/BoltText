@@ -1,7 +1,8 @@
 #!/bin/bash
-# Builds BoltText.app on a Mac, for Apple silicon and Intel in one, and the disk image people download.
+# Builds BoltText.app on a Mac, for Apple silicon and Intel in one, the disk image people download, and the archive a BoltText
+# that is installed already fetches for itself (crates/update).
 #
-#   packaging/macos/build.sh                 # dist/macos/BoltText.app and dist/macos/bolttext-macos-universal.dmg
+#   packaging/macos/build.sh                 # dist/macos/BoltText.app, bolttext-macos-universal.dmg, bolttext-update-macos.tar.xz
 #   packaging/macos/build.sh --here          # only for this Mac's processor, and no disk image: for a look
 #   packaging/macos/build.sh --local         # quicker to build, larger (the profile "local")
 #   packaging/macos/build.sh --no-build      # packs the program that is already built
@@ -95,6 +96,15 @@ rm -rf "$out/BoltText.app"
 ditto "$app" "$out/BoltText.app"
 say "$out/BoltText.app: $(lipo -archs "$app/Contents/MacOS/bolttext"), $(du -sh "$out/BoltText.app" | cut -f1)"
 [ -n "$universal" ] || exit 0
+
+# ---- for a BoltText that is installed --------------------------------------------------------------
+# Not the disk image: that would have to be mounted.
+pack=$out/bolttext-update-macos.tar.xz
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$work/image" -cJf "$pack" BoltText.app
+mkdir "$work/look"
+tar -C "$work/look" -xf "$pack"
+codesign --verify --strict --deep "$work/look/BoltText.app"
+say "$pack  $(du -h "$pack" | cut -f1)"
 
 # ---- the disk image ------------------------------------------------------------------------------
 ln -s /Applications "$work/image/Applications"

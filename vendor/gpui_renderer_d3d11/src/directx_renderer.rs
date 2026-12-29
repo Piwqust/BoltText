@@ -95,6 +95,8 @@ pub struct D3D11Renderer {
 
     /// BoltText: the screen still shows the stand-in's last frame, the graphics card has not drawn one.
     shows_stand_in: bool,
+    /// BoltText: what the light of an update needs, while there is one.
+    update_light: Option<crate::update_light::Light>,
 }
 
 /// Direct3D objects
@@ -248,6 +250,7 @@ impl D3D11Renderer {
             height: 1,
             skip_draws: false,
             shows_stand_in: false,
+            update_light: None,
         })
     }
 
@@ -350,6 +353,7 @@ impl D3D11Renderer {
         if let Some(devices) = &mut self.devices {
             devices.is_stand_in = false;
         }
+        crate::SETTLED.store(true, Ordering::Release);
     }
 
     /// BoltText: from the stand-in to the graphics card. Unlike a lost device the old one still works:
@@ -368,6 +372,7 @@ impl D3D11Renderer {
         self.pipelines = pipelines;
         self.skip_draws = true;
         self.shows_stand_in = true;
+        self.update_light = None;
         Ok(())
     }
 
@@ -403,6 +408,8 @@ impl D3D11Renderer {
         }
         composition.set_swap_chain(&resources.swap_chain)?;
         self.shows_stand_in = false;
+        crate::CARD.store(true, Ordering::Release);
+        crate::SETTLED.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -476,6 +483,7 @@ impl D3D11Renderer {
         self.globals = globals;
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
+        self.update_light = None;
         self.skip_draws = true;
         Ok(())
     }
@@ -492,7 +500,28 @@ impl D3D11Renderer {
             return Ok(());
         }
         self.render(scene, background_appearance)?;
+        self.draw_update_light().log_err();
         self.present()
+    }
+
+    /// BoltText: over the finished frame, see `update_light`.
+    fn draw_update_light(&mut self) -> Result<()> {
+        use shader_resources::{ShaderModule::UpdateLight, ShaderStage::*, update_light_passes};
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let target = resources.render_target.as_ref().context("render target missing")?;
+        let view = resources.render_target_view.as_ref().context("render target view missing")?;
+        crate::update_light::draw(
+            &mut self.update_light,
+            self.hwnd.0 as isize,
+            (&devices.device, &devices.device_context),
+            (target, view),
+            &self.globals.sampler,
+            || {
+                let [ink, rays, glow] = update_light_passes();
+                Ok((shader_bytes(UpdateLight, Vertex)?, [ink, rays, shader_bytes(UpdateLight, Fragment)?, glow]))
+            },
+        )
     }
 
     /// Clear the render target for `background_appearance` and encode every
@@ -1865,6 +1894,7 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        UpdateLight,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1877,6 +1907,15 @@ pub(crate) mod shader_resources {
         ($name:literal) => {
             include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".cso"))
         };
+    }
+
+    /// BoltText: what comes before and after the light of an update.
+    pub(crate) fn update_light_passes() -> [&'static [u8]; 3] {
+        [
+            compiled_shader!("update_light_ink_ps"),
+            compiled_shader!("update_light_rays_ps"),
+            compiled_shader!("update_light_glow_ps"),
+        ]
     }
 
     pub(crate) fn shader_bytes(module: ShaderModule, stage: ShaderStage) -> Result<&'static [u8]> {
@@ -1909,6 +1948,8 @@ pub(crate) mod shader_resources {
             (ShaderModule::PolychromeSprite, ShaderStage::Fragment) => {
                 compiled_shader!("polychrome_sprite_ps")
             }
+            (ShaderModule::UpdateLight, ShaderStage::Vertex) => compiled_shader!("update_light_vs"),
+            (ShaderModule::UpdateLight, ShaderStage::Fragment) => compiled_shader!("update_light_ps"),
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.
         anyhow::ensure!(

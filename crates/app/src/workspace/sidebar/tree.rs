@@ -686,9 +686,9 @@ impl Sidebar {
         } else {
             current.then_some(look.pressed)
         };
+        let group = SharedString::from(row.path.display().to_string());
         let line = div()
-            .id(SharedString::from(row.path.display().to_string()))
-            .group("tree-row")
+            .id(group.clone())
             .relative()
             .h(u(ROW))
             .w_full()
@@ -700,7 +700,7 @@ impl Sidebar {
             .text_color(if current { look.ink } else { quiet(&look) })
             .when(shift != 0.0, |line| line.top(u(shift * ROW)))
             .when(seen < 1.0, |line| line.opacity(seen))
-            .child(ground(chosen_ground, &look))
+            .child(ground(chosen_ground, &look).named(group.clone()))
             .when(row.kind == Kind::Root, |line| line.font_weight(FontWeight::MEDIUM).text_color(look.ink))
             .when(cut, |line| line.opacity(0.5))
             .child(sign)
@@ -708,32 +708,28 @@ impl Sidebar {
         let line = line.when(row.kind == Kind::Root, |line| {
             let (file, folder, root) = (path.clone(), path.clone(), path.clone());
             let passing = self.tree.is_passing(&path);
-            line.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .opacity(0.0)
-                    .group_hover("tree-row", |tools| tools.opacity(1.0))
-                    .child(small_tool("new-file", IconName::FilePlus, t("New file", "Новый файл"), cx, {
-                        move |this, window, cx| this.name(file.clone(), What::NewFile, window, cx)
-                    }))
-                    .child(small_tool(
-                        "new-folder",
-                        IconName::FolderPlus,
-                        t("New folder", "Новая папка"),
+            let tools = div()
+                .flex()
+                .child(small_tool("new-file", IconName::FilePlus, t("New file", "Новый файл"), cx, {
+                    move |this, window, cx| this.name(file.clone(), What::NewFile, window, cx)
+                }))
+                .child(small_tool(
+                    "new-folder",
+                    IconName::FolderPlus,
+                    t("New folder", "Новая папка"),
+                    cx,
+                    move |this, window, cx| this.name(folder.clone(), What::NewFolder, window, cx),
+                ))
+                .when(!passing, |tools| {
+                    tools.child(small_tool(
+                        "close-root",
+                        IconName::X,
+                        t("Close the folder", "Закрыть папку"),
                         cx,
-                        move |this, window, cx| this.name(folder.clone(), What::NewFolder, window, cx),
+                        move |this, _, cx| this.let_go(&root, cx),
                     ))
-                    .when(!passing, |tools| {
-                        tools.child(small_tool(
-                            "close-root",
-                            IconName::X,
-                            t("Close the folder", "Закрыть папку"),
-                            cx,
-                            move |this, _, cx| this.let_go(&root, cx),
-                        ))
-                    }),
-            )
+                });
+            line.child(div().flex_none().child(lit(tools).shows(0.0, 1.0).of(group)))
         });
         // Only a name that is cut off needs one, and not over an open menu.
         let room = cx.global::<Settings>().sidebar_width - 12.0 - depth as f32 * 13.0 - 28.0;
@@ -829,19 +825,13 @@ impl MenuOf {
         })
         .detach();
         // The same as with the key, which stands beside it.
-        let keyed = |label: &'static str, key: &str, idle: bool, action: Box<dyn gpui_kit::Action>| {
-            menu::row(
-                label,
-                commands::written(&commands::here(key)),
-                menu::Mark::None,
-                idle,
-                action,
-                self.focus.clone(),
-            )
+        let keyed = |label: &'static str, sign, key: &str, idle: bool, action: Box<dyn gpui_kit::Action>| {
+            let row = menu::Row::new(label, menu::Sign::Icon(sign)).key(commands::written(&commands::here(key)));
+            row.idle(idle).does(action, self.focus.clone())
         };
-        let item = |label: &'static str, act: fn(&mut Sidebar, PathBuf, &mut Window, &mut Context<Sidebar>)| {
+        let item = |label: &'static str, sign, act: fn(&mut Sidebar, PathBuf, &mut Window, &mut Context<Sidebar>)| {
             let (view, path) = (view.clone(), self.path.clone());
-            menu::plain_row(label, false).on_click(move |_, window, cx| {
+            menu::Row::new(label, menu::Sign::Icon(sign)).item().on_click(move |_, window, cx| {
                 let (view, path) = (view.clone(), path.clone());
                 // After the menu has given the focus back.
                 window.defer(cx, move |window, cx| {
@@ -850,46 +840,55 @@ impl MenuOf {
             })
         };
         let reveal =
-            item(t("Show in folder", "Показать в папке"), |_, path, _, cx| cx.reveal_path(&path));
-        let copy_path = item(t("Copy path", "Скопировать путь"), |_, path, _, cx| {
+            item(t("Show in folder", "Показать в папке"), IconName::ExternalLink, |_, path, _, cx| {
+                cx.reveal_path(&path)
+            });
+        let copy_path = item(t("Copy path", "Скопировать путь"), IconName::Copy, |_, path, _, cx| {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.display().to_string()))
         });
-        let away = item(t("Remove from the panel", "Убрать из панели"), |this, path, _, cx| {
-            this.let_go(&path, cx)
-        });
+        let away = item(
+            t("Remove from the panel", "Убрать из панели"),
+            IconName::FolderX,
+            |this, path, _, cx| this.let_go(&path, cx),
+        );
         if self.kind == Kind::Lost {
-            let again = item(t("Try again", "Попробовать снова"), |this, _, _, cx| this.refresh(cx));
+            let again =
+                item(t("Try again", "Попробовать снова"), IconName::RefreshCw, |this, _, _, cx| {
+                    this.refresh(cx)
+                });
             return menu.item(again).separator().item(copy_path).item(away);
         }
         let menu = if self.kind == Kind::File {
-            menu.item(keyed(t("Open", "Открыть"), "enter", false, Box::new(Press))).separator()
+            menu.item(keyed(t("Open", "Открыть"), IconName::File, "enter", false, Box::new(Press))).separator()
         } else {
             menu
         };
         let menu = menu
-            .item(item(t("New file", "Новый файл"), |this, path, window, cx| {
+            .item(item(t("New file", "Новый файл"), IconName::FilePlus, |this, path, window, cx| {
                 let folder = this.folder_of(&path);
                 this.name(folder, What::NewFile, window, cx)
             }))
-            .item(item(t("New folder", "Новая папка"), |this, path, window, cx| {
+            .item(item(t("New folder", "Новая папка"), IconName::FolderPlus, |this, path, window, cx| {
                 let folder = this.folder_of(&path);
                 this.name(folder, What::NewFolder, window, cx)
             }))
             .separator();
-        let paste = keyed(t("Paste", "Вставить"), "ctrl-v", !self.can_paste, Box::new(Paste));
+        let paste = keyed(t("Paste", "Вставить"), IconName::ClipboardPaste, "ctrl-v", !self.can_paste, Box::new(Paste));
         if self.kind == Kind::Root {
-            let stay = item(t("Pin this folder", "Закрепить эту папку"), |this, path, _, cx| {
-                this.set_roots(vec![path], cx)
-            });
+            let stay = item(
+                t("Pin this folder", "Закрепить эту папку"),
+                IconName::Pin,
+                |this, path, _, cx| this.set_roots(vec![path], cx),
+            );
             let last = if self.passing { stay } else { away };
             return menu.item(paste).separator().item(copy_path).item(reveal).separator().item(last);
         }
-        menu.item(keyed(t("Cut", "Вырезать"), "ctrl-x", false, Box::new(Cut)))
-            .item(keyed(t("Copy", "Копировать"), "ctrl-c", false, Box::new(Copy)))
+        menu.item(keyed(t("Cut", "Вырезать"), IconName::Scissors, "ctrl-x", false, Box::new(Cut)))
+            .item(keyed(t("Copy", "Копировать"), IconName::Copy, "ctrl-c", false, Box::new(Copy)))
             .item(paste)
             .separator()
-            .item(keyed(t("Rename", "Переименовать"), "f2", false, Box::new(Rename)))
-            .item(keyed(t("Delete", "Удалить"), "delete", false, Box::new(Remove)))
+            .item(keyed(t("Rename", "Переименовать"), IconName::PencilLine, "f2", false, Box::new(Rename)))
+            .item(keyed(t("Delete", "Удалить"), IconName::Trash, "delete", false, Box::new(Remove)))
             .separator()
             .item(copy_path)
             .item(reveal)

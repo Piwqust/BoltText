@@ -4,7 +4,7 @@
 use bolttext_core::{Selection, buffer::Lines as _};
 use gpui_kit::{Context, Pixels, Point, Window, point, px};
 
-use super::{Drag, Editor, EditorEvent, layout::Rect};
+use super::{Drag, Editor, EditorEvent, layout::Rect, shape::Figure};
 use crate::{motion, settings::Settings};
 
 const NAMES: [&str; 2] = ["start-of-selection", "end-of-selection"];
@@ -26,18 +26,21 @@ pub(super) struct Ends {
     under: Option<usize>,
     /// How far the hand is from the place it pulls.
     pub grip: Point<Pixels>,
+    /// The hand holds one of them.
+    held: bool,
 }
 
 impl Editor {
-    /// Where they stand. `strips`: what is selected as it is drawn. `left`: where the column of text begins.
+    /// Where they stand. `left`: where the column of text begins.
     pub(super) fn place_ends(
         &mut self,
-        strips: &[Rect],
+        selected: &Figure,
         left: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<End> {
         self.ends.places = [None; 2];
+        self.ends.held &= self.drag.is_some();
         let settings = cx.global::<Settings>();
         let (wanted, zoom) = (settings.selection_ends, settings.interface_zoom);
         // Several selections at once would be a forest of them.
@@ -49,13 +52,15 @@ impl Editor {
         // What goes as far as the end of a line ends there, and not before the next one.
         let last = self.rope().line_of(range.end);
         let last = if last > first && self.rope().line_range(last).start == range.end { last - 1 } else { last };
+        // They come out of the selection once the hand has let go of it.
+        let whole = motion::share("ends-there", self.drag.is_none() || self.ends.held, window, cx);
         let mut all = Vec::new();
-        for (n, line, strip) in [(0, first, strips.first()), (1, last, strips.last())] {
+        for (n, line, strip) in [(0, first, selected.rows().first()), (1, last, selected.rows().last())] {
             // An end that is out of sight has none, and a drawing is selected as a whole.
             let seen = self.frame.lines.iter().any(|p| p.number == line && p.layout.drawn.is_none());
             let Some(strip) = strip.filter(|_| seen) else { continue };
             let near = motion::share(NAMES[n], self.ends.under == Some(n), window, cx);
-            let r = (RADIUS + near) * zoom;
+            let r = (RADIUS + near) * zoom * (0.35 + 0.65 * whole);
             let (x, y) = match n {
                 0 => (strip.x, strip.y - r * 0.6),
                 _ => (strip.x + strip.w, strip.y + strip.h + r * 0.6),
@@ -69,6 +74,11 @@ impl Editor {
             });
         }
         all
+    }
+
+    /// Whether a handle stands at this end of what is selected.
+    pub(super) fn is_held(&self, place: usize) -> bool {
+        self.ends.places[(place != self.selection.range().start) as usize].is_some()
     }
 
     /// The handle under the pointer: 0 is that of the start.
@@ -99,7 +109,7 @@ impl Editor {
         self.drag = Some(Drag::Letters);
         self.drag_from = anchor..anchor;
         self.selection = Selection { anchor, head };
-        self.ends.grip = position - place;
+        (self.ends.grip, self.ends.held) = (position - place, true);
         self.wake_caret(cx);
         cx.emit(EditorEvent::Moved);
         cx.notify();

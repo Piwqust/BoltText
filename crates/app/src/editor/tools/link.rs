@@ -32,10 +32,24 @@ pub struct Hover {
     waiting: Option<Task<()>>,
 }
 
-#[cfg(test)]
 impl Hover {
     pub fn is_shown(&self) -> bool {
         self.shown
+    }
+}
+
+/// For one that is on its way out: it waits for nothing.
+impl Clone for Hover {
+    fn clone(&self) -> Self {
+        Self {
+            full: self.full.clone(),
+            inner: self.inner.clone(),
+            written: self.written.clone(),
+            address: self.address.clone(),
+            held: false,
+            shown: self.shown,
+            waiting: None,
+        }
     }
 }
 
@@ -82,7 +96,7 @@ impl Editor {
         let height = f32::from(self.frame.bounds.size.height);
         let (left, _) = self.column();
         let (x, y) = (f32::from(at.x - left), f32::from(at.y - self.frame.bounds.top()));
-        let strips = self.strips(&inner, false, height, window, cx);
+        let strips = self.strips(&inner, height, window, cx);
         let on = strips.iter().any(|r| r.x - 1.0 <= x && x <= r.x + r.w + 1.0 && r.y <= y && y <= r.y + r.h);
         (on && !touched).then_some(full)
     }
@@ -185,9 +199,9 @@ impl Editor {
                 }
             }));
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, window, cx| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, card), move |e, own, window, cx| {
                 let height = f32::from(e.frame.bounds.size.height);
-                let strips = e.strips(&target, false, height, window, cx);
+                let strips = e.strips(&target, height, window, cx);
                 let last = strips.iter().max_by(|a, b| a.y.total_cmp(&b.y))?;
                 let (left, _) = e.column();
                 let corner = point(left + px(last.x), e.frame.bounds.top() + px(last.y));

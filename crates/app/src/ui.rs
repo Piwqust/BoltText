@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AssetSource, Image, ImageFormat, Img, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
+    AssetSource, Div, Image, ImageFormat, Img, IntoElement, ParentElement as _, Result, SharedString, Styled as _,
     assets::{Assets as Common, IconName, icon_assets},
     component::tooltip::Tooltip,
     div, img, svg,
@@ -17,6 +17,8 @@ use crate::theme::u;
 icon_assets!(
     Own,
     [
+        AArrowDown,
+        AArrowUp,
         ALargeSmall,
         AppWindow,
         ArrowDown,
@@ -39,6 +41,7 @@ icon_assets!(
         BookOpen,
         BookOpenText,
         Braces,
+        Bug,
         CaseSensitive,
         ChartBar,
         ChartLine,
@@ -52,6 +55,7 @@ icon_assets!(
         CircleQuestionMark,
         Clipboard,
         ClipboardPaste,
+        ClipboardType,
         Clock,
         Code,
         CodeXml,
@@ -59,12 +63,15 @@ icon_assets!(
         Command,
         Copy,
         CopyPlus,
+        CopyX,
         CornerDownLeft,
+        CornerDownRight,
         Download,
         Ellipsis,
         EllipsisVertical,
         Eraser,
         ExternalLink,
+        Eye,
         File,
         FileBraces,
         FileCode,
@@ -79,11 +86,14 @@ icon_assets!(
         FileType,
         Files,
         Focus,
+        FoldVertical,
         Folder,
         FolderInput,
         FolderOpen,
         FolderPlus,
         FolderTree,
+        FolderX,
+        GitCommitHorizontal,
         GitGraph,
         Grid3x3,
         GripVertical,
@@ -113,6 +123,7 @@ icon_assets!(
         ListOrdered,
         ListTodo,
         ListTree,
+        ListX,
         LogOut,
         Maximize,
         Menu,
@@ -125,6 +136,7 @@ icon_assets!(
         PaintBucket,
         Paintbrush,
         Palette,
+        PanelBottom,
         PanelLeft,
         PanelRight,
         PanelRightClose,
@@ -143,9 +155,13 @@ icon_assets!(
         RemoveFormatting,
         Replace,
         Rocket,
+        RotateCcw,
         RotateCcwClock,
         Rows3,
         Save,
+        SaveAll,
+        SavePen,
+        Scan,
         ScanText,
         Scissors,
         Search,
@@ -159,6 +175,7 @@ icon_assets!(
         SquareCheckBig,
         SquareDashed,
         SquareRadical,
+        SquareX,
         Strikethrough,
         Subscript,
         Sun,
@@ -174,6 +191,7 @@ icon_assets!(
         TextCursorInput,
         TextSearch,
         TextWrap,
+        TimerReset,
         Trash,
         TrashOff,
         TriangleAlert,
@@ -181,6 +199,7 @@ icon_assets!(
         Underline,
         Undo,
         Undo2,
+        UnfoldVertical,
         Unlink,
         WholeWord,
         Workflow,
@@ -208,14 +227,65 @@ impl AssetSource for Assets {
     }
 }
 
+const DRAWN: [&str; 2] =
+    [include_str!("../../../docs/media/logo-light.svg"), include_str!("../../../docs/media/logo-dark.svg")];
+
 /// The name of the program with its second half selected, `high` points from the top of the ball to the other one.
 pub fn name(high: f32, dark: bool) -> Img {
     static PICTURES: [OnceLock<Arc<Image>>; 2] = [const { OnceLock::new() }; 2];
-    const DRAWN: [&str; 2] =
-        [include_str!("../../../docs/media/logo-light.svg"), include_str!("../../../docs/media/logo-dark.svg")];
     let svg = DRAWN[dark as usize];
     let picture = || Arc::new(Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec()));
     img(PICTURES[dark as usize].get_or_init(picture).clone()).h(u(high)).w(u(high * wide_to_high(svg)))
+}
+
+/// The same name while a hand selects its second half: `part` of the strip is there, and the second handle stands at its end.
+fn name_selected(high: f32, dark: bool, part: f32) -> Div {
+    static PICTURES: [OnceLock<Arc<Image>>; 2] = [const { OnceLock::new() }; 2];
+    let svg = DRAWN[dark as usize];
+    // The strip and the handles are plain enough to be boxes here; the letters are drawn over the one and under the other.
+    let pieces: Vec<&str> = svg.match_indices("<path").map(|(at, _)| &svg[at..]).collect();
+    let fill = |n: usize| {
+        let hex = pieces.get(n).and_then(|piece| piece.split_once("fill=\"#")).map_or("000000", |(_, rest)| &rest[..6]);
+        gpui_kit::rgb(u32::from_str_radix(hex, 16).unwrap_or_default())
+    };
+    let letters = || {
+        let own = |n: usize| pieces.get(n).and_then(|piece| piece.split_once("/>")).map_or("", |(path, _)| path);
+        let head = svg.split_once("<path").map_or("", |(head, _)| head);
+        let words = format!("{head}{}/>{}/></svg>", own(0), own(2));
+        Arc::new(Image::from_bytes(ImageFormat::Svg, words.into_bytes()))
+    };
+    // As they stand in the drawing: from where to where the strip goes, and the size of a handle.
+    const VIEW: (f32, f32, f32) = (5.0, -98.78, 134.57);
+    const STRIP: [f32; 4] = [190.84, 418.89, -83.5, 20.5];
+    const BALL: f32 = 8.2;
+    let share = high / VIEW.2;
+    let at = |x: f32, y: f32, w: f32, h: f32| {
+        let place = div().absolute().left(u((x - VIEW.0) * share)).top(u((y - VIEW.1) * share));
+        place.w(u(w * share)).h(u(h * share))
+    };
+    let [left, right, top, bottom] = STRIP;
+    let end = left + (right - left) * part;
+    let ball = |x: f32, y: f32| at(x - BALL, y - BALL, BALL * 2.0, BALL * 2.0).rounded_full().bg(fill(3));
+    let bar = |x: f32| at(x - 2.7, top, 5.4, bottom - top).bg(fill(3));
+    div()
+        .relative()
+        .h(u(high))
+        .w(u(high * wide_to_high(svg)))
+        .child(at(left, top, end - left, bottom - top).bg(fill(1)))
+        .child(img(PICTURES[dark as usize].get_or_init(letters).clone()).absolute().inset_0().size_full())
+        .child(bar(left).opacity((part * 8.0).min(1.0)))
+        .child(ball(left, top - 5.08).opacity((part * 8.0).min(1.0)))
+        .child(bar(end).opacity((part * 8.0).min(1.0)))
+        .child(ball(end, bottom + 5.08).opacity((part * 8.0).min(1.0)))
+}
+
+/// The name of the program, whose second half is selected as one looks. It is done once for every place that is new.
+pub fn name_coming(id: &'static str, high: f32, dark: bool) -> impl IntoElement {
+    crate::motion::once(id, 620, move |part| match part < 1.0 {
+        // The hand comes to the word first.
+        true => name_selected(high, dark, ((part - 0.22) / 0.78).max(0.0)).into_any_element(),
+        false => name(high, dark).into_any_element(),
+    })
 }
 
 /// How wide a drawing is for its height.

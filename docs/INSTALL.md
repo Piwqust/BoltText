@@ -1,22 +1,45 @@
 # Installing BoltText
 
-All files are on [the latest release](https://github.com/Piwqust/BoltText/releases/latest). BoltText never goes online, so it does
-not look for new versions either. To update, install the new one over the old one. Your settings and drafts stay.
+All files are on [the latest release](https://github.com/Piwqust/BoltText/releases/latest). Your settings and drafts stay when a newer
+version comes.
 
+- [New versions](#new-versions)
 - [Windows](#windows)
 - [macOS](#macos)
 - [Linux](#linux)
 - [Is the file the right one?](#is-the-file-the-right-one)
 
+## New versions
+
+Twice a day BoltText asks GitHub whether there is a newer version, and fetches it. Then **Update** stands in the line at the bottom of the
+window. Press it: the new version takes the place of the old one, and your texts stay open, saved or not. Nothing happens before you press.
+**Check for updates** in the list of commands (`F1`) asks at once.
+
+| How you got BoltText | What the button does |
+| --- | --- |
+| the installer for Windows, the app in **Applications** on a Mac, the AppImage in a folder of your own | updates it |
+| the zip, a `.deb`, an `.rpm`, the `.tar.gz` | opens the page with the new files |
+
+Versions up to 0.5 do not have the button: install this one over them once.
+
+That is all BoltText goes online for. It says there which program and which version it is, and nothing else. **Settings → Look for new
+versions** switches it off. What it fetches is signed, and a file with another signature is not started.
+
 ## Windows
 
 Windows 10, version 1809, or later.
 
-**Installer.** Run `bolttext-setup.exe`. It installs for you alone and needs no administrator. It asks three things:
+**Installer.** Run `bolttext-setup.exe` and press **Install**. It installs for you alone and needs no administrator. Before that you can
+choose:
 
 - whether Markdown, notes and logs open in BoltText,
-- whether settings, data and source code do too,
-- whether `bolttext` is a command in the terminal. A terminal that is open already learns of it only when you open a new one.
+- whether code, data and settings do too,
+- whether `bolttext` is a command in the terminal. A terminal that is open already learns of it only when you open a new one,
+- whether there is a shortcut on the desktop.
+
+**By hand** a newer version is the same file again: run it and press **Update**. BoltText may stay open. To change one of the choices later, or to repair something: Windows Settings → Apps → BoltText → Modify.
+
+**In a script** `bolttext-setup.exe --quiet` does all that without a window, and `--help` lists the rest.
 
 **Zip.** Unpack `bolttext-windows-x64.zip` anywhere and start `bolttext.exe`. Nothing is installed. Settings still go into
 `%APPDATA%\BoltText`; to keep them elsewhere, start it with `bolttext --data <folder>`.
@@ -29,8 +52,8 @@ file, **Open with**, **Choose another app**, BoltText, **Always**. Or go to **Se
 in BoltText itself.
 
 **Removing it.** Windows Settings → Apps → BoltText → Uninstall. Every kind of file goes back to the program that opened it before.
-Settings and drafts stay in `%APPDATA%\BoltText`, because there may be unsaved texts among them. Delete that folder if you do not need
-it.
+Settings and drafts stay in `%APPDATA%\BoltText`, because there may be unsaved texts among them. With a tick they go into the recycle bin
+as well.
 
 BoltText was called Folio before. If you still have Folio, the installer removes it first, and BoltText takes over its settings, tabs
 and unsaved texts when it starts for the first time.

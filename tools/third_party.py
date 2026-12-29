@@ -1,6 +1,6 @@
-"""THIRD-PARTY-NOTICES.md: every crate that is compiled into BoltText on any of its systems (not what only the tests need),
-its licence and the texts of the licences, and what the program carries besides crates. The texts are read from the sources
-of the crates in the local Cargo registry: run `cargo fetch` first.
+"""THIRD-PARTY-NOTICES.md: every crate that is compiled into BoltText on any of its systems, or into its installer for Windows (not
+what only the tests need), its licence and the texts of the licences, and what the program carries besides crates. The texts are
+read from the sources of the crates in the local Cargo registry: run `cargo fetch` first.
 
     cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --filter-platform aarch64-apple-darwin \\
         --filter-platform x86_64-apple-darwin --filter-platform x86_64-unknown-linux-gnu \\
@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-SHIPPED = ("bolttext",)
+SHIPPED = ("bolttext", "bolttext-setup")
 COPYRIGHT = re.compile(r"^\s*(copyright\b|\(c\)|©)", re.I)
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)([-_.].*)?$", re.I)
 
@@ -31,6 +31,7 @@ BUNDLED = """\
 | Lucide icons, © Lucide Icons and Contributors; those that come from Feather © 2013-present Cole Bemis | inside the crate `gpui-kit-assets` | ISC; the ones from Feather MIT |
 | Definitions of languages for the colours of code, by their many authors | inside the crate `two-face` | MIT, BSD, Apache-2.0 and others: [the full list](https://github.com/CosmicHorrorDev/two-face/blob/main/generated/acknowledgements_full.md) |
 | The window of Windows and its drawing with Direct3D from GPUI, © Zed Industries and contributors, with small changes | `vendor/` | Apache-2.0 (the text stands in each folder) |
+| The controls gpui-component from GPUI Kit, © Longbridge and contributors, with a change in the menus | `vendor/gpui-component/` | Apache-2.0 (the text stands in the folder) |
 | The rope ropey, © 2023 Nathan Vegdahl, with one addition | `vendor/ropey/` | MIT or Apache-2.0 (the texts stand in the folder) |
 
 The idea and the set of functions come from [MarkText](https://github.com/marktext/marktext) (MIT). No code of it is in here.

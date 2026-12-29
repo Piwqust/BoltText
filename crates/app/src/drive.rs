@@ -4,11 +4,14 @@
 //! ```text
 //! size 1280 820 · open path · do ToggleLive · theme Midnight dark · set text_size 18
 //! hit x y (what Windows sees there) · click x y [count] [ctrl|shift] [right] · move x y [ms] · drag x1 y1 x2 y2 · wheel x y lines [ms until the next step]
+//! real x y (Windows: a pointer as the system tells of it; it leaves the window again at once, for the real one is elsewhere)
 //! press x y · pull x y [ms] · release x y (the parts of a drag, for a picture of it)
+//! carry x y path (a file from another program is over the window) · drop x y · carry-away
 //! window last (the steps after it go to the window opened last) · window main
 //! key ctrl-f [ms until the next step] · type some text · wait 300 · shot file.bmp
 //! film 8 file (that many pictures as quickly as they come: file-1.bmp and so on, for looking at what moves)
 //! slow 10 (whatever moves takes ten times as long)
+//! offer 9.9.9 (as if this version were ready; `offer press` comes to its button and presses it, `offer hover` only comes)
 //! frames 120 (scrolls and tells how long a frame took)
 //! ```
 //!
@@ -22,8 +25,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, App, AsyncApp, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, point, px, size,
+    AnyWindowHandle, App, AsyncApp, Entity, ExternalPaths, FileDropEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, point, px,
+    size,
 };
 
 use crate::{
@@ -53,6 +57,21 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
             let mut rest = 50;
             match words[0] {
                 "wait" => rest = number(1) as u64,
+                "offer" if matches!(words[1], "press" | "hover") => {
+                    let button = cx.update(|cx| workspace.read(cx).offer_place());
+                    let Some([x, y, w, h]) = button else {
+                        println!("there is no button");
+                        continue;
+                    };
+                    let button = point(px(x + w / 2.0), px(y + h / 2.0));
+                    send(window, moved(button, None, modifiers), cx);
+                    if words[1] == "press" {
+                        send(window, down(button, MouseButton::Left, 1, modifiers), cx);
+                        send(window, up(button, MouseButton::Left, 1, modifiers), cx);
+                    }
+                    rest = 0;
+                }
+                "offer" => cx.update(|cx| crate::update::pretend(words[1], cx)),
                 "window" => {
                     let other = cx.update(|cx| cx.windows()).into_iter().rfind(|w| *w != first);
                     window = other.filter(|_| has("last")).unwrap_or(first);
@@ -158,6 +177,8 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     send(window, moved(at(1), None, modifiers), cx);
                     rest = words.get(3).map_or(rest, |_| number(3) as u64);
                 }
+                #[cfg(windows)]
+                "real" => win::point_at(hwnd, (number(1), number(2))),
                 // What Windows is told about a place: a button of the window, its title, or the inside.
                 "hit" => {
                     send(window, moved(at(1), None, modifiers), cx);
@@ -184,6 +205,14 @@ pub fn run(script: PathBuf, window: AnyWindowHandle, workspace: Entity<Workspace
                     }
                     send(window, up(to, MouseButton::Left, 1, modifiers), cx);
                 }
+                "carry" => {
+                    let path = PathBuf::from(line.splitn(4, ' ').nth(3).expect("a file"));
+                    let paths = ExternalPaths(vec![path].into());
+                    send(window, PlatformInput::FileDrop(FileDropEvent::Entered { position: at(1), paths }), cx);
+                    send(window, PlatformInput::FileDrop(FileDropEvent::Pending { position: at(1) }), cx);
+                }
+                "drop" => send(window, PlatformInput::FileDrop(FileDropEvent::Submit { position: at(1) }), cx),
+                "carry-away" => send(window, PlatformInput::FileDrop(FileDropEvent::Exited), cx),
                 "press" => {
                     send(window, moved(at(1), None, modifiers), cx);
                     send(window, down(at(1), MouseButton::Left, 1, modifiers), cx);

@@ -193,6 +193,7 @@ macro_rules! one_of {
 
 const LANGUAGE: Words = ("Language", "Язык");
 const START: Words = ("Start", "Запуск");
+const UPDATES: Words = ("Updates", "Обновления");
 const OPENING: Words = ("Opening", "Открытие");
 const PANEL: Words = ("Side panel", "Боковая панель");
 const CONTENTS: Words = ("Contents", "Оглавление");
@@ -287,6 +288,17 @@ pub static ROWS: &[Row] = &[
         Control::Defaults,
     )
     .says("association extension txt md json ассоциация расширения открывать двойной щелчок"),
+    row(
+        Page::General,
+        UPDATES,
+        ("Look for new versions", "Искать новые версии"),
+        (
+            "Twice a day BoltText asks GitHub. It never goes online for anything else.",
+            "Дважды в день BoltText спрашивает GitHub. Ни за чем другим он в сеть не выходит.",
+        ),
+        switch!(updates),
+    )
+    .says("upgrade online internet github обновлять обновления интернет сеть"),
     row(
         Page::General,
         OPENING,
@@ -427,18 +439,16 @@ pub static ROWS: &[Row] = &[
     row(
         Page::Look,
         WINDOW,
-        ("Icons on the left", "Панель значков"),
-        (
-            "Files, search, contents, theme, settings. Always visible next to an open panel.",
-            "Файлы, поиск, оглавление, тема, настройки. Рядом с открытой панелью видны всегда.",
-        ),
+        ("Panel icons", "Значки панели"),
+        ("Files, search, contents, theme, settings.", "Файлы, поиск, оглавление, тема, настройки."),
         one_of!(Choice rail [
-            ("Appear at the edge", "Всплывают у края") => Rail::Edge,
-            ("Always shown", "Видны всегда") => Rail::Always,
+            ("At the bottom", "Внизу") => Rail::Bottom,
+            ("On the left", "Слева") => Rail::Always,
+            ("Appear at the left edge", "Всплывают слева") => Rail::Edge,
             ("Hidden", "Спрятаны") => Rail::Hidden,
         ]),
     )
-    .says("rail buttons strip кнопки полоса слева иконки"),
+    .says("rail buttons strip bottom left кнопки полоса слева внизу снизу иконки"),
     row(
         Page::Look,
         MOTION,
@@ -889,7 +899,8 @@ mod tests {
         assert!(names("шрифт")[..2] == ["Font", "Font"] && names("FONT")[..2] == ["Font", "Font"]);
         assert_eq!(names("pandoc")[0], "Pandoc");
         assert_eq!(names("скоб закрыв")[0], "Auto-close brackets");
-        assert!(names("нет такого").is_empty());
+        assert_eq!(names("интернет")[0], "Look for new versions");
+        assert!(names("такого тут нигде").is_empty());
     }
 
     /// People write what they want, not what it is called. It has to be among the first three.
@@ -911,7 +922,7 @@ mod tests {
             ("межстрочный интервал", "Line height"),
             ("поля шире", "Text width"),
             ("нумерация", "Line numbers"),
-            ("иконки слева", "Icons on the left"),
+            ("иконки слева", "Panel icons"),
             ("работать в фоне", "Keep running after closing"),
             ("исходник", "Formatted Markdown"),
             ("ibhbyf jncnegf", "Indent width"),

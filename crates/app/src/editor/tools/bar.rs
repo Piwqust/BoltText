@@ -61,11 +61,7 @@ impl Editor {
     }
 
     pub(super) fn draw_bar(&mut self, look: &Look, all: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
-        if !self.has_bar() {
-            return;
-        }
-        let selection = self.selection.range();
-        let state = self.format_state();
+        let Some((selection, state)) = self.bar_of() else { return };
         let format = |id: &'static str, on: bool, format: Format, cx: &mut Context<Self>| {
             command_button(id, on, look, cx).on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_format(format, cx);
@@ -110,7 +106,7 @@ impl Editor {
             })));
         let editor = cx.entity();
         let lines = selection.clone();
-        let whole = fade(self.tools.number, bar);
+        let whole = self.fade(self.tools.number, Side::Above, bar);
         let bar = Float::new(&editor, whole, move |e, own, window, cx| {
             let target = e.selection_box(&lines, window, cx)?;
             let place = beside(e.frame.bounds, target, own, (Side::Above, Along::Middle, 7.0));
@@ -123,7 +119,8 @@ impl Editor {
         }
         // The bar stays where it is: its colours go to the other side of the selection, or below both.
         let palette = self.palette(state.ink.as_deref(), state.ground.as_deref(), look, cx);
-        let palette = Float::new(&editor, fade(self.tools.number + 1, palette), move |e, own, window, cx| {
+        let palette = self.fade(self.tools.number + 1, Side::Below, palette);
+        let palette = Float::new(&editor, palette, move |e, own, window, cx| {
             let target = e.selection_box(&selection, window, cx)?.union(&e.tools.bar_box);
             Some(beside(e.frame.bounds, target, own, (Side::Below, Along::Middle, 6.0)))
         });
@@ -138,7 +135,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let height = f32::from(self.frame.bounds.size.height);
-        let strips = self.strips(selection, false, height, window, cx);
+        let strips = self.strips(selection, height, window, cx);
         let top = strips.iter().map(|r| r.y).fold(f32::MAX, f32::min);
         let bottom = strips.iter().map(|r| r.y + r.h).fold(f32::MIN, f32::max);
         if top > bottom || bottom < 0.0 || top > height {
@@ -167,7 +164,7 @@ impl Editor {
                 .bg(paper)
                 .border_1()
                 .border_color(if on { accent } else { look.line })
-                .hover(move |c| c.border_color(accent.opacity(0.7)))
+                .child(answer(false, look))
                 .tooltip(tip(title.to_string()))
                 .map(|c| match (paint, colour) {
                     (Paint::Ink, _) => c.child(

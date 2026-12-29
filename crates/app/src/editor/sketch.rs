@@ -120,6 +120,7 @@ impl Editor {
             last.source = written;
             last.note = done.as_ref().err().cloned();
             if let Ok(sketch) = done {
+                self.arrivals.is_here(&format!("line {line}"), sketch.image.id);
                 (last.sketch, last.paper) = (Some(sketch.clone()), style.paper);
             } else if last.paper != style.paper {
                 // The old picture has the colours of another theme.
@@ -128,6 +129,9 @@ impl Editor {
             return last.clone();
         }
         let before = last.clone();
+        if before.sketch.is_none() {
+            self.arrivals.wait_for(&format!("line {line}"));
+        }
         if sketches.asked.get(&line).is_some_and(|(asked, _)| *asked == key) {
             return before;
         }

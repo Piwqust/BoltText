@@ -40,10 +40,14 @@ pub fn lead(_: f32, _: &Window) -> f32 {
 /// One button at the end of the line.
 #[cfg(not(target_os = "macos"))]
 fn button(id: &'static str, name: gpui_kit::assets::IconName, closes: bool, cx: &App) -> Stateful<Div> {
+    use crate::motion::{Touch, sign};
     use gpui_kit::ParentElement as _;
     let look = crate::theme::look(cx).clone();
-    let (ground, ink) =
-        if closes { (gpui_kit::rgb(0xC42B1C).into(), gpui_kit::white()) } else { (look.hover, look.ink) };
+    let red: gpui_kit::Hsla = gpui_kit::rgb(0xC42B1C).into();
+    let [ground, pressed, ink] = match closes {
+        true => [red, red.opacity(0.86), gpui_kit::white()],
+        false => [look.hover, look.pressed, look.ink],
+    };
     div()
         .id(id)
         .occlude()
@@ -52,9 +56,8 @@ fn button(id: &'static str, name: gpui_kit::assets::IconName, closes: bool, cx: 
         .flex()
         .items_center()
         .justify_center()
-        .text_color(look.soft)
-        .hover(|button| button.bg(ground).text_color(ink))
-        .child(crate::controls::plain_icon(name, 14.0))
+        .child(Touch::new([ground, pressed], 0.0))
+        .child(sign(name, 14.0, look.soft, ink))
 }
 
 /// The buttons of the window at one end of the line. `all`: not only the cross.

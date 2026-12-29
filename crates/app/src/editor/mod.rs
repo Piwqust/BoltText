@@ -3,6 +3,7 @@
 //! Only the lines on the screen are ever laid out. Where the text is scrolled to is kept as a line and a
 //! distance inside it, so the length of the file does not matter for drawing.
 
+mod arrivals;
 mod blocks;
 mod carets;
 pub mod clipboard;
@@ -28,6 +29,7 @@ mod pairs;
 mod pictures;
 pub mod place;
 mod sections;
+mod shape;
 mod sheets;
 mod sketch;
 pub mod spelling;
@@ -35,6 +37,7 @@ mod tables;
 mod tags;
 mod tasks;
 mod tools;
+mod turn;
 mod veil;
 
 use std::{
@@ -81,6 +84,7 @@ use self::{
     sketch::{Sketches, SvgFile, SvgFiles},
 };
 use crate::{
+    motion::Glows,
     settings::{LastLine, Settings},
     theme::{Look, look},
 };
@@ -138,6 +142,7 @@ struct Scroll {
 }
 
 /// A line where it stands in the window.
+#[derive(Clone)]
 struct Placed {
     number: usize,
     /// From the top of the editor.
@@ -298,6 +303,9 @@ pub struct Editor {
     syntax: Syntax,
     sketches: Sketches,
     folds: Folds,
+    /// A section on its way.
+    turn: Option<turn::Turn>,
+    arrivals: arrivals::Arrivals,
     /// How far the lines of code that are not broken are moved to the left, by the first line of the block.
     pushed: HashMap<usize, f32>,
     /// How large the SVG pictures of the text were asked for.
@@ -332,6 +340,8 @@ pub struct Editor {
     /// How much of its top lies under the field for finding.
     bar: f32,
     hovered: Hover,
+    /// How much of what the pointer calls is there: the arrow of a heading or the button of a block, and its ground.
+    glows: (Glows<usize>, Glows<hover::Press>),
     /// The block of code that was just copied.
     copied: Option<(usize, Instant)>,
     /// The wheel moves the text little by little.
@@ -424,6 +434,8 @@ impl Editor {
             syntax: syntax_of(settings),
             sketches: Sketches::default(),
             folds: Folds::default(),
+            turn: None,
+            arrivals: Default::default(),
             pushed: HashMap::new(),
             svg_scale: 1.0,
             setting: None,
@@ -444,6 +456,7 @@ impl Editor {
             slid: 0.0,
             bar: 0.0,
             hovered: Hover::default(),
+            glows: Default::default(),
             copied: None,
             smooth: true,
             slides: true,
@@ -1584,8 +1597,14 @@ impl Editor {
                 window.get_asset::<SvgFiles>(&file, cx)
             };
             return match opened {
-                None => Picture::Loading,
-                Some(Some((image, size))) => Picture::Ready(image, size),
+                None => {
+                    self.arrivals.wait_for(address);
+                    Picture::Loading
+                }
+                Some(Some((image, size))) => {
+                    self.arrivals.is_here(address, image.id);
+                    Picture::Ready(image, size)
+                }
                 Some(None) => Picture::Missing,
             };
         }
@@ -1596,8 +1615,12 @@ impl Editor {
             window.get_asset::<ImgResourceLoader>(&resource, cx)
         };
         match loaded {
-            None => Picture::Loading,
+            None => {
+                self.arrivals.wait_for(address);
+                Picture::Loading
+            }
             Some(Ok(image)) => {
+                self.arrivals.is_here(address, image.id);
                 let size = image.size(0);
                 Picture::Ready(image, (size.width.0.max(1) as f32, size.height.0.max(1) as f32))
             }
@@ -2024,9 +2047,19 @@ impl Editor {
             }
             Some(y) if y.abs() < height * 2.0 => self.glide_by(y - middle, window, cx),
             _ => {
+                let down = line > self.scroll.line;
                 self.glide = 0.0;
                 self.scroll = Scroll { line, offset: spot.y as f64, x: self.scroll.x };
                 self.scroll_by(-if let Bring::At(place) = bring { place } else { middle }, window, cx);
+                if let Bring::At(_) = bring
+                    && self.smooth
+                {
+                    // Nobody wants to see a book rush by. The last piece of the way tells where one has come from.
+                    let last = height * 0.7 * if down { 1.0 } else { -1.0 };
+                    let there = self.scroll;
+                    self.scroll_by(-last, window, cx);
+                    self.glide = if self.scroll == there { 0.0 } else { last };
+                }
             }
         }
         self.show_in_code(line, src, window, cx);

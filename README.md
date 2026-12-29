@@ -61,10 +61,20 @@ BoltText opens.
 Close the window whenever you like, without saving and without a question. Next time everything is back: tabs, unsaved changes, the
 place where you stopped. If another program changes a file you are working on, BoltText asks whose version to keep.
 
+## It keeps itself up to date
+
+When a newer version is ready, **Update** stands in the line at the bottom. Press it, and it lights up. The light goes from letter to
+letter through the page, and behind it is the new version, with the same texts at the same place, saved or not.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/update-dark.webp"><img src="docs/media/update-light.webp" width="100%" alt="The pointer comes to the button Update, which gets the two handles of a selection. After a press it glows and throws light upwards. The light goes through the page, every letter it comes to burns and throws rays, and behind it is the new version."></picture>
+
+That is the only thing BoltText goes online for. Twice a day it asks GitHub, and says nothing there but its own name and version. What it
+fetches is signed, and one switch in the settings turns it off.
+
 ## A window without clutter
 
-Around the text there are no buttons. The icons for files, finding, contents and themes come when the pointer goes to the left edge,
-and every command is one `F1` away.
+Around the text there are no buttons. A few small icons for files, finding, contents and themes stand in the line at the bottom, and
+every command is one `F1` away.
 
 There are 25 themes, and you choose them beside your own text: point at one and the window tries it on.
 
@@ -78,7 +88,11 @@ There are 25 themes, and you choose them beside your own text: point at one and 
 | **macOS** 11 and later, Apple silicon and Intel | [`bolttext-macos-universal.dmg`](https://github.com/Piwqust/BoltText/releases/latest/download/bolttext-macos-universal.dmg) |
 | **Linux**, x86_64 and arm64, Wayland and X11 | AppImage, `.deb`, `.rpm` or `.tar.gz` from [the latest release](https://github.com/Piwqust/BoltText/releases/latest) |
 
-The first start on each system, making BoltText the program for your text files, and going back: [docs/INSTALL.md](docs/INSTALL.md).
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/setup-dark.png"><img src="docs/media/setup-light.png" width="62%" alt="The installer for Windows: the name BoltText with a cursor before it, four choices, and one button."></picture>
+
+The installer is for you alone and needs no administrator. If you had a BoltText up to 0.5, install this one over it once: from then on it
+updates itself. The first start on each system, making BoltText the program for your text files, and going back:
+[docs/INSTALL.md](docs/INSTALL.md).
 
 From a terminal, `bolttext notes.md` opens a file in the window you have, and `bolttext app.log --line 120` goes to a line.
 
@@ -94,11 +108,11 @@ From a terminal, `bolttext notes.md` opens a file in the window you have, and `b
 | `Alt` + click, `Alt+J` | one more caret, the next same word |
 | `Ctrl` + click | open a link, look at a picture or a diagram up close |
 
-On a Mac it is `⌘`. Every key can be changed in the settings.
+On a Mac it is `⌘`. Every key can be changed in the settings, and every command has its icon and its key in the menus.
 
 ## What it does not do
 
-- Pictures from the internet: they are shown as a frame with the address. BoltText never goes online.
+- Pictures from the internet: they are shown as a frame with the address. Nothing in a text makes BoltText go online.
 - Word, OpenDocument, EPUB and LaTeX need [Pandoc](https://pandoc.org) for export. HTML works without it, and PDF with any browser of
   the Chrome family.
 - Tables written in HTML are shown as source.

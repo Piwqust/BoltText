@@ -196,7 +196,7 @@ impl Editor {
         let line = form.read(cx).line;
         let whole = div().child(form);
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, whole), move |e, own, _, _| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, whole), move |e, own, _, _| {
                 let place = e.box_of(&(line..line + 1))?;
                 Some(beside(e.frame.bounds, place, own, (Side::Below, Along::End, 2.0)))
             })
@@ -217,7 +217,6 @@ impl Editor {
         {
             return;
         }
-        let soft = look.soft;
         let name = div()
             .id("no-language")
             .occlude()
@@ -227,10 +226,8 @@ impl Editor {
             .items_center()
             .rounded(px(6.0))
             .text_size(u(12.0))
-            .text_color(look.faint)
             .child(answer(false, look))
-            .hover(move |b| b.text_color(soft))
-            .child(t("language", "язык"))
+            .child(lit(t("language", "язык")).ink(look.faint, look.soft))
             .on_click(cx.listener(move |this, _, window, cx| this.ask_for_language(line, window, cx)));
         all.push(
             Float::new(&cx.entity(), name, move |e, own, _, _| {

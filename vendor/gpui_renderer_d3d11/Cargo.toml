@@ -2,6 +2,7 @@
 # with one change: the first frames do not wait for the driver of the graphics card (some 200 ms). Windows' own
 # software renderer (WARP) draws them, made on a thread while the platform looks for its fonts (`prepare`). Once the
 # first one is on the screen the driver is loaded on a thread, and every window goes over to it with its next frame.
+# And one addition: the light of an update, a shader of our own over the finished frame (`update_light`).
 # The places are marked with "BoltText:"; those that belong to it in gpui_platform_windows too.
 
 [package]

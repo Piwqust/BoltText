@@ -44,6 +44,6 @@ cargo test
   [drive.rs](crates/app/src/drive.rs).
 
 Two promises hold for every change: a file is never altered beyond what the person typed, and nothing a person writes leaves
-their computer.
+their computer. BoltText goes online only to ask for a newer version of itself.
 
 By sending a change you agree that it is published under the [MIT License](LICENSE).

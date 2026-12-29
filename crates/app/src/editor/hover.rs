@@ -149,9 +149,14 @@ impl Editor {
     }
 
     /// The pointer has moved. Tells whether something looks different now.
-    pub(super) fn hover(&mut self, position: Point<Pixels>) -> bool {
+    pub(super) fn hover(&mut self, position: Point<Pixels>, cx: &App) -> bool {
         let now = self.hover_at(position);
-        std::mem::replace(&mut self.hovered, now) != now
+        let changed = std::mem::replace(&mut self.hovered, now) != now;
+        if changed {
+            self.glows.0.point(now.line, cx);
+            self.glows.1.point(now.on, cx);
+        }
+        changed
     }
 
     pub(super) fn press_at(&self, position: Point<Pixels>) -> Option<Press> {
@@ -283,13 +288,15 @@ impl Editor {
         let Some(doc) = self.doc.as_ref() else { return };
         for placed in self.frame.lines.iter().filter(|p| matches!(doc.line(p.number).kind, LineKind::Heading(_))) {
             let folded = self.is_folded(placed.number);
-            if !folded && self.hovered.line != Some(placed.number) || placed.layout.blocks.is_empty() {
+            let there = if folded { 1.0 } else { self.glows.0.of(placed.number) };
+            if there == 0.0 || placed.layout.blocks.is_empty() {
                 continue;
             }
             let rect = self.arrow(placed);
-            let hot = self.hovered.on == Some(Press::Fold(placed.number));
-            if hot {
-                window.paint_quad(fill(at(&rect), look.hover).corner_radii(Corners::all(px(5.0))));
+            let hot = self.glows.1.of(Press::Fold(placed.number));
+            if hot > 0.0 {
+                let ground = look.hover.opacity(hot * there);
+                window.paint_quad(fill(at(&rect), ground).corner_radii(Corners::all(px(5.0))));
             }
             let mirrored = cx.global::<Settings>().right_to_left;
             let points = match (folded, mirrored) {
@@ -304,32 +311,46 @@ impl Editor {
             path.line_to(spot(points[1]));
             path.line_to(spot(points[2]));
             if let Ok(path) = path.build() {
-                window.paint_path(path, if hot { look.ink } else { look.soft });
+                window.paint_path(path, mix(look.ink, look.soft, hot).opacity(there));
             }
         }
-        let Some(first) = self.hovered.line.filter(|l| matches!(doc.line(*l).kind, LineKind::Code { .. })) else {
-            return;
-        };
+        for (first, there) in self.glows.0.seen() {
+            if first < self.rope().line_count() && matches!(doc.line(first).kind, LineKind::Code { .. }) {
+                self.paint_copy(first, there, look, at, window, cx);
+            }
+        }
+    }
+
+    /// The button that copies a block of code. `there`: how much of it is there.
+    fn paint_copy(
+        &self,
+        first: usize,
+        there: f32,
+        look: &Look,
+        at: &dyn Fn(&Rect) -> Bounds<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) {
         let Some(rect) = self.copy_button(first) else { return };
-        let hot = self.hovered.on == Some(Press::Copy(first));
+        let hot = self.glows.1.of(Press::Copy(first));
         let said = self.copied.is_some_and(|(line, since)| line == first && since.elapsed() < SAID);
-        let ground = if hot { mix(look.ink, look.panel, 0.08) } else { look.panel };
-        window.paint_quad(fill(at(&rect), ground).corner_radii(Corners::all(px(6.0))));
+        let ground = mix(look.ink, look.panel, 0.08 * hot);
+        window.paint_quad(fill(at(&rect), ground.opacity(there)).corner_radii(Corners::all(px(6.0))));
         let side = (15.0 * self.zoom()).round();
         let inner = Rect { x: rect.x + (rect.w - side) / 2.0, y: rect.y + (rect.h - side) / 2.0, w: side, h: side };
-        let (icon, colour) = match (said, hot) {
-            (true, _) => (IconName::Check, look.accent),
-            (false, true) => (IconName::Copy, look.ink),
-            (false, false) => (IconName::Copy, look.soft),
+        let (icon, colour) = match said {
+            true => (IconName::Check, look.accent),
+            false => (IconName::Copy, mix(look.ink, look.soft, hot)),
         };
-        let _ = window.paint_svg(at(&inner), icon.path(), None, TransformationMatrix::default(), colour, cx);
+        let still = TransformationMatrix::default();
+        let _ = window.paint_svg(at(&inner), icon.path(), None, still, colour.opacity(there), cx);
     }
 }
 
 impl super::layout::LineLayout {
     /// Where the pictures of the line are, in their order, and whether there is only a frame.
     fn pictures(&self) -> Vec<(Rect, bool)> {
-        let is_picture = |thing: &Thing| matches!(thing, Thing::Picture(..) | Thing::Frame { .. });
+        let is_picture = |thing: &Thing| matches!(thing, Thing::Picture(..) | Thing::Sketch(..) | Thing::Frame { .. });
         let is_frame = |thing: &Thing| matches!(thing, Thing::Frame { .. });
         let mut out = Vec::new();
         for block in &self.blocks {

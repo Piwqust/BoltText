@@ -3,6 +3,7 @@
 mod directx_atlas;
 mod directx_devices;
 mod directx_renderer;
+pub mod update_light;
 
 use std::sync::{
     Arc, Mutex,
@@ -122,6 +123,10 @@ impl D3D11Session {
         // so that loading the driver does not hold it up on a computer with few cores.
         let mut hardware: Option<Receiver<DirectXDevices>> = None;
         let mut waits_for_frame = self.devices.is_stand_in;
+        if !waits_for_frame {
+            CARD.store(self.devices.is_hardware(), Ordering::Release);
+            SETTLED.store(true, Ordering::Release);
+        }
         move || {
             if waits_for_frame && FRAME_SHOWN.load(Ordering::Acquire) {
                 waits_for_frame = false;
@@ -137,7 +142,10 @@ impl D3D11Session {
                     return Ok(());
                 }
                 // There is no graphics card: the stand-in stays.
-                Some(Err(TryRecvError::Disconnected)) => hardware = None,
+                Some(Err(TryRecvError::Disconnected)) => {
+                    hardware = None;
+                    SETTLED.store(true, Ordering::Release);
+                }
                 Some(Err(TryRecvError::Empty)) | None => {}
             }
 
@@ -174,6 +182,20 @@ pub fn prepare() {
         *thread = Some(std::thread::spawn(DirectXDevices::stand_in));
     }
 }
+
+/// BoltText: whether what draws now goes on drawing: the graphics card has put its first frame on the screen, or there is none
+/// and the stand-in stays.
+pub fn has_settled() -> bool {
+    SETTLED.load(Ordering::Acquire)
+}
+
+/// BoltText: whether a graphics card draws and not the processor.
+pub fn has_card() -> bool {
+    CARD.load(Ordering::Acquire)
+}
+
+pub(crate) static CARD: AtomicBool = AtomicBool::new(false);
+pub(crate) static SETTLED: AtomicBool = AtomicBool::new(false);
 
 /// BoltText: whether a window has drawn its first frame.
 pub(crate) static FRAME_SHOWN: AtomicBool = AtomicBool::new(false);

@@ -213,6 +213,11 @@ pub fn trim() {
     unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
 }
 
+/// What draws the first picture here draws all of them.
+pub fn has_its_card() -> bool {
+    true
+}
+
 pub fn can_keep_on_top() -> bool {
     true
 }

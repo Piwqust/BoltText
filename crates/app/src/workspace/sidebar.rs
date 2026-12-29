@@ -22,7 +22,7 @@ use super::*;
 use crate::{
     controls::tool,
     glide::Glide,
-    motion::{Regroup, Touch, Touched as _},
+    motion::{Regroup, Touch, Touched as _, lit, sign},
     ui::{arrow, icon, marked},
 };
 
@@ -161,64 +161,63 @@ impl Sidebar {
     fn opened_files(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx).clone();
         let folded = self.opened_folded;
-        let rows = self.opened.iter().filter(|_| !folded).map(|file| {
-            let (id, group) = (file.id, SharedString::from(format!("opened-{}", file.id)));
-            let changed = file.changed;
-            div().px(u(8.0)).child(
-                div()
-                    .id(("opened", id))
-                    .group(group.clone())
-                    .h(u(ROW))
-                    .pl(u(4.0))
-                    .pr(u(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(u(6.0))
-                    .rounded(u(6.0))
-                    .text_color(if file.active { look.ink } else { quiet(&look) })
-                    .when(file.preview, |row| row.italic())
-                    .when(!file.active, |row| row.touched(&look, 6.0))
-                    .when(file.active, |row| row.bg(look.pressed))
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Close(id))),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Show(id))))
-                    .child(
-                        div()
-                            .id(("close-opened", id))
-                            .size(u(18.0))
-                            .flex_none()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(u(4.0))
-                            .touched(&look, 4.0)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.emit(SidebarEvent::Close(id));
-                            }))
-                            .when(changed, |mark| {
-                                mark.child(
-                                    div()
-                                        .absolute()
-                                        .size(u(7.0))
-                                        .rounded_full()
-                                        .bg(look.accent)
-                                        .group_hover(group.clone(), |dot| dot.opacity(0.0)),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .opacity(0.0)
-                                    .group_hover(group, |cross| cross.opacity(1.0))
-                                    .child(icon(IconName::X, 12.0).text_color(look.soft)),
-                            ),
-                    )
-                    .child(div().min_w_0().truncate().child(file.title.clone())),
-            )
-        });
+        let rows =
+            self.opened.iter().filter(|_| !folded).map(|file| {
+                let (id, group) = (file.id, SharedString::from(format!("opened-{}", file.id)));
+                let changed = file.changed;
+                div().px(u(8.0)).child(
+                    div()
+                        .id(("opened", id))
+                        .h(u(ROW))
+                        .pl(u(4.0))
+                        .pr(u(6.0))
+                        .flex()
+                        .items_center()
+                        .gap(u(6.0))
+                        .rounded(u(6.0))
+                        .text_color(if file.active { look.ink } else { quiet(&look) })
+                        .when(file.preview, |row| row.italic())
+                        .when(file.active, |row| row.bg(look.pressed))
+                        .child(match file.active {
+                            true => Touch::unseen(group.clone()),
+                            false => Touch::new([look.hover, look.pressed], 6.0).named(group.clone()),
+                        })
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Close(id))),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Show(id))))
+                        .child(
+                            div()
+                                .id(("close-opened", id))
+                                .size(u(18.0))
+                                .flex_none()
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(u(4.0))
+                                .touched(&look, 4.0)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(SidebarEvent::Close(id));
+                                }))
+                                .when(changed, |mark| {
+                                    mark.child(
+                                        div().absolute().size(u(7.0)).child(
+                                            lit(div().size_full().rounded_full().bg(look.accent))
+                                                .shows(1.0, 0.0)
+                                                .of(group.clone()),
+                                        ),
+                                    )
+                                })
+                                .child(div().size(u(12.0)).child(
+                                    lit(sign(IconName::X, 12.0, look.soft, look.ink)).shows(0.0, 1.0).of(group),
+                                )),
+                        )
+                        .child(div().min_w_0().truncate().child(file.title.clone())),
+                )
+            });
         let rows: Vec<_> = rows.collect();
         let header = section("opened-header", t("Open files", "Открытые файлы").into(), !folded, &look)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -226,25 +225,26 @@ impl Sidebar {
                 cx.notify();
             }))
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .opacity(0.0)
-                    .group_hover("opened-header", |tools| tools.opacity(1.0))
-                    .child(small_tool(
-                        "save-all",
-                        IconName::Save,
-                        t("Save all", "Сохранить всё"),
-                        cx,
-                        |_, _, cx| cx.emit(SidebarEvent::Do(Box::new(SaveAll))),
-                    ))
-                    .child(small_tool(
-                        "close-all",
-                        IconName::X,
-                        t("Close all", "Закрыть все"),
-                        cx,
-                        |_, _, cx| cx.emit(SidebarEvent::Do(Box::new(CloseAllTabs))),
-                    )),
+                div().flex_none().child(
+                    lit(div()
+                        .flex()
+                        .child(small_tool(
+                            "save-all",
+                            IconName::Save,
+                            t("Save all", "Сохранить всё"),
+                            cx,
+                            |_, _, cx| cx.emit(SidebarEvent::Do(Box::new(SaveAll))),
+                        ))
+                        .child(small_tool(
+                            "close-all",
+                            IconName::X,
+                            t("Close all", "Закрыть все"),
+                            cx,
+                            |_, _, cx| cx.emit(SidebarEvent::Do(Box::new(CloseAllTabs))),
+                        )))
+                    .shows(0.0, 1.0)
+                    .of("opened-header"),
+                ),
             );
         div()
             .flex_none()
@@ -266,7 +266,7 @@ fn section(id: &'static str, title: SharedString, open: bool, look: &theme::Look
     let arrow = if open { IconName::ChevronDown } else { IconName::ChevronRight };
     div()
         .id(id)
-        .group(id)
+        .felt(id)
         .h(u(26.0))
         .flex_none()
         .pl(u(14.0))
@@ -296,14 +296,11 @@ fn small_tool(
 const AWAY: f32 = 6.0;
 
 /// What a line of the panel lies on: the shade under the pointer, or the ground of the one that is chosen.
-fn ground(chosen: Option<gpui_kit::Hsla>, look: &theme::Look) -> AnyElement {
-    match chosen {
-        Some(colour) => {
-            let place = div().absolute().top_0().bottom_0().left(u(AWAY)).right(u(AWAY));
-            place.rounded(u(6.0)).bg(colour).into_any_element()
-        }
-        None => Touch::new([look.hover, look.pressed], 6.0).away(AWAY, 0.0).into_any_element(),
-    }
+fn ground(chosen: Option<gpui_kit::Hsla>, look: &theme::Look) -> Touch {
+    // Under the pointer the chosen one stays as it is.
+    let inks = chosen.map_or([look.hover, look.pressed], |colour| [colour; 2]);
+    let shade = Touch::new(inks, 6.0).away(AWAY, 0.0);
+    if chosen.is_some() { shade.always() } else { shade }
 }
 
 impl Render for Sidebar {
@@ -344,7 +341,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let zoom = settings.interface_zoom;
-        let (strip, width) = (RAIL * zoom, settings.sidebar_width * zoom);
+        let (strip, width) = (strip_beside(settings) * zoom, settings.sidebar_width * zoom);
         let closed = if settings.rail == Rail::Always { strip } else { 0.0 };
         let edge = closed + (strip + width - closed) * part;
         // The keys may belong to it before anything of it can be seen.
@@ -353,12 +350,19 @@ impl Workspace {
             return None;
         }
         let look = look(cx).clone();
-        let panel = div().w(px(width)).h_full().pt(px(TITLE * zoom)).child(self.sidebar.clone());
+        let at_the_bottom = settings.rail == Rail::Bottom;
+        let panel = div()
+            .w(px(width))
+            .h_full()
+            .pt(px(TITLE * zoom))
+            // There the icons are.
+            .when(at_the_bottom, |panel| panel.pb(u(STATUS)))
+            .child(self.sidebar.clone());
         let inside = div()
             .w(px(strip + width))
             .h_full()
             .flex()
-            .child(self.rail(true, shown, cx))
+            .when(!at_the_bottom, |inside| inside.child(self.rail(true, shown, cx)))
             .when(is_there, |inside| inside.child(panel));
         Some(
             div()
@@ -389,7 +393,9 @@ impl Workspace {
             .on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge))
             .on_drag_move(cx.listener(|_, event: &DragMoveEvent<Edge>, window, cx| {
                 let x = f32::from(crate::frame::inside(event.event.position, window).x);
-                settings::adjust(cx, |s| s.sidebar_width = (x / s.interface_zoom - RAIL).clamp(170.0, 520.0));
+                settings::adjust(cx, |s| {
+                    s.sidebar_width = (x / s.interface_zoom - strip_beside(s)).clamp(170.0, 520.0)
+                });
                 cx.notify();
             }))
     }

@@ -171,7 +171,7 @@ impl Env<'_> {
             Shown::Formula(formula) => Object::formula(formula.clone(), self.look.ink),
             Shown::Sketch(sketch) => {
                 let share = (width / sketch.width).min(1.0);
-                let kind = Thing::Picture(sketch.image.clone(), 0.0);
+                let kind = Thing::Sketch(sketch.image.clone());
                 Object { width: sketch.width * share, up: sketch.height * share, down: 0.0, kind }
             }
             Shown::Page(_) => return Rect { x: left, y, w: 0.0, h: 0.0 },

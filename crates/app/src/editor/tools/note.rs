@@ -15,6 +15,7 @@ use crate::{editor::Bring, i18n::t, settings::Settings};
 /// So many letters of a note are shown.
 const MOST: usize = 100;
 
+#[derive(Clone)]
 pub struct Note {
     /// Where the footnote is mentioned.
     at: Range<usize>,
@@ -142,7 +143,7 @@ impl Editor {
                 cx.notify();
             }));
         all.push(
-            Float::new(&cx.entity(), fade(self.tools.number, card), move |e, own, window, cx| {
+            Float::new(&cx.entity(), self.fade(self.tools.number, Side::Below, card), move |e, own, window, cx| {
                 let target = e.window_spot(at.start, window, cx)?;
                 Some(beside(e.frame.bounds, target, own, (Side::Below, Along::Start, 5.0)))
             })

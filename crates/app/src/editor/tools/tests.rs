@@ -491,6 +491,35 @@ async fn the_bar_of_a_table_makes_room_for_the_formats(cx: &mut TestAppContext) 
     assert_eq!(desk.ask(|e, _, _| e.tools.cards.len()), before);
 }
 
+/// What was open is seen going, and cannot be pressed any more. A text that has changed has no use for it.
+#[gpui_kit::test]
+async fn a_card_goes_softly(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = open(dir.path(), &[], cx).await;
+    desk.new_page("начало\n\nещё слово");
+    let word = desk.spot("начало\n\nещё сло".len());
+    desk.ask(|e, _, _| e.tools.ghost.wanted = true);
+    desk.clicks(word, 2);
+    assert!(desk.ask(|e, _, _| e.has_bar()));
+    let cards = desk.ask(|e, _, _| e.tools.cards.clone());
+    crate::motion::slow_down(30);
+    desk.click(desk_corner(word));
+    assert!(!desk.ask(|e, _, _| e.has_bar()));
+    let gone = desk.ask(|e, _, _| (e.tools.cards.clone(), e.tools.ghost.part));
+    assert!(gone.0.contains(&cards[0]) && gone.1.is_none(), "it is where it was: {gone:?}");
+    let before = desk.text();
+    desk.click(cards[0].center());
+    assert_eq!(desk.text().replace('|', ""), before.replace('|', ""), "nothing of it can be pressed");
+    desk.write("а");
+    assert!(!desk.ask(|e, _, _| e.tools.cards.contains(&cards[0])));
+    crate::motion::slow_down(1);
+}
+
+/// Beside the text, where nothing is.
+fn desk_corner(word: Point<Pixels>) -> Point<Pixels> {
+    point(word.x, word.y + px(300.0))
+}
+
 #[gpui_kit::test]
 async fn links_and_notes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
