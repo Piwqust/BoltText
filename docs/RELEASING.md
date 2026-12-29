@@ -38,8 +38,10 @@ BoltText that is installed learns of the version within half a day.
   a file with the same content gets an old date, so cargo takes it for what it is: unchanged. The caches are made by runs on `main`
   alone, one for each system, for the tests and for the packages (`.github/actions`).
 - **Nothing is checked twice.** A push with a new version is checked by the run that releases it, and CI leaves it alone.
-- **A computer that GitHub loses is asked for again.** There are few Macs, and a job that waits for one for a quarter of an hour is given up. The
-  workflow Again starts such jobs once more, up to four times. A job in which a step of ours failed it leaves alone.
+- **Nobody waits for a rare computer.** GitHub has few Macs with Apple's own processor. A release is tested and packed on one with an Intel
+  processor, which comes within minutes and builds the same app for both. The tests on Apple silicon run beside it, in CI.
+- **A computer that GitHub loses is asked for again.** The workflow Again starts such jobs once more, up to four times. A job in which a step
+  of ours failed it leaves alone.
 - **The network may break off.** Packages of Ubuntu, images of distributions and crates are asked for several times, and none of them for
   longer than it takes.
 
