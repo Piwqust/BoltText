@@ -4,7 +4,7 @@ download.
     python tools/release_notes.py 0.6.1 CHANGELOG.md > notes.md
 
 The page is docs/releases/<version>.md, and its pictures lie in the folder of that name. There they have short names; for GitHub
-they get whole addresses, at the commit that is released (GITHUB_SHA) or at its tag.
+they get whole addresses, at the commit that is released (GITHUB_SHA) or at its tag. A line `{downloads}` becomes the links to the files.
 """
 import os
 import re
@@ -22,6 +22,23 @@ CHECK = """
 """
 
 
+DOWNLOADS = (("Windows", "bolttext-setup.exe"), ("Mac", "bolttext-macos-universal.dmg"), ("Linux", "bolttext-linux-x86_64.AppImage"))
+
+
+def in_one(text):
+    """A paragraph and an item of a list in one line each: on the page of a release GitHub breaks a line where the file does."""
+    out, code = [], False
+    for line in text.split("\n"):
+        fence = line.lstrip().startswith("```")
+        begins = not line.strip() or fence or re.match(r"\s*([-*+] |\d+\. |#|>|\||<|---)", line)
+        if out and out[-1].strip() and not (code or begins) and not re.match(r"\s*(#|\||<|---|```)", out[-1]):
+            out[-1] += " " + line.strip()
+        else:
+            out.append(line)
+        code ^= fence
+    return "\n".join(out)
+
+
 def page(version):
     """The page with whole addresses, or nothing. A picture that is not there stops the release, and not a reader."""
     file = ROOT / f"docs/releases/{version}.md"
@@ -35,7 +52,8 @@ def page(version):
         return f"{found[1]}{at}{found[2]}"
 
     text = re.sub(rf"""((?:src|srcset)="|\]\()({re.escape(version)}/[^")\s]+)""", whole, file.read_text(encoding="utf-8"))
-    return f"{text.strip()}\n\n"
+    links = " · ".join(f"[{name}](https://github.com/{REPO}/releases/download/v{version}/{file})" for name, file in DOWNLOADS)
+    return text.replace("{downloads}", f"**{links}**, or press **Update** in BoltText.").strip() + "\n\n"
 
 
 def main():
@@ -46,8 +64,8 @@ def main():
         sys.exit(f"{file} says nothing about {version}")
     head = page(version)
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    print(head + ("## All that changed\n\n" if head else "") + part.group(1).strip())
-    print(CHECK.format(version=version, repo=REPO), end="")
+    print(in_one(head + ("## All that changed\n\n" if head else "") + part.group(1).strip()))
+    print(in_one(CHECK.format(version=version, repo=REPO)), end="")
 
 
 if __name__ == "__main__":

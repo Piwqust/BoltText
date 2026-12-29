@@ -1,8 +1,6 @@
 <div align="center">
 
-<p><img src="docs/media/icon.png" width="132" alt=""></p>
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="330" alt="BoltText"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/title-dark.svg"><img src="docs/media/title-light.svg" width="560" alt="BoltText"></picture>
 
 **Сразу открывает любой текстовый файл и показывает Markdown готовым.**<br>
 Редактор для Windows, macOS и Linux, написан на Rust.

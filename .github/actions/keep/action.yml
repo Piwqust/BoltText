@@ -10,13 +10,13 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: inputs.exact != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')
+    - if: inputs.exact != 'true' && github.ref == 'refs/heads/main'
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
       run: $(command -v python3 || command -v python) tools/ci.py after "$TARGET"
     # Two runs at a time may want to keep the same. The second one does not mind.
-    - if: inputs.exact != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next')
+    - if: inputs.exact != 'true' && github.ref == 'refs/heads/main'
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

@@ -2,6 +2,7 @@
 nothing.
 
     python tools/brand/moving.py title <version> <folder>     the icon and the name, and a line of text that gets selected
+    python tools/brand/moving.py title - docs/media           the same without a number, for the README
     python tools/brand/moving.py files <folder>               the icons of files, going through their endings
 
 Each comes for a light page and for a dark one. Whoever wants no motion on the screen sees the last moment of it. Needs what make.py
@@ -64,15 +65,15 @@ def title(version, folder):
     style += ("@keyframes n{0%,30%{transform:translateX(" + number(tx0 - tx1) + "px);opacity:0}32%{transform:translateX(" + number(tx0 - tx1) + "px);opacity:1}"
               "48%,94%{transform:none;opacity:1}100%{transform:none;opacity:0}}"
               ".t{animation-delay:.42s}")
-    said = word(version, 23, weight=600)
+    said = word(version, 23, weight=600) if version else None
     for look, colour, bars, dim in (("light", design.INK, design.DEEP, "#5D6B65"), ("dark", "#F4F6F5", "#F4F6F5", "#93A39C")):
         # What is selected has dark letters on the marker, on a dark page too: the same word once more, cut by the strip that comes.
         strip_of_name = f'<path class="s t" fill="{design.MINT}" d="{name["strip"].d}"/>'
         cut = f'<clipPath id="c"><path class="s t" d="{name["strip"].d}"/></clipPath>'
         words = (name["bolt"].fill(colour) + name["text"].fill(colour) + cut + strip_of_name + f'<g clip-path="url(#c)">{name["text"].fill(design.INK)}</g>'
                  + group(union(name["pins"][:2]).fill(bars), "a t") + group(union(name["pins"][2:]).fill(bars), "n"))
-        text = picture(560, 150, style, group(icon, place="translate(14 10) scale(1.3)") + group(words, place="translate(170 88)")
-                       + group(said.fill(dim), place="translate(173 128)"), f"BoltText {version}")
+        text = picture(560, 150, style, group(icon, place="translate(14 10) scale(1.3)") + group(words, place=f"translate(170 {88 if said else 100})")
+                       + (group(said.fill(dim), place="translate(173 128)") if said else ""), f"BoltText {version}".strip())
         (folder / f"title-{look}.svg").write_text(text, "utf8", newline="\n")
 
 
@@ -107,7 +108,7 @@ def files(folder):
 if __name__ == "__main__":
     what, *more = sys.argv[1:] or [""]
     if what == "title" and len(more) == 2:
-        title(more[0], Path(more[1]))
+        title(more[0].strip("-"), Path(more[1]))
     elif what == "files" and more:
         files(Path(more[0]))
     else:
